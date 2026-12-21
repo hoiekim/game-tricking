@@ -1,0 +1,33 @@
+[package]
+name = "game_tricking"
+version = "0.1.0"
+edition = "2021"
+description = "Physics-driven 3D parkour tricking demo with painterly cel-shaded aesthetics (Bevy + Rapier 3D)"
+
+[dependencies]
+bevy = { version = "0.15", default-features = false, features = [
+    "bevy_animation",
+    "bevy_asset",
+    "bevy_core_pipeline",
+    "bevy_gltf",
+    "bevy_pbr",
+    "bevy_render",
+    "bevy_scene",
+    "bevy_sprite",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_winit",
+    "default_font",
+    "jpeg",
+    "png",
+    "tonemapping_luts",
+    "x11",
+] }
+rapier3d = "0.22"
+serde = { version = "1.0", features = ["derive"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
