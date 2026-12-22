@@ -25,6 +25,7 @@ pub enum QuickAction {
     ExpDown,
     ExpUp,
     Reset,
+    ToggleHelp,
     TogglePad,
 }
 
@@ -154,13 +155,12 @@ pub fn spawn_touch_controls(mut commands: Commands) {
             TouchControlsRoot,
         ))
         .with_children(|root| {
-            // Compact quick-action bar tucked cleanly below the top-left HUD panel
-            // (zero overlap with top-right telemetry on mobile landscape & narrow viewports)
+            // Compact quick-action bar tucked cleanly below the top-left Rank pill
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    top: Val::Px(128.0),
-                    left: Val::Px(18.0),
+                    top: Val::Px(80.0),
+                    left: Val::Px(16.0),
                     column_gap: Val::Px(5.0),
                     flex_direction: FlexDirection::Row,
                     align_items: AlignItems::Center,
@@ -170,24 +170,25 @@ pub fn spawn_touch_controls(mut commands: Commands) {
                 TouchPadContainer,
             ))
             .with_children(|bar| {
-                let quick_buttons: [(&str, QuickAction, Color); 6] = [
+                let quick_buttons: [(&str, QuickAction, Color); 7] = [
                     ("CORK", QuickAction::DemoCorkscrew, border_ochre),
                     ("CART-FULL", QuickAction::DemoCartFull, border_coral),
                     ("EXP-", QuickAction::ExpDown, border_ochre),
                     ("EXP+", QuickAction::ExpUp, border_ochre),
                     ("RESET", QuickAction::Reset, border_coral),
+                    ("?", QuickAction::ToggleHelp, Color::srgba(0.32, 0.90, 0.98, 0.90)),
                     ("PAD", QuickAction::TogglePad, Color::srgba(0.55, 0.72, 0.78, 0.85)),
                 ];
                 for (label, action, bcol) in quick_buttons {
                     bar.spawn((
                         Node {
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
+                            padding: UiRect::axes(Val::Px(7.0), Val::Px(4.0)),
                             border: UiRect::all(Val::Px(1.5)),
                             justify_content: JustifyContent::Center,
                             align_items: AlignItems::Center,
                             ..default()
                         },
-                        BackgroundColor(bg_idle),
+                        BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.68)),
                         BorderColor(bcol),
                         BorderRadius::all(Val::Px(5.0)),
                         TouchQuickButton(action),
@@ -196,7 +197,7 @@ pub fn spawn_touch_controls(mut commands: Commands) {
                         btn.spawn((
                             Text::new(label),
                             TextFont {
-                                font_size: 11.0,
+                                font_size: 10.5,
                                 ..default()
                             },
                             TextColor(text_light),
@@ -205,22 +206,22 @@ pub fn spawn_touch_controls(mut commands: Commands) {
                 }
             });
 
-            // Bottom-left virtual thumbstick (multi-touch movement W/A/S/D)
+            // Bottom-left virtual thumbstick (sleek translucent analog joystick)
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    left: Val::Px(24.0),
-                    bottom: Val::Px(24.0),
-                    width: Val::Px(132.0),
-                    height: Val::Px(132.0),
-                    border: UiRect::all(Val::Px(2.5)),
+                    left: Val::Px(20.0),
+                    bottom: Val::Px(20.0),
+                    width: Val::Px(116.0),
+                    height: Val::Px(116.0),
+                    border: UiRect::all(Val::Px(2.0)),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.08, 0.10, 0.12, 0.56)),
-                BorderColor(border_ochre),
-                BorderRadius::all(Val::Px(66.0)),
+                BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.44)),
+                BorderColor(Color::srgba(0.96, 0.72, 0.22, 0.72)),
+                BorderRadius::all(Val::Px(58.0)),
                 pad_vis,
                 TouchPadContainer,
                 TouchJoystickBase,
@@ -229,23 +230,23 @@ pub fn spawn_touch_controls(mut commands: Commands) {
                 stick
                     .spawn((
                         Node {
-                            width: Val::Px(54.0),
-                            height: Val::Px(54.0),
+                            width: Val::Px(48.0),
+                            height: Val::Px(48.0),
                             border: UiRect::all(Val::Px(2.0)),
                             justify_content: JustifyContent::Center,
                             align_items: AlignItems::Center,
                             ..default()
                         },
-                        BackgroundColor(Color::srgba(0.95, 0.68, 0.22, 0.78)),
+                        BackgroundColor(Color::srgba(0.95, 0.68, 0.22, 0.72)),
                         BorderColor(Color::srgb(0.98, 0.94, 0.84)),
-                        BorderRadius::all(Val::Px(27.0)),
+                        BorderRadius::all(Val::Px(24.0)),
                         TouchJoystickKnob,
                     ))
                     .with_children(|knob| {
                         knob.spawn((
                             Text::new("MOVE"),
                             TextFont {
-                                font_size: 11.0,
+                                font_size: 10.0,
                                 ..default()
                             },
                             TextColor(Color::srgb(0.08, 0.09, 0.11)),
@@ -253,14 +254,14 @@ pub fn spawn_touch_controls(mut commands: Commands) {
                     });
             });
 
-            // Bottom-right multi-touch conscious limb pad (3 ergonomic rows x 4 buttons)
+            // Bottom-right multi-touch conscious limb pad (sleek translucent 3x4 cluster)
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    right: Val::Px(18.0),
-                    bottom: Val::Px(20.0),
+                    right: Val::Px(16.0),
+                    bottom: Val::Px(16.0),
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(7.0),
+                    row_gap: Val::Px(5.0),
                     ..default()
                 },
                 pad_vis,
@@ -291,7 +292,7 @@ pub fn spawn_touch_controls(mut commands: Commands) {
                 for row in rows {
                     pad.spawn(Node {
                         flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(7.0),
+                        column_gap: Val::Px(5.0),
                         ..default()
                     })
                     .with_children(|rnode| {
@@ -299,16 +300,16 @@ pub fn spawn_touch_controls(mut commands: Commands) {
                             rnode
                                 .spawn((
                                     Node {
-                                        width: Val::Px(66.0),
-                                        height: Val::Px(46.0),
-                                        border: UiRect::all(Val::Px(2.0)),
+                                        width: Val::Px(60.0),
+                                        height: Val::Px(40.0),
+                                        border: UiRect::all(Val::Px(1.5)),
                                         justify_content: JustifyContent::Center,
                                         align_items: AlignItems::Center,
                                         ..default()
                                     },
                                     BackgroundColor(bg_idle),
                                     BorderColor(bcol),
-                                    BorderRadius::all(Val::Px(8.0)),
+                                    BorderRadius::all(Val::Px(7.0)),
                                     TouchLimbButton(action),
                                 ))
                                 .with_children(|btn| {

@@ -8,12 +8,12 @@
   />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="theme-color" content="#14171c" />
+  <meta name="theme-color" content="#10141a" />
   <link
     rel="icon"
-    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2314171c'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23f5bd3d' stroke-width='6'/%3E%3Ccircle cx='32' cy='32' r='8' fill='%23e0472e'/%3E%3C/svg%3E"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2310141a'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23f5bd3d' stroke-width='6'/%3E%3Ccircle cx='32' cy='32' r='8' fill='%23ef5638'/%3E%3C/svg%3E"
   />
-  <title>Street Parkour // Physics Tricking Demo</title>
+  <title>STRIDE // Physics Street Parkour &amp; Tricking</title>
 
   <link data-trunk rel="rust" data-cargo-profile="wasm-release" />
   <link data-trunk rel="copy-dir" href="assets/shaders" data-target-path="assets/shaders" />
@@ -37,8 +37,8 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #14171c;
-      color: #f0ece3;
+      background: #10141a;
+      color: #f4efe6;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       touch-action: none;
       user-select: none;
@@ -63,6 +63,7 @@
       outline: none;
     }
 
+    /* Pilot-Launch Title & Loading Overlay */
     #loading-overlay {
       position: fixed;
       inset: 0;
@@ -71,41 +72,94 @@
       align-items: center;
       justify-content: center;
       gap: 14px;
-      background: radial-gradient(circle at 50% 35%, #232a34 0%, #12151a 75%);
-      z-index: 20;
-      transition: opacity 0.35s ease;
+      background: radial-gradient(circle at 52% 32%, rgba(36, 46, 58, 0.92) 0%, rgba(12, 16, 22, 0.96) 72%);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      z-index: 30;
+      transition: opacity 0.38s ease, transform 0.38s ease;
     }
 
     #loading-overlay.hidden {
       opacity: 0;
+      transform: scale(1.02);
       pointer-events: none;
     }
 
-    .title {
-      font-size: 18px;
+    .brand-tag {
+      font-size: 11px;
       font-weight: 700;
-      letter-spacing: 0.08em;
-      color: #f5bd3d;
-      text-align: center;
-      padding: 0 16px;
+      letter-spacing: 0.28em;
+      color: #ef5638;
+      text-transform: uppercase;
+    }
+
+    .title {
+      font-size: clamp(32px, 6vw, 54px);
+      font-weight: 900;
+      letter-spacing: 0.14em;
+      color: #f6ba36;
+      text-shadow: 0 4px 24px rgba(246, 186, 54, 0.25);
+      margin: 0;
+      line-height: 1;
     }
 
     .subtitle {
-      font-size: 13px;
-      color: #c8c3b8;
+      font-size: 13.5px;
+      color: #cfd3d8;
       text-align: center;
       padding: 0 24px;
-      max-width: 420px;
-      line-height: 1.45;
+      max-width: 460px;
+      line-height: 1.5;
     }
 
     .spinner {
-      width: 38px;
-      height: 38px;
+      width: 34px;
+      height: 34px;
       border-radius: 50%;
-      border: 3px solid rgba(245, 189, 61, 0.22);
-      border-top-color: #f5bd3d;
-      animation: spin 0.85s linear infinite;
+      border: 3px solid rgba(246, 186, 54, 0.22);
+      border-top-color: #f6ba36;
+      animation: spin 0.8s linear infinite;
+    }
+
+    #play-btn {
+      display: none;
+      margin-top: 6px;
+      padding: 13px 38px;
+      border: 2px solid #f6ba36;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #f6ba36 0%, #ef5638 100%);
+      color: #0e1218;
+      font-size: 14px;
+      font-weight: 900;
+      letter-spacing: 0.16em;
+      cursor: pointer;
+      box-shadow: 0 8px 28px rgba(239, 86, 56, 0.35);
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    #play-btn:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 12px 32px rgba(246, 186, 54, 0.45);
+    }
+
+    #play-btn:active {
+      transform: scale(0.97);
+    }
+
+    #sound-toggle {
+      position: fixed;
+      top: 80px;
+      right: 16px;
+      z-index: 15;
+      padding: 4px 9px;
+      border: 1.5px solid rgba(246, 186, 54, 0.55);
+      border-radius: 5px;
+      background: rgba(14, 18, 25, 0.70);
+      color: #f4efe6;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      cursor: pointer;
     }
 
     @keyframes spin {
@@ -117,41 +171,238 @@
 </head>
 <body>
   <div id="loading-overlay">
-    <div class="spinner"></div>
-    <div class="title">STREET PARKOUR // PHYSICS TRICKING</div>
+    <div class="brand-tag">PHYSICS-DRIVEN STREET TRICKING</div>
+    <h1 class="title">STRIDE</h1>
+    <div class="spinner" id="loading-spinner"></div>
     <div class="subtitle" id="loading-status">
-      Loading WebAssembly physics &amp; 3D character…
+      Loading 3D physics rig &amp; sunlit warehouse…
     </div>
+    <button id="play-btn" type="button">ENTER WAREHOUSE</button>
   </div>
+
+  <button id="sound-toggle" type="button" title="Toggle Procedural Sound [M]">SFX: ON</button>
 
   <div id="game-container">
     <canvas id="game-canvas"></canvas>
   </div>
 
   <script>
-    // Prevent long-press context menu and pinch-zoom gestures on mobile devices
+    // Prevent mobile long-press context menu and pinch-zoom gestures
     window.addEventListener("contextmenu", (e) => e.preventDefault());
     document.addEventListener("gesturestart", (e) => e.preventDefault());
 
-    function hideLoading() {
+    // -------------------------------------------------------------------------
+    // Procedural Web Audio Soundscape (zero external files, instant playback!)
+    // -------------------------------------------------------------------------
+    const ParkourAudio = (() => {
+      let ctx = null;
+      let muted = false;
+      let noiseBuf = null;
+
+      function ensureCtx() {
+        if (muted) return null;
+        if (!ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          ctx = new AC();
+        }
+        if (ctx.state === "suspended") {
+          ctx.resume().catch(() => {});
+        }
+        if (!noiseBuf && ctx) {
+          const len = ctx.sampleRate * 0.4;
+          noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+          const data = noiseBuf.getChannelData(0);
+          for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        }
+        return ctx;
+      }
+
+      function updateBtn() {
+        const btn = document.getElementById("sound-toggle");
+        if (btn) btn.textContent = muted ? "SFX: OFF" : "SFX: ON";
+      }
+
+      return {
+        unlock() {
+          ensureCtx();
+          updateBtn();
+        },
+        toggleMute() {
+          muted = !muted;
+          updateBtn();
+        },
+        footstep(intensity = 0.6) {
+          const c = ensureCtx();
+          if (!c || !noiseBuf) return;
+          const now = c.currentTime;
+          const src = c.createBufferSource();
+          src.buffer = noiseBuf;
+          const filter = c.createBiquadFilter();
+          filter.type = "bandpass";
+          filter.frequency.setValueAtTime(520 + Math.random() * 260, now);
+          filter.Q.value = 1.8;
+          const gain = c.createGain();
+          const vol = Math.min(0.11, 0.03 + intensity * 0.07);
+          gain.gain.setValueAtTime(vol, now);
+          gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.055);
+          src.connect(filter).connect(gain).connect(c.destination);
+          src.start(now);
+          src.stop(now + 0.06);
+        },
+        jump() {
+          const c = ensureCtx();
+          if (!c) return;
+          const now = c.currentTime;
+          const osc = c.createOscillator();
+          const gain = c.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(140, now);
+          osc.frequency.exponentialRampToValueAtTime(290, now + 0.09);
+          gain.gain.setValueAtTime(0.08, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+          osc.connect(gain).connect(c.destination);
+          osc.start(now);
+          osc.stop(now + 0.12);
+        },
+        whoosh(intensity = 0.7) {
+          const c = ensureCtx();
+          if (!c || !noiseBuf) return;
+          const now = c.currentTime;
+          const src = c.createBufferSource();
+          src.buffer = noiseBuf;
+          const filter = c.createBiquadFilter();
+          filter.type = "bandpass";
+          filter.frequency.setValueAtTime(420, now);
+          filter.frequency.exponentialRampToValueAtTime(1250, now + 0.12);
+          filter.frequency.exponentialRampToValueAtTime(340, now + 0.24);
+          filter.Q.value = 2.4;
+          const gain = c.createGain();
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(0.06 * intensity, now + 0.07);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+          src.connect(filter).connect(gain).connect(c.destination);
+          src.start(now);
+          src.stop(now + 0.26);
+        },
+        slowmoEnter() {
+          const c = ensureCtx();
+          if (!c) return;
+          const now = c.currentTime;
+          const osc = c.createOscillator();
+          const gain = c.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(175, now);
+          osc.frequency.exponentialRampToValueAtTime(52, now + 0.34);
+          gain.gain.setValueAtTime(0.18, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+          osc.connect(gain).connect(c.destination);
+          osc.start(now);
+          osc.stop(now + 0.40);
+        },
+        land(speed = 4.0) {
+          const c = ensureCtx();
+          if (!c) return;
+          const now = c.currentTime;
+          const osc = c.createOscillator();
+          const gain = c.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(115, now);
+          osc.frequency.exponentialRampToValueAtTime(38, now + 0.13);
+          const vol = Math.min(0.20, 0.06 + (speed / 8.0) * 0.12);
+          gain.gain.setValueAtTime(vol, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+          osc.connect(gain).connect(c.destination);
+          osc.start(now);
+          osc.stop(now + 0.16);
+        },
+        wallkick() {
+          const c = ensureCtx();
+          if (!c || !noiseBuf) return;
+          const now = c.currentTime;
+          const src = c.createBufferSource();
+          src.buffer = noiseBuf;
+          const f = c.createBiquadFilter();
+          f.type = "highpass";
+          f.frequency.value = 950;
+          const g = c.createGain();
+          g.gain.setValueAtTime(0.14, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+          src.connect(f).connect(g).connect(c.destination);
+          src.start(now);
+          src.stop(now + 0.09);
+        },
+        trickComplete(combo = 1, gradeIdx = 1) {
+          const c = ensureCtx();
+          if (!c) return;
+          const now = c.currentTime;
+          // Ascending pentatonic celebratory chime scaled by combo & style grade
+          const base = 440 * Math.pow(1.06, Math.min(combo - 1, 8));
+          const notes = gradeIdx >= 3 ? [1, 1.25, 1.5, 2.0] : [1, 1.25, 1.5];
+          notes.forEach((ratio, idx) => {
+            const osc = c.createOscillator();
+            const gain = c.createGain();
+            osc.type = "triangle";
+            const t0 = now + idx * 0.055;
+            osc.frequency.setValueAtTime(base * ratio, t0);
+            gain.gain.setValueAtTime(0.001, t0);
+            gain.gain.linearRampToValueAtTime(0.11, t0 + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.34);
+            osc.connect(gain).connect(c.destination);
+            osc.start(t0);
+            osc.stop(t0 + 0.36);
+          });
+        },
+      };
+    })();
+    window.__parkourAudio = ParkourAudio;
+
+    document.getElementById("sound-toggle").addEventListener("click", (e) => {
+      e.stopPropagation();
+      ParkourAudio.toggleMute();
+    });
+
+    // Smooth title screen transition once WASM is live
+    let readyShown = false;
+    function showReadyState() {
+      if (readyShown) return;
+      readyShown = true;
+      const spinner = document.getElementById("loading-spinner");
+      const status = document.getElementById("loading-status");
+      const btn = document.getElementById("play-btn");
+      if (spinner) spinner.style.display = "none";
+      if (status) {
+        status.textContent =
+          "Coordinate individual body parts — physics creates every trick. Land tricks to build Flow & deepen Slow-Motion.";
+      }
+      if (btn) btn.style.display = "inline-block";
+    }
+
+    function enterWarehouse() {
+      ParkourAudio.unlock();
       const overlay = document.getElementById("loading-overlay");
       if (overlay && !overlay.classList.contains("hidden")) {
         overlay.classList.add("hidden");
-        setTimeout(() => overlay.remove(), 400);
+        setTimeout(() => overlay.remove(), 420);
       }
+      const canvas = document.getElementById("game-canvas");
+      if (canvas) canvas.focus();
     }
 
-    // Trunk fires TrunkApplicationStarted once WASM initializes
-    window.addEventListener("TrunkApplicationStarted", () => {
-      setTimeout(hideLoading, 350);
+    document.getElementById("play-btn").addEventListener("click", enterWarehouse);
+    window.addEventListener("keydown", () => {
+      if (readyShown) enterWarehouse();
     });
 
-    // Fallback: hide overlay once Bevy resizes the WebGL canvas
+    window.addEventListener("TrunkApplicationStarted", () => {
+      setTimeout(showReadyState, 260);
+    });
+
     const poll = setInterval(() => {
       const canvas = document.getElementById("game-canvas");
       if (canvas && canvas.width > 300 && canvas.height > 150) {
         clearInterval(poll);
-        hideLoading();
+        showReadyState();
       }
     }, 250);
   </script>

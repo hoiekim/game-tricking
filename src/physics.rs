@@ -189,6 +189,20 @@ pub struct PhysicsTelemetry {
     pub landing_crouch: f32,
     /// Combined physical wind-up readiness `[0..1]` from recent leg kick + arm lift/arch
     pub swing_momentum: f32,
+    /// Signed pitch angular velocity around character right axis (+ = backflip, - = frontflip)
+    pub pitch_flip_rate: f32,
+    /// Signed roll angular velocity around character forward axis (sideflip / cartwheel)
+    pub roll_flip_rate: f32,
+    /// Current gait cycle phase (radians) for footstep audio sync
+    pub gait_phase: f32,
+    /// True on the frame a hand-vault launches over a crate or rail
+    pub just_vaulted: bool,
+    /// True on the frame an airborne wall-kick fires off a vertical wall
+    pub just_wall_kicked: bool,
+    /// Downward vertical impact speed (m/s) on the touchdown frame (0.0 otherwise)
+    pub just_landed_speed: f32,
+    /// True when standing/running on the angled launch kicker ramp
+    pub on_ramp: bool,
 }
 
 /// Smooth physical push-off drive applied across a realistic ground/hand-contact window (~0.10s)
@@ -346,6 +360,10 @@ pub struct ParkourWorld {
     pub pending_plain_jump_vy: f32,
     /// Previously applied joint targets for smooth slew-rate blending across conscious/subconscious transitions
     pub prev_pose: Option<crate::subconscious::CoordinatedPoseTargets>,
+    /// Per-step tactile event flags pulsed on vault, wall-kick, or touchdown
+    pub step_vaulted: bool,
+    pub step_wall_kicked: bool,
+    pub step_landed_speed: f32,
 }
 
 impl ParkourWorld {
@@ -414,6 +432,9 @@ impl ParkourWorld {
             jump_prep_timer: 0.0,
             pending_plain_jump_vy: 0.0,
             prev_pose: None,
+            step_vaulted: false,
+            step_wall_kicked: false,
+            step_landed_speed: 0.0,
         }
     }
 
@@ -443,6 +464,26 @@ impl ParkourWorld {
             .build();
         collider_set.insert(vault1);
 
+        // Angled launch kicker ramp (left-back parkour flow line: rises toward -Z from z=-8.8 to z=-12.0, top y=1.02m)
+        let ramp_pitch = 18.5_f32.to_radians();
+        let kicker_slope = ColliderBuilder::cuboid(1.4, 0.12, 1.72)
+            .position(Isometry::from_parts(
+                Translation::new(-5.6, 0.42, -10.45),
+                Rotation::from_axis_angle(&Vector::x_axis(), ramp_pitch),
+            ))
+            .friction(0.95)
+            .restitution(0.0)
+            .collision_groups(env_groups)
+            .build();
+        collider_set.insert(kicker_slope);
+        let kicker_back = ColliderBuilder::cuboid(1.4, 0.46, 0.25)
+            .translation(vector![-5.6, 0.46, -12.02])
+            .friction(1.0)
+            .restitution(0.0)
+            .collision_groups(env_groups)
+            .build();
+        collider_set.insert(kicker_back);
+
         // Parkour red shipping container platform (right side, top at y = 1.50m)
         let platform = ColliderBuilder::cuboid(2.2, 0.75, 2.2)
             .translation(vector![6.0, 0.75, -3.5])
@@ -451,6 +492,24 @@ impl ParkourWorld {
             .collision_groups(env_groups)
             .build();
         collider_set.insert(platform);
+
+        // Step-up concrete block flush against -Z back face of red shipping container (top at y = 0.72m)
+        let step_block = ColliderBuilder::cuboid(1.1, 0.36, 0.55)
+            .translation(vector![6.0, 0.36, -6.25])
+            .friction(1.05)
+            .restitution(0.0)
+            .collision_groups(env_groups)
+            .build();
+        collider_set.insert(step_block);
+
+        // Low steel parkour speed-vault rail (right-front lane, top at y = 0.96m)
+        let vault_rail = ColliderBuilder::cuboid(1.4, 0.48, 0.14)
+            .translation(vector![5.4, 0.48, 2.6])
+            .friction(0.95)
+            .restitution(0.0)
+            .collision_groups(env_groups)
+            .build();
+        collider_set.insert(vault_rail);
 
         // Concrete machinery plinth / balance ledge (back center, top at y = 0.70m)
         let ledge = ColliderBuilder::cuboid(3.5, 0.35, 0.7)
@@ -855,6 +914,10 @@ impl ParkourWorld {
     /// Advance physics by `dt` seconds (scaled by slow-motion outside if desired)
     /// using the player's raw `LimbInput`.
     pub fn step(&mut self, dt: f32, input: LimbInput) -> PhysicsTelemetry {
+        self.step_vaulted = false;
+        self.step_wall_kicked = false;
+        self.step_landed_speed = 0.0;
+
         let sub_dt = 1.0 / 120.0;
         let clamped_dt = dt.clamp(0.0, 0.05);
         let steps = ((clamped_dt / sub_dt).round() as usize).max(1);
@@ -923,8 +986,10 @@ impl ParkourWorld {
 
         // Landing shock absorption: trigger smooth knee/hip crouch proportional to downward impact speed
         if !self.prev_feet_grounded && telem.feet_grounded && pelvis_linvel.y < -1.8 {
-            let impact = ((-pelvis_linvel.y - 1.5) / 8.0).clamp(0.22, 1.0);
+            let impact_speed = -pelvis_linvel.y;
+            let impact = ((impact_speed - 1.5) / 8.0).clamp(0.22, 1.0);
             self.landing_crouch = self.landing_crouch.max(impact);
+            self.step_landed_speed = self.step_landed_speed.max(impact_speed);
         }
         self.landing_crouch = (self.landing_crouch - dt * 3.1).max(0.0);
 
@@ -1456,11 +1521,12 @@ impl ParkourWorld {
                 target_angvel: [0.0, 0.0, 0.0],
                 drive_angvel: false,
             };
+            self.step_vaulted = true;
             self.vault_cooldown = 0.55;
             self.foot_push_cooldown = 0.50;
         }
 
-        // 5. Foot Push-Off: Counter-Movement Anticipation for Plain Jumps & Immediate Corkscrew Launch
+        // 5. Foot Push-Off: Counter-Movement Anticipation for Plain Jumps & Immediate Limb-Driven Aerials
         let has_kick_windup =
             input.kick_left || input.kick_right || self.momentum.kick_energy > 0.28;
         let has_upper_set = input.arm_raise > 0.25
@@ -1468,14 +1534,20 @@ impl ParkourWorld {
             || input.torso_pitch < -0.25
             || self.momentum.arch_energy > 0.28;
         let wants_cork_set = has_kick_windup && has_upper_set && input.push_off;
-        let is_plain_jump =
-            !wants_cork_set && input.torso_pitch.abs() <= 0.35 && input.torso_roll.abs() <= 0.35;
+        let wants_bt_set = !wants_cork_set
+            && input.torso_pitch > 0.25
+            && input.head_turn.abs() > 0.25
+            && !wants_bend_down;
+        let is_plain_jump = !wants_cork_set
+            && !wants_bt_set
+            && input.torso_pitch.abs() <= 0.35
+            && input.torso_roll.abs() <= 0.35;
 
         // Tick active counter-movement jump preparation coil; once complete, explode seamlessly into TakeoffDrive!
         if self.jump_prep_timer > 0.0 {
             self.jump_prep_timer = (self.jump_prep_timer - dt).max(0.0);
             if self.jump_prep_timer > 0.04 {
-                // Smooth elastic downward counter-movement pull so pelvis visibly coils ~7-8cm before launch!
+                // Smooth elastic downward counter-movement pull so pelvis visibly coils ~7-10cm before launch!
                 self.rigid_body_set[pelvis_h].add_force(vector![0.0, -340.0, 0.0], true);
             }
             if self.jump_prep_timer <= 0.0 {
@@ -1499,17 +1571,23 @@ impl ParkourWorld {
             let speed_bonus = (telem.speed_horiz * 0.08).min(0.38);
             let leg_swing = if has_kick_windup { 0.30 } else { 0.0 };
             let arm_lift = input.arm_raise.max(self.momentum.arm_lift_energy).clamp(0.0, 1.0) * 0.26;
+            // Kicker ramp converts upward slope momentum into natural big-air launch!
+            let ramp_bonus = if telem.on_ramp && telem.ground_y > 0.30 {
+                (0.45 + telem.speed_horiz * 0.14).min(1.15)
+            } else {
+                0.0
+            };
 
             // Human-scale takeoff speed (vy ~5.2-5.5 m/s after 0.12s push-off -> peak pelvis height ~2.15-2.30m!)
             let launch_vy = if wants_cork_set {
-                4.55 + leg_swing + arm_lift + speed_bonus
+                4.55 + leg_swing + arm_lift + speed_bonus + ramp_bonus * 0.85
             } else {
-                5.35 + speed_bonus * 0.75 + leg_swing * 0.5 + arm_lift * 0.4
+                5.35 + speed_bonus * 0.75 + leg_swing * 0.5 + arm_lift * 0.4 + ramp_bonus
             };
 
             if is_plain_jump {
                 // Standing jump uses a full 0.18s counter-movement squat & arm backswing; full-speed
-                // running jump uses a brisk 0.04s athletic gather step so ledge/plinth leaps stay crisp!
+                // running jump uses a brisk 0.04s athletic gather step so ledge/plinth/ramp leaps stay crisp!
                 self.jump_prep_timer = if telem.speed_horiz < 2.0 { 0.18 } else { 0.04 };
                 self.pending_plain_jump_vy = launch_vy;
             } else {
@@ -1536,10 +1614,17 @@ impl ParkourWorld {
                     heading_right * (5.2 * back_pitch)
                         + Vector::y() * (twist_cmd + swing_dir * 1.5)
                         + (-heading_fwd) * (swing_dir * 4.3)
+                } else if wants_bt_set {
+                    // Butterfly Twist (B-Twist): horizontal chest dip + explosive longitudinal twist!
+                    let twist_sign = -input.head_turn.signum();
+                    heading_right * (-2.6 * input.torso_pitch)
+                        + Vector::y() * (twist_sign * 7.2)
+                        + (-heading_fwd) * (twist_sign * 3.4)
                 } else {
-                    heading_right * (-input.torso_pitch * 4.5)
-                        + Vector::y() * (-input.head_turn * 2.8)
-                        + (-heading_fwd) * (-input.torso_roll * 4.2)
+                    // Pure limb-driven Backflip (K+Space), Frontflip/Webster (I+Space), or Sideflip (J/L+Space)
+                    heading_right * (-input.torso_pitch * 7.0)
+                        + Vector::y() * (-input.head_turn * 4.2)
+                        + (-heading_fwd) * (-input.torso_roll * 7.0)
                 };
 
                 self.takeoff_drive = TakeoffDrive {
@@ -1552,7 +1637,7 @@ impl ParkourWorld {
             }
         }
 
-        // 5b. Airborne Wall-Kick (smooth push off a nearby vertical wall while airborne!)
+        // 5b. Airborne Wall-Kick (push off a vertical wall while airborne; limb inputs add Wall-Kick Flip!)
         if !telem.feet_grounded
             && !telem.hands_grounded
             && telem.wall_contact
@@ -1563,14 +1648,26 @@ impl ParkourWorld {
             && self.wall_kick_cooldown <= 0.0
         {
             let tangent = pelvis_linvel - wall_n * pelvis_linvel.dot(&wall_n);
-            let target_v = wall_n * 4.4 + tangent * 0.45 + Vector::y() * 5.5;
+            let target_v = wall_n * 4.4 + tangent * 0.45 + Vector::y() * 5.6;
+            let wall_right = wall_n.cross(&Vector::y());
+            let wall_ang = if input.torso_pitch.abs() > 0.2
+                || input.torso_roll.abs() > 0.2
+                || input.head_turn.abs() > 0.2
+            {
+                wall_right * (-input.torso_pitch * 7.2)
+                    + Vector::y() * (-input.head_turn * 6.4)
+                    + (-wall_n) * (-input.torso_roll * 6.4)
+            } else {
+                Vector::zeros()
+            };
             self.takeoff_drive = TakeoffDrive {
-                remaining: 0.08,
+                remaining: 0.09,
                 target_vel: [target_v.x, target_v.y, target_v.z],
-                target_angvel: [0.0, 0.0, 0.0],
-                drive_angvel: false,
+                target_angvel: [wall_ang.x, wall_ang.y, wall_ang.z],
+                drive_angvel: wall_ang.norm() > 0.2,
             };
             self.facing_yaw = (-wall_n.x).atan2(-wall_n.z);
+            self.step_wall_kicked = true;
             self.wall_kick_cooldown = 0.50;
         }
 
@@ -2247,11 +2344,21 @@ impl ParkourWorld {
                         }
                     }
 
-                    // Specifically check if a forward-facing obstacle is vaultable (plinth / crate / container)
+                    // Specifically check if a forward-facing obstacle is vaultable (thin rail / plinth / crate / container)
                     if dir_idx == 0 && hit.normal.y.abs() < 0.35 && hit.time_of_impact < 0.78 {
-                        let past_x = pelvis_pos.x + dir.x * (hit.time_of_impact + 0.32);
-                        let past_z = pelvis_pos.z + dir.z * (hit.time_of_impact + 0.32);
-                        let top_y = self.sample_surface_y(past_x, ground_y + 2.35, past_z, 2.6);
+                        let top_near = self.sample_surface_y(
+                            pelvis_pos.x + dir.x * (hit.time_of_impact + 0.10),
+                            ground_y + 2.35,
+                            pelvis_pos.z + dir.z * (hit.time_of_impact + 0.10),
+                            2.6,
+                        );
+                        let top_far = self.sample_surface_y(
+                            pelvis_pos.x + dir.x * (hit.time_of_impact + 0.32),
+                            ground_y + 2.35,
+                            pelvis_pos.z + dir.z * (hit.time_of_impact + 0.32),
+                            2.6,
+                        );
+                        let top_y = top_near.max(top_far);
                         let rel_h = top_y - ground_y;
                         if rel_h >= 0.35 && rel_h <= 1.55 {
                             obstacle_vault_ready = true;
@@ -2338,6 +2445,17 @@ impl ParkourWorld {
         let torso_pos = torso_rb.position().translation.vector;
         let head_pos = head_rb.position().translation.vector;
 
+        // Signed flip rates projected onto the character's heading basis (+ = backflip, - = frontflip)
+        let pitch_flip_rate = p_ang.dot(&heading_right);
+        let roll_flip_rate = p_ang.dot(&(-heading_fwd));
+        // Detect standing/running on the angled launch kicker ramp
+        let on_ramp = feet_grounded
+            && p_pos.x > -7.2
+            && p_pos.x < -4.0
+            && p_pos.z < -8.6
+            && p_pos.z > -12.4
+            && ground_y > 0.04;
+
         PhysicsTelemetry {
             pelvis_pos: [p_pos.x, p_pos.y, p_pos.z],
             pelvis_vel: [p_vel.x, p_vel.y, p_vel.z],
@@ -2365,6 +2483,13 @@ impl ParkourWorld {
             obstacle_top_y,
             landing_crouch: self.landing_crouch,
             swing_momentum: self.momentum.cork_readiness(),
+            pitch_flip_rate,
+            roll_flip_rate,
+            gait_phase: self.gait_phase,
+            just_vaulted: self.step_vaulted,
+            just_wall_kicked: self.step_wall_kicked,
+            just_landed_speed: self.step_landed_speed,
+            on_ramp,
         }
     }
 }

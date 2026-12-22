@@ -116,8 +116,8 @@ fn make_repeating_image(width: u32, height: u32, data: Vec<u8>) -> Image {
     img
 }
 
-/// Dusty industrial concrete warehouse floor with terracotta-red bay grid lines & cracked moss seams
-/// (Board 2 Image 4).
+/// Weathered sunlit concrete warehouse floor with subtle painted tricking-court accents,
+/// oil/scuff wear, hairline cracks, and organic moss seams (Board 2 Image 4).
 pub fn create_warehouse_floor_texture() -> Image {
     let size = 512usize;
     let mut data = vec![0u8; size * size * 4];
@@ -127,39 +127,50 @@ pub fn create_warehouse_floor_texture() -> Image {
             let fx = x as f32;
             let fy = y as f32;
 
-            let n1 = smooth_noise(fx * 0.03, fy * 0.03, 11);
-            let n2 = smooth_noise(fx * 0.11, fy * 0.11, 29);
-            let n3 = smooth_noise(fx * 0.30, fy * 0.30, 73);
-            let base = 0.38 + (n1 * 0.55 + n2 * 0.30 + n3 * 0.15 - 0.5) * 0.22;
+            let n1 = smooth_noise(fx * 0.018, fy * 0.018, 11);
+            let n2 = smooth_noise(fx * 0.075, fy * 0.075, 29);
+            let n3 = smooth_noise(fx * 0.24, fy * 0.24, 73);
+            let grime = smooth_noise(fx * 0.012 + 4.0, fy * 0.012 + 9.0, 137);
+            let base = 0.42 + (n1 * 0.50 + n2 * 0.32 + n3 * 0.18 - 0.5) * 0.24 - (grime - 0.5).max(0.0) * 0.14;
 
-            let mut r = base * 0.94;
+            let mut r = base * 0.96;
             let mut g = base * 0.97;
-            let mut b = base * 1.04;
+            let mut b = base * 1.02;
 
-            // Concrete slab grid + faded terracotta-red painted bay lines
-            let tile = 64;
+            // Concrete expansion joints (larger 128px architectural slabs, softer worn edges)
+            let tile = 128;
             let bx = x % tile;
             let by = y % tile;
             if bx < 2 || by < 2 {
-                r *= 0.45;
-                g *= 0.48;
-                b *= 0.52;
-            } else if (x % 128) >= 3 && (x % 128) <= 6 || (y % 128) >= 3 && (y % 128) <= 6 {
-                if n2 > 0.28 {
-                    r = r * 0.30 + 0.54;
-                    g = g * 0.30 + 0.15;
-                    b = b * 0.30 + 0.12;
+                r *= 0.52;
+                g *= 0.54;
+                b *= 0.58;
+            } else if ((x % 256) >= 4 && (x % 256) <= 8) || ((y % 256) >= 4 && (y % 256) <= 8) {
+                // Faded painted ochre-terracotta industrial bay lane stripe (chipped by wear)
+                if n2 > 0.34 {
+                    let paint = ((n2 - 0.30) * 2.2).clamp(0.0, 0.72);
+                    r = r * (1.0 - paint) + 0.74 * paint;
+                    g = g * (1.0 - paint) + 0.34 * paint;
+                    b = b * (1.0 - paint) + 0.18 * paint;
                 }
             }
 
-            // Subtle dark moss/dirt creeping tight along slab cracks
-            let moss_n = smooth_noise(fx * 0.06, fy * 0.06, 401);
-            let near_crack = bx < 7 || by < 7 || bx > tile - 6 || by > tile - 6;
-            if near_crack && moss_n > 0.58 {
-                let m = ((moss_n - 0.56) * 2.5).clamp(0.0, 0.78);
-                r = r * (1.0 - m) + 0.20 * m;
-                g = g * (1.0 - m) + 0.36 * m;
-                b = b * (1.0 - m) + 0.14 * m;
+            // Hairline diagonal concrete weathering cracks
+            let crack_val = (smooth_noise(fx * 0.055, fy * 0.055, 619) - 0.5).abs();
+            if crack_val < 0.012 && n1 > 0.42 {
+                r *= 0.62;
+                g *= 0.63;
+                b *= 0.66;
+            }
+
+            // Organic moss/dust pockets tucked along expansion joints
+            let moss_n = smooth_noise(fx * 0.05, fy * 0.05, 401);
+            let near_crack = bx < 9 || by < 9 || bx > tile - 8 || by > tile - 8;
+            if near_crack && moss_n > 0.62 {
+                let m = ((moss_n - 0.60) * 2.4).clamp(0.0, 0.68);
+                r = r * (1.0 - m) + 0.22 * m;
+                g = g * (1.0 - m) + 0.38 * m;
+                b = b * (1.0 - m) + 0.15 * m;
             }
 
             let idx = (y * size + x) * 4;
@@ -784,3 +795,155 @@ pub fn create_sneaker_texture() -> Image {
 
     make_repeating_image(size as u32, size as u32, data)
 }
+
+/// Soft alpha-feathered diagonal sunbeam gradient (dissolves smoothly to 0 at all edges — no hard boxes!).
+pub fn create_soft_sunbeam_texture() -> Image {
+    let size = 256usize;
+    let mut data = vec![0u8; size * size * 4];
+    for y in 0..size {
+        let v = y as f32 / (size - 1) as f32; // 0 = top skylight, 1 = floor fade
+        let v_fade = (v / 0.14).clamp(0.0, 1.0) * ((1.0 - v) / 0.55).clamp(0.0, 1.0);
+        for x in 0..size {
+            let u = x as f32 / (size - 1) as f32;
+            let dx = (u - 0.5).abs() * 2.0; // 0 at center, 1 at edge
+            let h_fade = (1.0 - dx * dx).max(0.0).powf(2.2);
+            let streak = 0.72 + 0.28 * (u * 14.0).sin().abs();
+            let alpha = (v_fade * h_fade * streak * 0.16).clamp(0.0, 1.0);
+            let idx = (y * size + x) * 4;
+            data[idx] = 255;
+            data[idx + 1] = 242;
+            data[idx + 2] = 204;
+            data[idx + 3] = (alpha * 255.0) as u8;
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: size as u32,
+            height: size as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        ..default()
+    });
+    img
+}
+
+/// Soft radial contact shadow disc for crisp spatial depth grounding beneath the character's feet.
+pub fn create_contact_shadow_texture() -> Image {
+    let size = 128usize;
+    let mut data = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 / (size - 1) as f32) * 2.0 - 1.0;
+            let v = (y as f32 / (size - 1) as f32) * 2.0 - 1.0;
+            let r2 = (u * u + v * v).min(1.0);
+            let alpha = (1.0 - r2).powf(2.1) * 0.62;
+            let idx = (y * size + x) * 4;
+            data[idx] = 14;
+            data[idx + 1] = 18;
+            data[idx + 2] = 26;
+            data[idx + 3] = (alpha * 255.0) as u8;
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: size as u32,
+            height: size as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        ..default()
+    });
+    img
+}
+
+/// Weathered skate/parkour kicker ramp plywood deck with ochre/black caution chevrons & grip scuffs.
+pub fn create_caution_ramp_texture() -> Image {
+    let size = 256usize;
+    let mut data = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let fx = x as f32;
+            let fy = y as f32;
+            let u = fx / size as f32;
+            let v = fy / size as f32;
+            let grain = smooth_noise(fx * 0.04, fy * 0.25, 811);
+            let wear = smooth_noise(fx * 0.08, fy * 0.08, 823);
+
+            // Warm weathered birch/plywood base
+            let mut r = 0.56 + (grain - 0.5) * 0.16;
+            let mut g = 0.43 + (grain - 0.5) * 0.13;
+            let mut b = 0.29 + (grain - 0.5) * 0.09;
+
+            // Painted safety hazard stripe band along the top takeoff lip (v < 0.18) and side borders
+            if v < 0.18 || u < 0.08 || u > 0.92 {
+                let diag = ((x + y) / 18) % 2 == 0;
+                if diag {
+                    r = 0.92 * (0.85 + 0.15 * wear);
+                    g = 0.66 * (0.85 + 0.15 * wear);
+                    b = 0.16 * (0.85 + 0.15 * wear);
+                } else {
+                    r = 0.14;
+                    g = 0.15;
+                    b = 0.18;
+                }
+            } else {
+                // Center chalk/rubber sneaker scuff tracks pointing up the ramp
+                let center_dist = (u - 0.5).abs();
+                if center_dist < 0.22 && wear > 0.42 {
+                    r *= 0.84;
+                    g *= 0.84;
+                    b *= 0.86;
+                }
+            }
+
+            let idx = (y * size + x) * 4;
+            data[idx] = (r.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 1] = (g.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 2] = (b.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 3] = 255;
+        }
+    }
+    make_repeating_image(size as u32, size as u32, data)
+}
+
+/// Weathered industrial wood pallet slat texture for environmental storytelling props.
+pub fn create_wood_pallet_texture() -> Image {
+    let size = 256usize;
+    let mut data = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let slat = y % 42;
+            let grain = smooth_noise(x as f32 * 0.03, y as f32 * 0.35, 907);
+            let mut r = 0.46 + (grain - 0.5) * 0.18;
+            let mut g = 0.35 + (grain - 0.5) * 0.14;
+            let mut b = 0.23 + (grain - 0.5) * 0.10;
+            if slat < 5 {
+                r *= 0.32;
+                g *= 0.32;
+                b *= 0.34;
+            }
+            let idx = (y * size + x) * 4;
+            data[idx] = (r.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 1] = (g.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 2] = (b.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 3] = 255;
+        }
+    }
+    make_repeating_image(size as u32, size as u32, data)
+}
+

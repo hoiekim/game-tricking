@@ -7,12 +7,36 @@ pub enum TrickPhase {
     AirborneTrick,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StyleGrade {
+    S,
+    A,
+    B,
+    C,
+}
+
+impl StyleGrade {
+    pub fn label(&self) -> &'static str {
+        match self {
+            StyleGrade::S => "S-RANK",
+            StyleGrade::A => "A-RANK",
+            StyleGrade::B => "B-RANK",
+            StyleGrade::C => "CLEAN",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecognizedTrick {
     Corkscrew,
     CartFull,
-    Cartwheel,
+    WallKickFlip,
+    ButterflyTwist,
     Backflip,
+    Frontflip,
+    Sideflip,
+    SpeedVault,
+    Cartwheel,
     Twist360,
     FreestyleTrick,
 }
@@ -22,10 +46,44 @@ impl RecognizedTrick {
         match self {
             RecognizedTrick::Corkscrew => "CORKSCREW",
             RecognizedTrick::CartFull => "CART-FULL",
+            RecognizedTrick::WallKickFlip => "WALL-KICK FLIP",
+            RecognizedTrick::ButterflyTwist => "B-TWIST",
+            RecognizedTrick::Backflip => "BACKFLIP",
+            RecognizedTrick::Frontflip => "FRONTFLIP",
+            RecognizedTrick::Sideflip => "SIDEFLIP",
+            RecognizedTrick::SpeedVault => "SPEED VAULT",
             RecognizedTrick::Cartwheel => "CARTWHEEL",
-            RecognizedTrick::Backflip => "AERIAL FLIP",
             RecognizedTrick::Twist360 => "360 TWIST",
-            RecognizedTrick::FreestyleTrick => "FREESTYLE TRICK",
+            RecognizedTrick::FreestyleTrick => "FREESTYLE",
+        }
+    }
+
+    pub fn base_points(&self) -> u32 {
+        match self {
+            RecognizedTrick::CartFull => 1500,
+            RecognizedTrick::Corkscrew => 1400,
+            RecognizedTrick::WallKickFlip => 1250,
+            RecognizedTrick::ButterflyTwist => 1150,
+            RecognizedTrick::Backflip => 900,
+            RecognizedTrick::Frontflip => 900,
+            RecognizedTrick::Sideflip => 900,
+            RecognizedTrick::Twist360 => 650,
+            RecognizedTrick::Cartwheel => 550,
+            RecognizedTrick::SpeedVault => 450,
+            RecognizedTrick::FreestyleTrick => 400,
+        }
+    }
+
+    pub fn xp_reward(&self) -> f32 {
+        match self {
+            RecognizedTrick::CartFull => 9.0,
+            RecognizedTrick::Corkscrew => 8.5,
+            RecognizedTrick::WallKickFlip => 7.5,
+            RecognizedTrick::ButterflyTwist => 7.0,
+            RecognizedTrick::Backflip | RecognizedTrick::Frontflip | RecognizedTrick::Sideflip => 5.5,
+            RecognizedTrick::Twist360 | RecognizedTrick::Cartwheel => 4.0,
+            RecognizedTrick::SpeedVault => 3.0,
+            RecognizedTrick::FreestyleTrick => 2.5,
         }
     }
 }
@@ -39,17 +97,28 @@ pub struct CompletedTrick {
     pub peak_height: f32,
     pub min_torso_up_dot: f32,
     pub clean_landing: bool,
+    pub points: u32,
+    pub combo_index: u32,
+    pub grade: StyleGrade,
 }
 
 pub struct TrickDetector {
     /// Player Experience stat (0.0 to 100.0). Higher experience => stronger slow-motion in mid-trick.
     pub experience: f32,
+    /// When enabled (live interactive mode), landing tricks organically grants Experience XP!
+    pub auto_xp_progression: bool,
     pub phase: TrickPhase,
     pub time_scale: f32,
     pub flip_deg: f32,
     pub twist_deg: f32,
+    pub pitch_back_deg: f32,
+    pub pitch_fwd_deg: f32,
+    pub roll_deg: f32,
     pub had_hand_plant: bool,
     pub had_swing_kick_takeoff: bool,
+    pub had_wall_kick: bool,
+    pub had_vault: bool,
+    pub had_ramp_launch: bool,
     pub peak_height: f32,
     pub min_torso_up_dot: f32,
     pub trick_duration: f32,
@@ -57,18 +126,37 @@ pub struct TrickDetector {
     pub grounded_settle_time: f32,
     pub last_completed: Option<CompletedTrick>,
     pub completed_history: Vec<CompletedTrick>,
+    /// Score, combo multiplier & animated callout state
+    pub total_score: u32,
+    pub combo_count: u32,
+    pub combo_score: u32,
+    pub combo_timer: f32,
+    pub best_combo: u32,
+    pub callout_timer: f32,
+    /// True on the exact update tick a trick finishes (for audio chime / VFX flash)
+    pub just_completed_trick: bool,
+    /// True on the exact update tick mid-trick slow-mo starts (for time-warp bass drop)
+    pub just_entered_slowmo: bool,
 }
 
 impl TrickDetector {
+    /// Deterministic constructor (fixed `experience`, used by automated tests & benchmarks).
     pub fn new(experience: f32) -> Self {
         Self {
             experience: experience.clamp(0.0, 100.0),
+            auto_xp_progression: false,
             phase: TrickPhase::Normal,
             time_scale: 1.0,
             flip_deg: 0.0,
             twist_deg: 0.0,
+            pitch_back_deg: 0.0,
+            pitch_fwd_deg: 0.0,
+            roll_deg: 0.0,
             had_hand_plant: false,
             had_swing_kick_takeoff: false,
+            had_wall_kick: false,
+            had_vault: false,
+            had_ramp_launch: false,
             peak_height: 0.0,
             min_torso_up_dot: 1.0,
             trick_duration: 0.0,
@@ -76,6 +164,36 @@ impl TrickDetector {
             grounded_settle_time: 0.0,
             last_completed: None,
             completed_history: Vec::new(),
+            total_score: 0,
+            combo_count: 0,
+            combo_score: 0,
+            combo_timer: 0.0,
+            best_combo: 0,
+            callout_timer: 0.0,
+            just_completed_trick: false,
+            just_entered_slowmo: false,
+        }
+    }
+
+    /// Interactive gameplay constructor: landing tricks organically levels up Experience & Slow-Mo mastery!
+    pub fn with_progression(initial_experience: f32) -> Self {
+        let mut d = Self::new(initial_experience);
+        d.auto_xp_progression = true;
+        d
+    }
+
+    /// Human-readable mastery rank for HUD display (`Lv.1 Rookie` -> `Lv.5 Flow Master`).
+    pub fn rank_info(&self) -> (u32, &'static str) {
+        if self.experience >= 90.0 {
+            (5, "FLOW MASTER")
+        } else if self.experience >= 70.0 {
+            (4, "PRO TRICKER")
+        } else if self.experience >= 50.0 {
+            (3, "STREET ACE")
+        } else if self.experience >= 30.0 {
+            (2, "FREERUNNER")
+        } else {
+            (1, "ROOKIE")
         }
     }
 
@@ -84,13 +202,21 @@ impl TrickDetector {
         self.time_scale = 1.0;
         self.flip_deg = 0.0;
         self.twist_deg = 0.0;
+        self.pitch_back_deg = 0.0;
+        self.pitch_fwd_deg = 0.0;
+        self.roll_deg = 0.0;
         self.had_hand_plant = false;
         self.had_swing_kick_takeoff = false;
+        self.had_wall_kick = false;
+        self.had_vault = false;
+        self.had_ramp_launch = false;
         self.peak_height = 0.0;
         self.min_torso_up_dot = 1.0;
         self.trick_duration = 0.0;
         self.air_time = 0.0;
         self.grounded_settle_time = 0.0;
+        self.just_completed_trick = false;
+        self.just_entered_slowmo = false;
     }
 
     /// Computes the target slow-motion time scale for a given experience level (0..=100).
@@ -108,6 +234,34 @@ impl TrickDetector {
     /// Update trick detection from real physics telemetry.
     /// `real_dt` is unscaled wall-clock delta; `sim_dt` is the physics step delta.
     pub fn update(&mut self, real_dt: f32, sim_dt: f32, telem: &PhysicsTelemetry, input: &LimbInput) {
+        self.just_completed_trick = false;
+        self.just_entered_slowmo = false;
+
+        // Tick callout banner & combo chain timer (combo pauses cleanly while mid-trick!)
+        self.callout_timer = (self.callout_timer - real_dt).max(0.0);
+        if !self.is_mid_trick() && self.combo_timer > 0.0 {
+            self.combo_timer = (self.combo_timer - real_dt).max(0.0);
+            if self.combo_timer <= 0.0 {
+                self.combo_count = 0;
+                self.combo_score = 0;
+            }
+        }
+
+        // Track tactile parkour events (vaults, wall-kicks, ramp launches)
+        if telem.just_vaulted {
+            self.had_vault = true;
+            if self.phase == TrickPhase::Normal {
+                // Award immediate stylish Speed Vault in the combo chain!
+                self.award_trick(RecognizedTrick::SpeedVault, true, telem);
+            }
+        }
+        if telem.just_wall_kicked {
+            self.had_wall_kick = true;
+        }
+        if telem.on_ramp && telem.ground_y > 0.35 {
+            self.had_ramp_launch = true;
+        }
+
         // Motion-based detection:
         // 1. Weight-bearing hand-plant on floor or obstacle top (cartwheel / cart-full entry).
         //    Excludes upright wall-bracing so running into a wall doesn't falsely trigger slow-mo.
@@ -135,8 +289,17 @@ impl TrickDetector {
                 if hand_plant_motion {
                     self.start_trick(TrickPhase::HandPlantEntry, telem, input);
                     self.had_hand_plant = true;
+                    self.just_entered_slowmo = true;
                 } else if acrobatic_air {
                     self.start_trick(TrickPhase::AirborneTrick, telem, input);
+                    self.just_entered_slowmo = true;
+                } else if upright_grounded {
+                    // Clear stale wall-kick/ramp flags once back on flat ground
+                    if !telem.on_ramp {
+                        self.had_ramp_launch = false;
+                    }
+                    self.had_wall_kick = false;
+                    self.had_vault = false;
                 }
             }
             TrickPhase::HandPlantEntry | TrickPhase::AirborneTrick => {
@@ -149,9 +312,15 @@ impl TrickDetector {
                     self.phase = TrickPhase::AirborneTrick;
                 }
 
-                // Integrate observed physical rotation angles
+                // Integrate observed physical rotation angles along all 3 biomechanical axes
                 self.flip_deg += telem.flip_rate.abs().to_degrees() * sim_dt;
                 self.twist_deg += telem.twist_rate.abs().to_degrees() * sim_dt;
+                if telem.pitch_flip_rate > 0.0 {
+                    self.pitch_back_deg += telem.pitch_flip_rate.to_degrees() * sim_dt;
+                } else {
+                    self.pitch_fwd_deg += (-telem.pitch_flip_rate).to_degrees() * sim_dt;
+                }
+                self.roll_deg += telem.roll_flip_rate.abs().to_degrees() * sim_dt;
                 self.peak_height = self.peak_height.max(telem.pelvis_pos[1]);
                 self.min_torso_up_dot = self.min_torso_up_dot.min(telem.torso_up_dot);
 
@@ -184,6 +353,9 @@ impl TrickDetector {
         self.phase = phase;
         self.flip_deg = 0.0;
         self.twist_deg = 0.0;
+        self.pitch_back_deg = 0.0;
+        self.pitch_fwd_deg = 0.0;
+        self.roll_deg = 0.0;
         self.had_hand_plant = phase == TrickPhase::HandPlantEntry;
         self.had_swing_kick_takeoff = (input.kick_left || input.kick_right) && !self.had_hand_plant;
         self.peak_height = telem.pelvis_pos[1];
@@ -199,17 +371,31 @@ impl TrickDetector {
 
         let recognized = if self.had_hand_plant && self.flip_deg >= 210.0 && self.twist_deg >= 260.0 {
             Some(RecognizedTrick::CartFull)
+        } else if self.had_wall_kick && (self.flip_deg >= 165.0 || self.twist_deg >= 220.0) {
+            Some(RecognizedTrick::WallKickFlip)
         } else if !self.had_hand_plant
             && inverted
             && self.flip_deg >= 200.0
             && self.twist_deg >= 260.0
         {
             Some(RecognizedTrick::Corkscrew)
+        } else if !self.had_hand_plant
+            && self.twist_deg >= 260.0
+            && self.min_torso_up_dot < 0.55
+            && self.flip_deg < 200.0
+        {
+            Some(RecognizedTrick::ButterflyTwist)
         } else if self.had_hand_plant && self.flip_deg >= 140.0 {
             Some(RecognizedTrick::Cartwheel)
-        } else if inverted && self.flip_deg >= 220.0 {
-            Some(RecognizedTrick::Backflip)
-        } else if self.twist_deg >= 270.0 {
+        } else if inverted && self.flip_deg >= 210.0 {
+            if self.roll_deg > self.pitch_back_deg.max(self.pitch_fwd_deg) * 1.15 {
+                Some(RecognizedTrick::Sideflip)
+            } else if self.pitch_fwd_deg > self.pitch_back_deg * 1.15 {
+                Some(RecognizedTrick::Frontflip)
+            } else {
+                Some(RecognizedTrick::Backflip)
+            }
+        } else if self.twist_deg >= 260.0 {
             Some(RecognizedTrick::Twist360)
         } else if self.flip_deg >= 110.0 || self.twist_deg >= 150.0 {
             Some(RecognizedTrick::FreestyleTrick)
@@ -218,22 +404,65 @@ impl TrickDetector {
         };
 
         if let Some(trick) = recognized {
-            let completed = CompletedTrick {
-                trick,
-                flip_deg: self.flip_deg,
-                twist_deg: self.twist_deg,
-                had_hand_plant: self.had_hand_plant,
-                peak_height: self.peak_height,
-                min_torso_up_dot: self.min_torso_up_dot,
-                clean_landing,
-            };
-            self.last_completed = Some(completed.clone());
-            self.completed_history.push(completed);
+            self.award_trick(trick, clean_landing, telem);
         }
 
         self.phase = TrickPhase::Normal;
         self.had_hand_plant = false;
         self.had_swing_kick_takeoff = false;
+        self.had_wall_kick = false;
+        self.had_vault = false;
+        self.had_ramp_launch = false;
         self.grounded_settle_time = 0.0;
+    }
+
+    fn award_trick(&mut self, trick: RecognizedTrick, clean_landing: bool, telem: &PhysicsTelemetry) {
+        self.combo_count = self.combo_count.saturating_add(1);
+        self.best_combo = self.best_combo.max(self.combo_count);
+        self.combo_timer = 4.0;
+
+        // Height, rotation, and ramp-air bonuses
+        let height_bonus = ((self.peak_height.max(telem.pelvis_pos[1]) - 1.5).max(0.0) * 220.0) as u32;
+        let rot_bonus = ((self.flip_deg + self.twist_deg) * 0.45) as u32;
+        let ramp_bonus = if self.had_ramp_launch { 250 } else { 0 };
+        let clean_mult = if clean_landing { 1.0 } else { 0.65 };
+
+        let raw_pts = ((trick.base_points() + height_bonus + rot_bonus + ramp_bonus) as f32 * clean_mult) as u32;
+        let pts = raw_pts.saturating_mul(self.combo_count.min(10));
+
+        self.combo_score = self.combo_score.saturating_add(pts);
+        self.total_score = self.total_score.saturating_add(pts);
+
+        let grade = if clean_landing && (pts >= 1800 || self.combo_count >= 3 || (self.flip_deg >= 300.0 && self.twist_deg >= 320.0)) {
+            StyleGrade::S
+        } else if clean_landing && (pts >= 1000 || self.combo_count >= 2) {
+            StyleGrade::A
+        } else if clean_landing {
+            StyleGrade::B
+        } else {
+            StyleGrade::C
+        };
+
+        if self.auto_xp_progression {
+            let xp_gain = trick.xp_reward() * if clean_landing { 1.0 } else { 0.4 };
+            self.experience = (self.experience + xp_gain).clamp(0.0, 100.0);
+        }
+
+        let completed = CompletedTrick {
+            trick,
+            flip_deg: self.flip_deg,
+            twist_deg: self.twist_deg,
+            had_hand_plant: self.had_hand_plant,
+            peak_height: self.peak_height.max(telem.pelvis_pos[1]),
+            min_torso_up_dot: self.min_torso_up_dot,
+            clean_landing,
+            points: pts,
+            combo_index: self.combo_count,
+            grade,
+        };
+        self.last_completed = Some(completed.clone());
+        self.completed_history.push(completed);
+        self.callout_timer = 2.8;
+        self.just_completed_trick = true;
     }
 }

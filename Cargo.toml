@@ -32,6 +32,7 @@ bevy = { version = "0.15", default-features = false, features = ["x11"] }
 bevy = { version = "0.15", default-features = false, features = ["webgl2"] }
 getrandom = { version = "0.2", features = ["js"] }
 getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+wasm-bindgen = "0.2"
 
 [profile.dev]
 opt-level = 1

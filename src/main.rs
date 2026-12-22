@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use bevy::{
     asset::AssetMetaCheck,
+    input::mouse::MouseMotion,
     pbr::MaterialPlugin,
     prelude::*,
     render::view::screenshot::{save_to_disk, Screenshot},
@@ -12,11 +13,12 @@ use bevy::core_pipeline::bloom::Bloom;
 use game_tricking::{
     character::{
         setup_rigged_character_system, spawn_parkour_character, sync_character_visuals,
-        update_motion_trails, CharacterSkeletonRig, MotionTrailOrb, TrailAssets,
+        update_motion_trails, CharacterSkeletonRig, ContactShadow, MotionTrailOrb, TrailAssets,
+        VfxParticle,
     },
     demo_scripts::DemoSequence,
-    environment::spawn_warehouse_environment,
-    hud::{spawn_hud, update_hud, ActiveLimbsText, SlowMoBorder, StatusText, TelemetryText},
+    environment::{animate_dust_motes_system, spawn_warehouse_environment},
+    hud::{spawn_hud, update_hud, HudQueries, HudState},
     physics::{LimbInput, ParkourWorld, PhysicsTelemetry},
     shaders::PainterlyMaterial,
     touch_controls::{
@@ -26,6 +28,31 @@ use game_tricking::{
     tricks::TrickDetector,
 };
 
+#[cfg(target_arch = "wasm32")]
+mod web_audio {
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_namespace = ["window", "__parkourAudio"], js_name = footstep)]
+        pub fn footstep(intensity: f32);
+        #[wasm_bindgen(js_namespace = ["window", "__parkourAudio"], js_name = jump)]
+        pub fn jump();
+        #[wasm_bindgen(js_namespace = ["window", "__parkourAudio"], js_name = whoosh)]
+        pub fn whoosh(intensity: f32);
+        #[wasm_bindgen(js_namespace = ["window", "__parkourAudio"], js_name = slowmoEnter)]
+        pub fn slowmo_enter();
+        #[wasm_bindgen(js_namespace = ["window", "__parkourAudio"], js_name = land)]
+        pub fn land(speed: f32);
+        #[wasm_bindgen(js_namespace = ["window", "__parkourAudio"], js_name = wallkick)]
+        pub fn wallkick();
+        #[wasm_bindgen(js_namespace = ["window", "__parkourAudio"], js_name = trickComplete)]
+        pub fn trick_complete(combo: u32, grade_idx: u32);
+        #[wasm_bindgen(js_namespace = ["window", "__parkourAudio"], js_name = toggleMute)]
+        pub fn toggle_mute();
+    }
+}
+
 #[derive(Resource)]
 struct SimState {
     world: ParkourWorld,
@@ -33,6 +60,33 @@ struct SimState {
     telemetry: PhysicsTelemetry,
     last_input: LimbInput,
     active_demo: Option<(DemoSequence, f32)>,
+    prev_gait_half: i32,
+    whoosh_cooldown: f32,
+    prev_feet_grounded: bool,
+}
+
+/// AAA dynamic third-person camera state: orbit angles, preset, dynamic FOV & landing impact thump.
+#[derive(Resource)]
+struct CameraRigState {
+    preset: usize,
+    orbit_yaw: f32,
+    orbit_pitch: f32,
+    current_look: Vec3,
+    current_fov_deg: f32,
+    impact_dip: f32,
+}
+
+impl Default for CameraRigState {
+    fn default() -> Self {
+        Self {
+            preset: 0,
+            orbit_yaw: 0.62,
+            orbit_pitch: 0.24,
+            current_look: Vec3::new(0.0, 1.15, -0.4),
+            current_fov_deg: 52.0,
+            impact_dip: 0.0,
+        }
+    }
 }
 
 #[allow(dead_code)]
@@ -100,14 +154,18 @@ fn main() {
     let telemetry = world.compute_telemetry();
 
     App::new()
-        .insert_resource(ClearColor(Color::srgb(0.76, 0.85, 0.88)))
+        .insert_resource(ClearColor(Color::srgb(0.76, 0.85, 0.89)))
         .insert_resource(SimState {
             world,
-            detector: TrickDetector::new(80.0),
+            detector: TrickDetector::with_progression(55.0),
             telemetry,
             last_input: LimbInput::default(),
             active_demo: None,
+            prev_gait_half: 0,
+            whoosh_cooldown: 0.0,
+            prev_feet_grounded: true,
         })
+        .insert_resource(CameraRigState::default())
         .insert_resource(CaptureDemoConfig {
             output_dir: capture_dir,
             mode: capture_mode,
@@ -121,8 +179,7 @@ fn main() {
                 })
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        title: "Street Parkour — Physics Tricking Demo (Rust / Bevy + Rapier 3D)"
-                            .into(),
+                        title: "STRIDE // Physics Street Parkour & Tricking".into(),
                         resolution: (1280.0_f32, 720.0_f32).into(),
                         canvas: Some("#game-canvas".into()),
                         fit_canvas_to_parent: true,
@@ -147,6 +204,7 @@ fn main() {
             Update,
             (
                 setup_rigged_character_system,
+                animate_dust_motes_system,
                 update_touch_controls_system,
                 simulation_and_input_system,
                 sync_visuals_and_hud_system,
@@ -162,19 +220,23 @@ fn setup_camera(mut commands: Commands) {
     let cam = commands
         .spawn((
             Camera3d::default(),
+            Projection::Perspective(PerspectiveProjection {
+                fov: 52.0_f32.to_radians(),
+                ..default()
+            }),
             Camera {
                 hdr: !cfg!(target_arch = "wasm32"),
                 ..default()
             },
             DistanceFog {
-                color: Color::srgb(0.62, 0.70, 0.72),
+                color: Color::srgb(0.64, 0.72, 0.75),
                 falloff: FogFalloff::Linear {
-                    start: 18.0,
-                    end: 65.0,
+                    start: 19.0,
+                    end: 66.0,
                 },
                 ..default()
             },
-            Transform::from_xyz(3.2, 2.2, 4.8).looking_at(Vec3::new(0.0, 2.2, -10.0), Vec3::Y),
+            Transform::from_xyz(3.2, 2.2, 4.8).looking_at(Vec3::new(0.0, 1.3, -1.0), Vec3::Y),
             MainCamera,
         ))
         .id();
@@ -240,11 +302,27 @@ fn simulation_and_input_system(
     keys: Res<ButtonInput<KeyCode>>,
     touch: Res<TouchControlState>,
     capture: Res<CaptureDemoConfig>,
+    mut hud_state: ResMut<HudState>,
+    mut cam_rig: ResMut<CameraRigState>,
     mut sim: ResMut<SimState>,
 ) {
     // Capture mode drives simulation deterministically in capture_demo_driver_system
     if capture.output_dir.is_some() {
         return;
+    }
+
+    if keys.just_pressed(KeyCode::KeyH) || touch.pending_action == Some(QuickAction::ToggleHelp) {
+        hud_state.show_trickbook = !hud_state.show_trickbook;
+    }
+    if keys.just_pressed(KeyCode::F3) {
+        hud_state.show_debug_telemetry = !hud_state.show_debug_telemetry;
+    }
+    if keys.just_pressed(KeyCode::KeyC) {
+        cam_rig.preset = (cam_rig.preset + 1) % 3;
+    }
+    #[cfg(target_arch = "wasm32")]
+    if keys.just_pressed(KeyCode::KeyM) {
+        web_audio::toggle_mute();
     }
 
     let exp_down = keys.just_pressed(KeyCode::BracketLeft)
@@ -296,6 +374,52 @@ fn simulation_and_input_system(
 
     let telem = sim.world.step(sim_dt, input);
     sim.detector.update(real_dt, sim_dt, &telem, &input);
+
+    // Trigger camera impact cushion dip on hard landings
+    if telem.just_landed_speed > 2.8 {
+        let dip = ((telem.just_landed_speed - 2.5) * 0.055).clamp(0.05, 0.28);
+        cam_rig.impact_dip = cam_rig.impact_dip.max(dip);
+    }
+
+    // Trigger Procedural Web Audio cues synced to physical gait, jumps, slow-mo & tricks!
+    sim.whoosh_cooldown = (sim.whoosh_cooldown - real_dt).max(0.0);
+    let gait_half = (telem.gait_phase / std::f32::consts::PI).floor() as i32;
+    #[cfg(target_arch = "wasm32")]
+    {
+        if telem.feet_grounded && telem.speed_horiz > 1.2 && gait_half != sim.prev_gait_half {
+            web_audio::footstep((telem.speed_horiz / 6.2).clamp(0.25, 1.0));
+        }
+        if sim.prev_feet_grounded && !telem.feet_grounded && telem.pelvis_vel[1] > 1.8 {
+            web_audio::jump();
+        }
+        if telem.just_landed_speed > 2.2 {
+            web_audio::land(telem.just_landed_speed);
+        }
+        if telem.just_wall_kicked {
+            web_audio::wallkick();
+        }
+        if sim.detector.just_entered_slowmo {
+            web_audio::slowmo_enter();
+        }
+        if !telem.feet_grounded && telem.angular_speed > 5.0 && sim.whoosh_cooldown <= 0.0 {
+            web_audio::whoosh((telem.angular_speed / 12.0).clamp(0.3, 1.0));
+            sim.whoosh_cooldown = 0.28;
+        }
+        if sim.detector.just_completed_trick {
+            if let Some(last) = &sim.detector.last_completed {
+                let g = match last.grade {
+                    game_tricking::tricks::StyleGrade::S => 3,
+                    game_tricking::tricks::StyleGrade::A => 2,
+                    game_tricking::tricks::StyleGrade::B => 1,
+                    game_tricking::tricks::StyleGrade::C => 0,
+                };
+                web_audio::trick_complete(last.combo_index, g);
+            }
+        }
+    }
+    sim.prev_gait_half = gait_half;
+    sim.prev_feet_grounded = telem.feet_grounded;
+
     sim.telemetry = telem;
     sim.last_input = input;
 }
@@ -306,12 +430,24 @@ fn sync_visuals_and_hud_system(
     trail_assets: ResMut<TrailAssets>,
     rig: Res<CharacterSkeletonRig>,
     sim: Res<SimState>,
-    transform_q: Query<&mut Transform, Without<MotionTrailOrb>>,
-    orb_q: Query<(Entity, &mut MotionTrailOrb, &mut Transform)>,
-    status_q: Query<&mut Text, (With<StatusText>, Without<TelemetryText>, Without<ActiveLimbsText>)>,
-    telem_q: Query<&mut Text, (With<TelemetryText>, Without<StatusText>, Without<ActiveLimbsText>)>,
-    limbs_q: Query<&mut Text, (With<ActiveLimbsText>, Without<StatusText>, Without<TelemetryText>)>,
-    border_q: Query<(&mut Node, &mut BorderColor), With<SlowMoBorder>>,
+    hud_state: Res<HudState>,
+    transform_q: Query<
+        &mut Transform,
+        (Without<MotionTrailOrb>, Without<VfxParticle>, Without<ContactShadow>),
+    >,
+    orb_q: Query<
+        (Entity, &mut MotionTrailOrb, &mut Transform),
+        (Without<VfxParticle>, Without<ContactShadow>),
+    >,
+    particle_q: Query<
+        (Entity, &mut VfxParticle, &mut Transform),
+        (Without<MotionTrailOrb>, Without<ContactShadow>),
+    >,
+    shadow_q: Query<
+        &mut Transform,
+        (With<ContactShadow>, Without<MotionTrailOrb>, Without<VfxParticle>),
+    >,
+    hud_q: HudQueries,
 ) {
     sync_character_visuals(&sim.world, &rig, transform_q);
     update_motion_trails(
@@ -321,116 +457,175 @@ fn sync_visuals_and_hud_system(
         &sim.detector,
         &sim.telemetry,
         orb_q,
+        particle_q,
+        shadow_q,
     );
 
     let mode_label = match sim.active_demo {
         Some((seq, _)) => seq.name(),
-        None => "Interactive Limb Control",
+        None => "Interactive",
     };
     update_hud(
         &sim.detector,
         &sim.telemetry,
         &sim.last_input,
+        &hud_state,
         mode_label,
-        status_q,
-        telem_q,
-        limbs_q,
-        border_q,
+        hud_q,
     );
 }
 
 fn camera_follow_system(
+    time: Res<Time>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    mut mouse_motion: EventReader<MouseMotion>,
+    touch: Res<TouchControlState>,
     sim: Res<SimState>,
     capture: Res<CaptureDemoConfig>,
-    mut cam_q: Query<&mut Transform, With<MainCamera>>,
+    mut rig: ResMut<CameraRigState>,
+    mut cam_q: Query<(&mut Transform, &mut Projection), With<MainCamera>>,
 ) {
-    if let Ok(mut cam) = cam_q.get_single_mut() {
-        let p = Vec3::from_array(sim.telemetry.pelvis_pos);
-        if capture.output_dir.is_some() {
-            let (cam_pos, look_target) = match capture.mode {
-                CaptureMode::MotionAudit => {
-                    // 6 passes x 10 frames = 60 stages:
-                    // 0: Walk (side-3/4 -X), 1: Sprint (side-3/4 -X), 2: Jump w/ Prep (side -X),
-                    // 3: Turn/Brake/Wall (3/4 +Z/+X), 4: Corkscrew (3/4), 5: Cart-Full (3/4)
-                    let pass = capture.stage / 10;
-                    let cam_y = (p.y * 0.35 + 1.15).clamp(1.15, 2.30);
-                    let look_y = (p.y * 0.55 + 0.45).clamp(0.88, 1.90);
-                    match pass {
-                        0 | 1 => (
-                            Vec3::new(p.x - 2.65, cam_y, p.z - 1.35),
-                            Vec3::new(p.x, look_y, p.z - 0.15),
-                        ),
-                        2 => (
-                            Vec3::new(p.x - 3.65, (p.y * 0.55 + 1.05).clamp(1.25, 2.45), p.z + 0.65),
-                            Vec3::new(p.x, (p.y * 0.72 + 0.32).clamp(0.92, 2.05), p.z),
-                        ),
-                        3 => (
-                            Vec3::new(p.x + 2.45, cam_y + 0.25, p.z + 2.45),
-                            Vec3::new(p.x - 0.15, look_y, p.z),
-                        ),
-                        _ => (
-                            Vec3::new(p.x + 2.95, cam_y + 0.15, p.z + 2.55),
-                            Vec3::new(p.x, look_y, p.z - 0.20),
-                        ),
-                    }
+    let Ok((mut cam, mut proj)) = cam_q.get_single_mut() else {
+        return;
+    };
+    let p = Vec3::from_array(sim.telemetry.pelvis_pos);
+
+    if capture.output_dir.is_some() {
+        let (cam_pos, look_target) = match capture.mode {
+            CaptureMode::MotionAudit => {
+                let pass = capture.stage / 10;
+                let cam_y = (p.y * 0.35 + 1.15).clamp(1.15, 2.30);
+                let look_y = (p.y * 0.55 + 0.45).clamp(0.88, 1.90);
+                match pass {
+                    0 | 1 => (
+                        Vec3::new(p.x - 2.65, cam_y, p.z - 1.35),
+                        Vec3::new(p.x, look_y, p.z - 0.15),
+                    ),
+                    2 => (
+                        Vec3::new(p.x - 3.65, (p.y * 0.55 + 1.05).clamp(1.25, 2.45), p.z + 0.65),
+                        Vec3::new(p.x, (p.y * 0.72 + 0.32).clamp(0.92, 2.05), p.z),
+                    ),
+                    3 => (
+                        Vec3::new(p.x + 2.45, cam_y + 0.25, p.z + 2.45),
+                        Vec3::new(p.x - 0.15, look_y, p.z),
+                    ),
+                    _ => (
+                        Vec3::new(p.x + 2.95, cam_y + 0.15, p.z + 2.55),
+                        Vec3::new(p.x, look_y, p.z - 0.20),
+                    ),
                 }
-                CaptureMode::Filmstrips => {
-                    // 4 passes x 10 frames = 40 stages:
-                    // pass 0: Cart-Full 3/4, pass 1: Cart-Full Side (+X),
-                    // pass 2: Corkscrew 3/4, pass 3: Corkscrew Side (+X).
-                    let pass = capture.stage / 10;
-                    let is_side = pass % 2 == 1;
-                    let cam_y = (p.y * 0.35 + 1.25).clamp(1.25, 2.35);
-                    let look_y = (p.y * 0.55 + 0.55).clamp(0.95, 1.95);
-                    if is_side {
-                        (
-                            Vec3::new(p.x - 3.35, cam_y, p.z - 0.15),
-                            Vec3::new(p.x, look_y, p.z - 0.15),
-                        )
-                    } else {
-                        (
-                            Vec3::new(p.x + 2.95, cam_y + 0.15, p.z + 2.55),
-                            Vec3::new(p.x, look_y, p.z - 0.20),
-                        )
-                    }
+            }
+            CaptureMode::Filmstrips => {
+                let pass = capture.stage / 10;
+                let is_side = pass % 2 == 1;
+                let cam_y = (p.y * 0.35 + 1.25).clamp(1.25, 2.35);
+                let look_y = (p.y * 0.55 + 0.55).clamp(0.95, 1.95);
+                if is_side {
+                    (
+                        Vec3::new(p.x - 3.35, cam_y, p.z - 0.15),
+                        Vec3::new(p.x, look_y, p.z - 0.15),
+                    )
+                } else {
+                    (
+                        Vec3::new(p.x + 2.95, cam_y + 0.15, p.z + 2.55),
+                        Vec3::new(p.x, look_y, p.z - 0.20),
+                    )
                 }
-                CaptureMode::Scenarios => {
-                    let (offset, look_offset) = match capture.stage {
-                        0 => (Vec3::new(2.7, 0.55, 1.4), Vec3::new(0.0, 0.15, -0.3)),  // Sprint stride side-3/4
-                        1 => (Vec3::new(2.5, 0.35, 1.8), Vec3::new(0.0, -0.05, 0.0)), // Landing cushion crouch
-                        2 => (Vec3::new(2.8, 0.55, 2.6), Vec3::new(0.0, 0.0, 0.0)),   // Standing on 0.70m concrete plinth
-                        3 => (Vec3::new(2.6, 0.55, 2.2), Vec3::new(-0.3, 0.15, 0.0)), // Wall bracing against left graffiti wall
-                        4 => (Vec3::new(2.9, 0.45, 2.3), Vec3::new(0.0, -0.2, -0.4)), // Mid-vault over 1.10m teal crate
-                        _ => (Vec3::new(0.6, 0.75, 4.2), Vec3::new(-0.6, -0.2, 0.0)), // Corkscrew launched off 1.50m red container
-                    };
-                    (p + offset, p + look_offset)
-                }
-                CaptureMode::Demo => {
-                    let (offset, look_offset) = match capture.stage {
-                        0 => (Vec3::new(0.85, 0.08, -2.55), Vec3::new(0.0, -0.06, 0.0)), // Full-body front-3/4 silhouette
-                        1 => (Vec3::new(0.32, 0.56, -1.10), Vec3::new(0.0, 0.48, 0.0)),  // Head/face/hair & bomber close-up
-                        2 => (Vec3::new(2.2, 1.25, 4.3), Vec3::new(-0.3, 1.45, -10.0)),  // Warehouse cathedral establishing
-                        3 => (Vec3::new(2.4, 0.65, 2.1), Vec3::new(0.0, 0.05, -0.2)),    // Cart-Full hand-plant (hero centered)
-                        4 => (Vec3::new(2.8, 0.45, 2.6), Vec3::new(0.0, 0.0, -0.3)),     // Cart-Full twist apex (hero centered)
-                        _ => (Vec3::new(2.7, 0.40, 2.6), Vec3::new(0.0, 0.0, -0.3)),     // Corkscrew apex (hero centered)
-                    };
-                    (p + offset, p + look_offset)
-                }
-            };
-            let mut cam_pos = cam_pos;
-            cam_pos.x = cam_pos.x.clamp(-9.4, 9.4);
-            cam_pos.z = cam_pos.z.clamp(-19.5, 6.0);
-            cam.translation = cam_pos;
-            cam.look_at(look_target, Vec3::Y);
-        } else {
-            let mut target_pos = p + Vec3::new(3.6, 1.65, 4.4);
-            // Keep camera cleanly inside the cathedral warehouse walls (x in ±10.2, z in -20.6..+6.6)
-            target_pos.x = target_pos.x.clamp(-9.1, 9.1);
-            target_pos.y = target_pos.y.clamp(1.1, 9.2);
-            target_pos.z = target_pos.z.clamp(-19.2, 5.7);
-            cam.translation = cam.translation.lerp(target_pos, 0.12);
-            cam.look_at(p + Vec3::new(0.0, 0.25, -0.5), Vec3::Y);
-        }
+            }
+            CaptureMode::Scenarios => {
+                let (offset, look_offset) = match capture.stage {
+                    0 => (Vec3::new(2.7, 0.55, 1.4), Vec3::new(0.0, 0.15, -0.3)),
+                    1 => (Vec3::new(2.5, 0.35, 1.8), Vec3::new(0.0, -0.05, 0.0)),
+                    2 => (Vec3::new(2.8, 0.55, 2.6), Vec3::new(0.0, 0.0, 0.0)),
+                    3 => (Vec3::new(2.6, 0.55, 2.2), Vec3::new(-0.3, 0.15, 0.0)),
+                    4 => (Vec3::new(2.9, 0.45, 2.3), Vec3::new(0.0, -0.2, -0.4)),
+                    _ => (Vec3::new(0.6, 0.75, 4.2), Vec3::new(-0.6, -0.2, 0.0)),
+                };
+                (p + offset, p + look_offset)
+            }
+            CaptureMode::Demo => {
+                let (offset, look_offset) = match capture.stage {
+                    0 => (Vec3::new(0.85, 0.08, -2.55), Vec3::new(0.0, -0.06, 0.0)),
+                    1 => (Vec3::new(0.32, 0.56, -1.10), Vec3::new(0.0, 0.48, 0.0)),
+                    2 => (Vec3::new(2.4, 1.45, 4.6), Vec3::new(-0.4, 1.35, -9.5)),
+                    3 => (Vec3::new(2.4, 0.65, 2.1), Vec3::new(0.0, 0.05, -0.2)),
+                    4 => (Vec3::new(2.8, 0.45, 2.6), Vec3::new(0.0, 0.0, -0.3)),
+                    _ => (Vec3::new(2.7, 0.40, 2.6), Vec3::new(0.0, 0.0, -0.3)),
+                };
+                (p + offset, p + look_offset)
+            }
+        };
+        let mut cam_pos = cam_pos;
+        cam_pos.x = cam_pos.x.clamp(-9.4, 9.4);
+        cam_pos.z = cam_pos.z.clamp(-19.5, 6.0);
+        cam.translation = cam_pos;
+        cam.look_at(look_target, Vec3::Y);
+        return;
+    }
+
+    // --- Interactive AAA Dynamic Camera ---
+    let dt = time.delta_secs().clamp(0.001, 0.05);
+
+    // Mouse-drag orbit (Right/Middle drag anywhere, or Left drag when touch pad is hidden)
+    let allow_orbit = mouse_buttons.pressed(MouseButton::Right)
+        || mouse_buttons.pressed(MouseButton::Middle)
+        || (!touch.visible && mouse_buttons.pressed(MouseButton::Left));
+    let mut delta = Vec2::ZERO;
+    for ev in mouse_motion.read() {
+        delta += ev.delta;
+    }
+    if allow_orbit && delta.length_squared() > 0.0 {
+        rig.orbit_yaw -= delta.x * 0.0055;
+        rig.orbit_pitch = (rig.orbit_pitch + delta.y * 0.0045).clamp(-0.08, 0.72);
+    }
+
+    // Decay subtle landing impact cushion dip
+    rig.impact_dip *= (-dt * 8.5).exp();
+
+    // Camera presets: 0 = Dynamic Street 3/4, 1 = Low Hero Skate-Style, 2 = Wide Arena
+    let (base_dist, pitch_bias, height_bias) = match rig.preset {
+        1 => (4.2, -0.10, 0.78),
+        2 => (7.8, 0.22, 2.55),
+        _ => (5.3, 0.0, 1.38),
+    };
+
+    // Slight dramatic pull-in & slow orbit flourish during mid-trick slow-motion!
+    let slowmo_t = if sim.detector.is_mid_trick() {
+        ((1.0 - sim.detector.time_scale) / 0.75).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dist = base_dist * (1.0 - 0.14 * slowmo_t);
+    let pitch = (rig.orbit_pitch + pitch_bias).clamp(-0.06, 0.78);
+    let yaw = rig.orbit_yaw;
+
+    let orbit_offset = Vec3::new(
+        dist * yaw.sin() * pitch.cos(),
+        height_bias + dist * pitch.sin() - rig.impact_dip,
+        dist * yaw.cos() * pitch.cos(),
+    );
+
+    // Subtle velocity look-ahead so the player always sees upcoming rails, ramps & landings!
+    let vel = Vec3::from_array(sim.telemetry.pelvis_vel);
+    let look_ahead = Vec3::new(vel.x * 0.18, (vel.y * 0.08).clamp(-0.25, 0.35), vel.z * 0.18);
+    let desired_look = p + Vec3::new(0.0, 0.22 - rig.impact_dip * 0.4, -0.25) + look_ahead;
+
+    let mut target_pos = p + orbit_offset;
+    target_pos.x = target_pos.x.clamp(-9.2, 9.2);
+    target_pos.y = target_pos.y.clamp(0.85, 9.4);
+    target_pos.z = target_pos.z.clamp(-19.4, 5.9);
+
+    let follow_alpha = (1.0 - (-dt * 8.5).exp()).clamp(0.04, 0.35);
+    cam.translation = cam.translation.lerp(target_pos, follow_alpha);
+    rig.current_look = rig.current_look.lerp(desired_look, (1.0 - (-dt * 11.0).exp()).clamp(0.05, 0.45));
+    cam.look_at(rig.current_look, Vec3::Y);
+
+    // Dynamic FOV: widens smoothly on high-speed sprint (+7 deg), narrows dramatically during slow-mo (-8 deg)!
+    let speed_norm = (sim.telemetry.speed_horiz / 6.2).clamp(0.0, 1.0);
+    let target_fov = 52.0 + speed_norm * 6.5 - slowmo_t * 8.5;
+    rig.current_fov_deg += (target_fov - rig.current_fov_deg) * (dt * 6.0).clamp(0.0, 1.0);
+    if let Projection::Perspective(ref mut p_proj) = *proj {
+        p_proj.fov = rig.current_fov_deg.to_radians();
     }
 }
 

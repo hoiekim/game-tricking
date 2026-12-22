@@ -1,10 +1,103 @@
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology},
+};
 
 use crate::shaders::{
-    create_corrugated_container_texture, create_graffiti_wall_texture,
-    create_warehouse_floor_texture, create_weathered_brick_wall_texture, painterly_mat,
+    create_caution_ramp_texture, create_corrugated_container_texture, create_graffiti_wall_texture,
+    create_soft_sunbeam_texture, create_warehouse_floor_texture,
+    create_weathered_brick_wall_texture, create_wood_pallet_texture, painterly_mat,
     PainterlyMaterial,
 };
+
+/// Floating golden sunlit dust mote drifting gently through the warehouse light shafts.
+#[derive(Component)]
+pub struct DustMote {
+    pub base_pos: Vec3,
+    pub phase: f32,
+    pub speed: f32,
+    pub amp: Vec3,
+}
+
+/// Builds a tapered, gently curving multi-segment grass blade (no blocky rectangles!).
+fn build_tapered_grass_blade_mesh() -> Mesh {
+    let positions: Vec<[f32; 3]> = vec![
+        [-0.036, 0.00, 0.00], // 0: base left
+        [0.036, 0.00, 0.00],  // 1: base right
+        [-0.028, 0.22, 0.02], // 2: mid-low left
+        [0.028, 0.22, 0.02],  // 3: mid-low right
+        [-0.014, 0.44, 0.07], // 4: mid-high left
+        [0.014, 0.44, 0.07],  // 5: mid-high right
+        [0.000, 0.62, 0.14],  // 6: pointed curving tip
+    ];
+    let normals: Vec<[f32; 3]> = vec![
+        [0.0, 0.25, 0.97],
+        [0.0, 0.25, 0.97],
+        [0.0, 0.30, 0.95],
+        [0.0, 0.30, 0.95],
+        [0.0, 0.42, 0.91],
+        [0.0, 0.42, 0.91],
+        [0.0, 0.55, 0.84],
+    ];
+    let uvs: Vec<[f32; 2]> = vec![
+        [0.0, 1.0],
+        [1.0, 1.0],
+        [0.1, 0.65],
+        [0.9, 0.65],
+        [0.25, 0.30],
+        [0.75, 0.30],
+        [0.5, 0.0],
+    ];
+    // Double-sided indices so grass blades never vanish from opposite camera angles
+    let indices = vec![
+        0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4, 4, 5, 6,
+        0, 3, 1, 0, 2, 3, 2, 5, 3, 2, 4, 5, 4, 6, 5,
+    ];
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Builds a crisp diamond/pointed ivy leaf frond mesh.
+fn build_pointed_leaf_mesh() -> Mesh {
+    let positions: Vec<[f32; 3]> = vec![
+        [0.0, 0.0, 0.0],     // 0: stem base
+        [-0.12, 0.10, 0.02], // 1: left lobe
+        [0.12, 0.10, 0.02],  // 2: right lobe
+        [0.0, 0.28, 0.06],   // 3: pointed tip
+    ];
+    let normals: Vec<[f32; 3]> = vec![[0.0, 0.3, 0.95]; 4];
+    let uvs: Vec<[f32; 2]> = vec![[0.5, 1.0], [0.0, 0.5], [1.0, 0.5], [0.5, 0.0]];
+    let indices = vec![0, 2, 3, 0, 3, 1, 0, 3, 2, 0, 1, 3];
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+pub fn animate_dust_motes_system(time: Res<Time>, mut query: Query<(&DustMote, &mut Transform)>) {
+    let t = time.elapsed_secs();
+    for (mote, mut tf) in &mut query {
+        let a = t * mote.speed + mote.phase;
+        tf.translation = mote.base_pos
+            + Vec3::new(
+                a.sin() * mote.amp.x,
+                (a * 0.7).cos() * mote.amp.y,
+                (a * 0.55 + 1.2).sin() * mote.amp.z,
+            );
+    }
+}
 
 pub fn spawn_warehouse_environment(
     mut commands: Commands,
@@ -18,10 +111,13 @@ pub fn spawn_warehouse_environment(
     let graffiti_left_tex = images.add(create_graffiti_wall_texture(17));
     let graffiti_right_tex = images.add(create_graffiti_wall_texture(93));
     let graffiti_back_tex = images.add(create_graffiti_wall_texture(211));
-    let container_red_tex = images.add(create_corrugated_container_texture([0.62, 0.22, 0.17]));
-    let container_teal_tex = images.add(create_corrugated_container_texture([0.22, 0.36, 0.40]));
+    let container_red_tex = images.add(create_corrugated_container_texture([0.64, 0.22, 0.16]));
+    let container_teal_tex = images.add(create_corrugated_container_texture([0.21, 0.38, 0.42]));
+    let ramp_tex = images.add(create_caution_ramp_texture());
+    let pallet_tex = images.add(create_wood_pallet_texture());
+    let sunbeam_tex = images.add(create_soft_sunbeam_texture());
 
-    let warm_rim = Vec4::new(1.0, 0.90, 0.68, 0.25);
+    let warm_rim = Vec4::new(1.0, 0.90, 0.68, 0.26);
 
     // 1. Painterly Warehouse Materials
     let floor_mat = materials.add(painterly_mat(
@@ -30,7 +126,7 @@ pub fn spawn_warehouse_environment(
         0.04,
         LinearRgba::BLACK,
         Vec4::new(1.0, 0.92, 0.76, 0.12),
-        0.10,
+        0.08,
         Some(floor_tex),
     ));
     let brick_wall_mat = materials.add(painterly_mat(
@@ -39,7 +135,7 @@ pub fn spawn_warehouse_environment(
         0.03,
         LinearRgba::BLACK,
         warm_rim,
-        0.35,
+        0.30,
         Some(brick_tex),
     ));
     let graffiti_left_mat = materials.add(painterly_mat(
@@ -48,7 +144,7 @@ pub fn spawn_warehouse_environment(
         0.03,
         LinearRgba::BLACK,
         warm_rim,
-        0.38,
+        0.32,
         Some(graffiti_left_tex),
     ));
     let graffiti_right_mat = materials.add(painterly_mat(
@@ -57,7 +153,7 @@ pub fn spawn_warehouse_environment(
         0.03,
         LinearRgba::BLACK,
         warm_rim,
-        0.38,
+        0.32,
         Some(graffiti_right_tex),
     ));
     let graffiti_back_mat = materials.add(painterly_mat(
@@ -66,16 +162,25 @@ pub fn spawn_warehouse_environment(
         0.03,
         LinearRgba::BLACK,
         warm_rim,
-        0.35,
+        0.30,
         Some(graffiti_back_tex),
     ));
     let rust_steel = materials.add(painterly_mat(
-        Color::srgb(0.24, 0.19, 0.17),
-        0.74,
+        Color::srgb(0.22, 0.18, 0.17),
+        0.72,
         0.55,
         LinearRgba::BLACK,
         warm_rim,
-        0.48,
+        0.42,
+        None,
+    ));
+    let rail_gold = materials.add(painterly_mat(
+        Color::srgb(0.92, 0.67, 0.18),
+        0.38,
+        0.35,
+        LinearRgba::BLACK,
+        Vec4::new(1.0, 0.95, 0.76, 0.42),
+        0.38,
         None,
     ));
     let concrete_plinth = materials.add(painterly_mat(
@@ -84,7 +189,7 @@ pub fn spawn_warehouse_environment(
         0.04,
         LinearRgba::BLACK,
         warm_rim,
-        0.45,
+        0.40,
         None,
     ));
     let container_red_mat = materials.add(painterly_mat(
@@ -93,7 +198,7 @@ pub fn spawn_warehouse_environment(
         0.35,
         LinearRgba::BLACK,
         warm_rim,
-        0.52,
+        0.46,
         Some(container_red_tex),
     ));
     let container_teal_mat = materials.add(painterly_mat(
@@ -102,44 +207,100 @@ pub fn spawn_warehouse_environment(
         0.35,
         LinearRgba::BLACK,
         warm_rim,
-        0.52,
+        0.46,
         Some(container_teal_tex),
     ));
+    let ramp_deck_mat = materials.add(painterly_mat(
+        Color::WHITE,
+        0.78,
+        0.08,
+        LinearRgba::BLACK,
+        warm_rim,
+        0.38,
+        Some(ramp_tex),
+    ));
+    let pallet_mat = materials.add(painterly_mat(
+        Color::WHITE,
+        0.88,
+        0.02,
+        LinearRgba::BLACK,
+        warm_rim,
+        0.38,
+        Some(pallet_tex),
+    ));
+    let barrel_teal = materials.add(painterly_mat(
+        Color::srgb(0.18, 0.42, 0.48),
+        0.55,
+        0.45,
+        LinearRgba::BLACK,
+        warm_rim,
+        0.42,
+        None,
+    ));
+    let barrel_ochre = materials.add(painterly_mat(
+        Color::srgb(0.84, 0.54, 0.16),
+        0.55,
+        0.42,
+        LinearRgba::BLACK,
+        warm_rim,
+        0.42,
+        None,
+    ));
     let moss_dark = materials.add(painterly_mat(
-        Color::srgb(0.22, 0.38, 0.16),
+        Color::srgb(0.20, 0.37, 0.15),
         0.92,
         0.0,
         LinearRgba::BLACK,
         Vec4::new(0.75, 0.95, 0.45, 0.35),
-        0.42,
+        0.32,
         None,
     ));
     let moss_bright = materials.add(painterly_mat(
-        Color::srgb(0.42, 0.58, 0.20),
+        Color::srgb(0.39, 0.56, 0.19),
         0.90,
         0.0,
         LinearRgba::BLACK,
         Vec4::new(0.88, 0.98, 0.52, 0.40),
-        0.40,
+        0.30,
         None,
     ));
+    let court_paint_mat = std_materials.add(StandardMaterial {
+        base_color: Color::srgba(0.92, 0.66, 0.20, 0.42),
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.92,
+        ..default()
+    });
     // Bright sunlit sky panes behind tall industrial factory windows
     let window_sky_mat = std_materials.add(StandardMaterial {
-        base_color: Color::srgb(0.86, 0.94, 0.96),
-        emissive: LinearRgba::rgb(1.45, 1.62, 1.58),
+        base_color: Color::srgb(0.88, 0.95, 0.98),
+        emissive: LinearRgba::rgb(1.48, 1.64, 1.62),
         unlit: true,
         ..default()
     });
-    // Translucent golden-dust volumetric sunbeam shafts
+    let lamp_glow_mat = std_materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.93, 0.75),
+        emissive: LinearRgba::rgb(2.2, 1.85, 1.25),
+        unlit: true,
+        ..default()
+    });
+    // Feathered soft-alpha volumetric sunbeam shafts (ZERO hard box edges!)
     let sunbeam_mat = std_materials.add(StandardMaterial {
-        base_color: Color::srgba(1.0, 0.95, 0.80, 0.085),
+        base_color: Color::WHITE,
+        base_color_texture: Some(sunbeam_tex),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
         cull_mode: None,
         ..default()
     });
+    let dust_mote_mat = std_materials.add(StandardMaterial {
+        base_color: Color::srgba(1.0, 0.93, 0.74, 0.72),
+        emissive: LinearRgba::rgb(1.2, 1.05, 0.65),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        ..default()
+    });
 
-    // 2. Main Warehouse Floor (top surface at y = 0.0, tiled with UV repeat via multiple slabs)
+    // 2. Main Warehouse Floor (top surface at y = 0.0)
     let tile_mesh = meshes.add(Cuboid::new(10.0, 1.0, 10.0));
     for ix in -2..=2 {
         for iz in -3..=1 {
@@ -151,34 +312,113 @@ pub fn spawn_warehouse_environment(
         }
     }
 
-    // 3. Parkour Obstacles (exact match with Rapier colliders in physics.rs)
-    // Left Vault Block (-5.5, 0.55, -2.0): weathered teal industrial cargo crate
+    // Subtle painted street-parkour tricking court ring & runway cues on central open floor
+    let court_ring = meshes.add(Annulus::new(2.75, 2.92));
+    commands.spawn((
+        Mesh3d(court_ring),
+        MeshMaterial3d(court_paint_mat.clone()),
+        Transform::from_xyz(0.0, 0.004, -5.0)
+            .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+    ));
+    let lane_dash = meshes.add(Cuboid::new(0.16, 0.006, 1.1));
+    for lz in [-1.8_f32, -8.2] {
+        commands.spawn((
+            Mesh3d(lane_dash.clone()),
+            MeshMaterial3d(court_paint_mat.clone()),
+            Transform::from_xyz(0.0, 0.003, lz),
+        ));
+    }
+
+    // 3. Parkour Flow Obstacles (exact match with Rapier colliders in physics.rs!)
+    // 3a. Left Vault Crate (-5.5, 0.55, -2.0): weathered teal crate with rusted steel edge frame
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(2.8, 1.1, 1.8))),
         MeshMaterial3d(container_teal_mat),
         Transform::from_xyz(-5.5, 0.55, -2.0),
     ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(2.86, 0.08, 1.86))),
+        MeshMaterial3d(rust_steel.clone()),
+        Transform::from_xyz(-5.5, 1.08, -2.0),
+    ));
 
-    // Right Platform (6.0, 0.75, -3.5): weathered rusted red shipping container (Board 2 Image 3!)
+    // 3b. Angled Launch Kicker Ramp (-5.6, 0.42, -10.45): hazard-striped deck + steel side rails
+    let ramp_pitch = 18.5_f32.to_radians();
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(2.8, 0.24, 3.44))),
+        MeshMaterial3d(ramp_deck_mat),
+        Transform::from_xyz(-5.6, 0.42, -10.45).with_rotation(Quat::from_rotation_x(ramp_pitch)),
+    ));
+    // Side coping steel rails & solid under-lip backing block
+    for sx in [-1.42_f32, 1.42] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.09, 0.28, 3.48))),
+            MeshMaterial3d(rust_steel.clone()),
+            Transform::from_xyz(-5.6 + sx, 0.44, -10.45)
+                .with_rotation(Quat::from_rotation_x(ramp_pitch)),
+        ));
+    }
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(2.8, 0.92, 0.50))),
+        MeshMaterial3d(rust_steel.clone()),
+        Transform::from_xyz(-5.6, 0.46, -12.02),
+    ));
+
+    // 3c. Right Shipping Container (6.0, 0.75, -3.5): weathered rusted red container + steel rim
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(4.4, 1.5, 4.4))),
         MeshMaterial3d(container_red_mat.clone()),
         Transform::from_xyz(6.0, 0.75, -3.5),
     ));
-    // Upper visual container cap/ribs accent (non-colliding decorative rusted steel frame)
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(4.52, 0.12, 4.52))),
         MeshMaterial3d(rust_steel.clone()),
         Transform::from_xyz(6.0, 1.48, -3.5),
     ));
 
-    // Back Center Balance Ledge (0.0, 0.35, -13.0): abandoned concrete machinery plinth (Board 2 Image 2!)
+    // 3d. Container Step-Up Concrete Block (6.0, 0.36, -6.25): lets players climb cleanly onto container
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(2.2, 0.72, 1.1))),
+        MeshMaterial3d(concrete_plinth.clone()),
+        Transform::from_xyz(6.0, 0.36, -6.25),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(2.26, 0.06, 1.16))),
+        MeshMaterial3d(rust_steel.clone()),
+        Transform::from_xyz(6.0, 0.71, -6.25),
+    ));
+
+    // 3e. Low Steel Parkour Speed-Vault Rail (5.4, 0.48, 2.6): yellow safety top bar + steel legs
+    commands.spawn((
+        Mesh3d(meshes.add(Cylinder::new(0.055, 2.8))),
+        MeshMaterial3d(rail_gold.clone()),
+        Transform::from_xyz(5.4, 0.91, 2.6)
+            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(2.65, 0.06, 0.06))),
+        MeshMaterial3d(rust_steel.clone()),
+        Transform::from_xyz(5.4, 0.45, 2.6),
+    ));
+    for lx in [-1.25_f32, 1.25] {
+        commands.spawn((
+            Mesh3d(meshes.add(Cylinder::new(0.048, 0.92))),
+            MeshMaterial3d(rust_steel.clone()),
+            Transform::from_xyz(5.4 + lx, 0.46, 2.6),
+        ));
+        commands.spawn((
+            Mesh3d(meshes.add(Cuboid::new(0.28, 0.05, 0.28))),
+            MeshMaterial3d(rust_steel.clone()),
+            Transform::from_xyz(5.4 + lx, 0.025, 2.6),
+        ));
+    }
+
+    // 3f. Back Center Balance Ledge (0.0, 0.35, -13.0): concrete machinery plinth
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(7.0, 0.7, 1.4))),
         MeshMaterial3d(concrete_plinth.clone()),
         Transform::from_xyz(0.0, 0.35, -13.0),
     ));
-    // Industrial rusted steel anchor plates on the plinth
     for px in [-2.2_f32, 0.0, 2.2] {
         commands.spawn((
             Mesh3d(meshes.add(Cuboid::new(1.1, 0.06, 0.9))),
@@ -187,7 +427,7 @@ pub fn spawn_warehouse_environment(
         ));
     }
 
-    // 4. Left & Right Cathedral-like Warehouse Walls with Graffiti Murals + Tall Factory Windows
+    // 4. Cathedral-like Warehouse Walls with Graffiti Murals + Tall Factory Windows
     let lower_wall_mesh = meshes.add(Cuboid::new(0.6, 4.6, 8.0));
     let upper_pier_mesh = meshes.add(Cuboid::new(0.65, 7.0, 1.3));
     let window_pane_mesh = meshes.add(Cuboid::new(0.08, 6.2, 6.6));
@@ -208,7 +448,6 @@ pub fn spawn_warehouse_environment(
             MeshMaterial3d(brick_wall_mat.clone()),
             Transform::from_xyz(-10.5, 8.1, z - 4.0),
         ));
-        // Tall left industrial window glowing with soft daylight
         commands.spawn((
             Mesh3d(window_pane_mesh.clone()),
             MeshMaterial3d(window_sky_mat.clone()),
@@ -229,7 +468,7 @@ pub fn spawn_warehouse_environment(
             ));
         }
 
-        // Right wall (x = +10.5) — leave upper window open to let directional sunlight stream through mullions!
+        // Right wall (x = +10.5) — open upper windows let real directional sun cast crisp grid shadows!
         commands.spawn((
             Mesh3d(lower_wall_mesh.clone()),
             MeshMaterial3d(graffiti_right_mat.clone()),
@@ -240,7 +479,6 @@ pub fn spawn_warehouse_environment(
             MeshMaterial3d(brick_wall_mat.clone()),
             Transform::from_xyz(10.5, 8.1, z - 4.0),
         ));
-        // Right window steel mullions (open sky behind them so real directional sun casts grid shadows!)
         for mv in -2..=2 {
             commands.spawn((
                 Mesh3d(mullion_v_mesh.clone()),
@@ -257,8 +495,7 @@ pub fn spawn_warehouse_environment(
         }
     }
 
-    // 5. Back Facade Wall (z = -21.0) with Massive Iconic Industrial Factory Window (Board 2 Image 2 & 4!)
-    // Left & right weathered brick piers framing the big back window
+    // 5. Back Facade Wall (z = -21.0) with Massive Iconic Industrial Factory Window
     for x in [-7.6_f32, 7.6] {
         commands.spawn((
             Mesh3d(meshes.add(Cuboid::new(6.4, 12.0, 0.7))),
@@ -266,19 +503,16 @@ pub fn spawn_warehouse_environment(
             Transform::from_xyz(x, 6.0, -21.0),
         ));
     }
-    // Lower back graffiti wall below the big window
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(9.2, 3.8, 0.7))),
         MeshMaterial3d(graffiti_back_mat.clone()),
         Transform::from_xyz(0.0, 1.9, -21.0),
     ));
-    // Upper lintel above the big window
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(9.2, 1.8, 0.7))),
         MeshMaterial3d(rust_steel.clone()),
         Transform::from_xyz(0.0, 11.1, -21.0),
     ));
-    // Massive glowing daylight back window + steel grid mullions
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(8.8, 6.6, 0.1))),
         MeshMaterial3d(window_sky_mat.clone()),
@@ -299,7 +533,7 @@ pub fn spawn_warehouse_environment(
         ));
     }
 
-    // Front Enclosing End-Wall (z = +7.0) meeting side walls cleanly so 360° camera shots stay inside
+    // Front Enclosing End-Wall (z = +7.0)
     for x in [-7.6_f32, 7.6] {
         commands.spawn((
             Mesh3d(meshes.add(Cuboid::new(6.8, 12.0, 0.7))),
@@ -325,10 +559,13 @@ pub fn spawn_warehouse_environment(
         ));
     }
 
-    // 6. Rusty Steel I-Beam Columns, Side Catwalk Beams & Overhead Skylight Roof Trusses
+    // 6. Rusty Steel I-Beam Columns, Side Catwalks, Roof Trusses & Hanging Industrial Dome Lamps
     let col_mesh = meshes.add(Cuboid::new(0.42, 11.6, 0.42));
     let truss_bottom_mesh = meshes.add(Cuboid::new(20.6, 0.34, 0.34));
     let truss_rafter_mesh = meshes.add(Cuboid::new(11.4, 0.26, 0.26));
+    let lamp_cord = meshes.add(Cylinder::new(0.025, 2.4));
+    let lamp_shade = meshes.add(Cone::new(0.55, 0.42));
+    let lamp_bulb = meshes.add(Sphere::new(0.14));
 
     for i in 0..6 {
         let z = 3.0 - i as f32 * 4.6;
@@ -354,6 +591,26 @@ pub fn spawn_warehouse_environment(
             MeshMaterial3d(rust_steel.clone()),
             Transform::from_xyz(5.0, 12.6, z).with_rotation(Quat::from_rotation_z(-0.28)),
         ));
+        // Hanging industrial warehouse lamps on alternating trusses
+        if i % 2 == 1 {
+            for lx in [-3.4_f32, 3.4] {
+                commands.spawn((
+                    Mesh3d(lamp_cord.clone()),
+                    MeshMaterial3d(rust_steel.clone()),
+                    Transform::from_xyz(lx, 9.9, z),
+                ));
+                commands.spawn((
+                    Mesh3d(lamp_shade.clone()),
+                    MeshMaterial3d(rust_steel.clone()),
+                    Transform::from_xyz(lx, 8.65, z),
+                ));
+                commands.spawn((
+                    Mesh3d(lamp_bulb.clone()),
+                    MeshMaterial3d(lamp_glow_mat.clone()),
+                    Transform::from_xyz(lx, 8.46, z),
+                ));
+            }
+        }
     }
 
     let purlin_mesh = meshes.add(Cuboid::new(0.20, 0.20, 28.0));
@@ -373,40 +630,72 @@ pub fn spawn_warehouse_environment(
         ));
     }
 
-    // 7. Overgrown Nature: Jagged Multi-Blade Grass Tufts & Climbing Leafy Ivy (Board 2 Images 1, 2, 4)
-    let blade_mesh = meshes.add(Cuboid::new(0.07, 0.55, 0.02));
-    let leaf_card_mesh = meshes.add(Cuboid::new(0.26, 0.22, 0.03));
+    // 7. Environmental Storytelling Props (safely tucked along perimeter corners, clear of play lanes)
+    let barrel_mesh = meshes.add(Cylinder::new(0.30, 0.92));
+    let pallet_mesh = meshes.add(Cuboid::new(1.25, 0.14, 1.05));
+    let barrel_spots: [(f32, f32, bool); 5] = [
+        (-8.6, -18.8, true),
+        (-7.9, -19.2, false),
+        (8.6, -18.5, false),
+        (8.7, -10.8, true),
+        (-8.8, 4.6, false),
+    ];
+    for (bx, bz, is_teal) in barrel_spots {
+        commands.spawn((
+            Mesh3d(barrel_mesh.clone()),
+            MeshMaterial3d(if is_teal {
+                barrel_teal.clone()
+            } else {
+                barrel_ochre.clone()
+            }),
+            Transform::from_xyz(bx, 0.46, bz),
+        ));
+    }
+    // Stacked weathered wooden pallets tucked near back corners
+    for (px, pz, stack) in [(-8.2_f32, -16.8, 2usize), (8.2, -16.2, 3), (-8.4, -6.4, 1)] {
+        for s in 0..stack {
+            commands.spawn((
+                Mesh3d(pallet_mesh.clone()),
+                MeshMaterial3d(pallet_mat.clone()),
+                Transform::from_xyz(px, 0.07 + s as f32 * 0.15, pz)
+                    .with_rotation(Quat::from_rotation_y(0.18 * (s as f32 + px))),
+            ));
+        }
+    }
+
+    // 8. Tapered Curved Grass Tufts & Pointed Ivy Fronds (ZERO blocky rectangles!)
+    let blade_mesh = meshes.add(build_tapered_grass_blade_mesh());
+    let leaf_mesh = meshes.add(build_pointed_leaf_mesh());
 
     let grass_clusters: [(f32, f32, f32); 18] = [
-        (-9.2, -1.0, 1.3),
-        (-8.6, -3.8, 1.1),
-        (-9.4, -7.0, 1.5),
-        (-8.9, -11.2, 1.2),
-        (-9.3, -15.8, 1.4),
-        (-6.8, -1.1, 0.9),
-        (-4.2, -2.9, 0.8),
-        (9.2, -0.8, 1.3),
-        (9.0, -7.2, 1.4),
-        (9.3, -12.2, 1.4),
-        (8.9, -17.0, 1.2),
-        (3.8, -5.6, 0.9),
-        (-4.0, -12.6, 1.0),
-        (4.1, -13.3, 1.0),
-        (-2.6, -7.8, 0.75),
-        (3.2, -9.4, 0.8),
-        (-5.8, -19.8, 1.4),
-        (5.4, -19.8, 1.3),
+        (-9.2, -1.0, 1.15),
+        (-8.6, -3.8, 1.00),
+        (-9.4, -7.0, 1.25),
+        (-8.9, -11.2, 1.10),
+        (-9.3, -15.8, 1.25),
+        (-6.9, -1.0, 0.85),
+        (-4.1, -2.9, 0.78),
+        (9.2, -0.8, 1.15),
+        (9.0, -7.2, 1.25),
+        (9.3, -12.2, 1.20),
+        (8.9, -17.0, 1.15),
+        (3.8, -5.8, 0.82),
+        (-3.9, -12.7, 0.90),
+        (4.0, -13.3, 0.90),
+        (-2.8, -14.2, 0.72),
+        (3.2, -14.5, 0.75),
+        (-5.8, -19.8, 1.25),
+        (5.4, -19.8, 1.20),
     ];
 
     for (ci, &(cx, cz, scale)) in grass_clusters.iter().enumerate() {
-        for b in 0..11 {
-            let angle = (b as f32) * 0.58 + (ci as f32) * 1.1;
-            let rad = (b % 4) as f32 * 0.16 * scale;
+        for b in 0..13 {
+            let angle = (b as f32) * 0.51 + (ci as f32) * 1.13;
+            let rad = (b % 4) as f32 * 0.15 * scale;
             let ox = cx + angle.cos() * rad;
             let oz = cz + angle.sin() * rad;
-            let tilt_x = ((b % 3) as f32 - 1.0) * 0.34;
-            let tilt_z = ((b % 5) as f32 - 2.0) * 0.16;
-            let h_scale = (0.65 + (b % 4) as f32 * 0.22) * scale;
+            let tilt_x = 0.12 + (b % 3) as f32 * 0.16;
+            let h_scale = (0.62 + (b % 4) as f32 * 0.22) * scale;
             let mat = if (b + ci) % 3 == 0 {
                 moss_bright.clone()
             } else {
@@ -415,98 +704,115 @@ pub fn spawn_warehouse_environment(
             commands.spawn((
                 Mesh3d(blade_mesh.clone()),
                 MeshMaterial3d(mat),
-                Transform::from_xyz(ox, 0.22 * h_scale, oz)
-                    .with_rotation(Quat::from_euler(EulerRot::YXZ, angle, tilt_x, tilt_z))
+                Transform::from_xyz(ox, 0.0, oz)
+                    .with_rotation(Quat::from_euler(EulerRot::YXZ, angle, tilt_x, 0.0))
                     .with_scale(Vec3::new(scale, h_scale, scale)),
             ));
         }
     }
 
-    // Climbing leafy ivy vines wrapping up rusty left & right steel columns
     let ivy_columns: [(f32, f32); 4] = [(-9.5, -1.6), (-9.5, -10.8), (9.5, -6.2), (9.5, -15.4)];
     for (ci, &(ix, iz)) in ivy_columns.iter().enumerate() {
-        for step in 0..14 {
-            let h = 0.4 + step as f32 * 0.32;
-            let theta = step as f32 * 0.85 + ci as f32;
-            let ox = ix + theta.cos() * 0.28;
-            let oz = iz + theta.sin() * 0.28;
+        for step in 0..18 {
+            let h = 0.35 + step as f32 * 0.28;
+            let theta = step as f32 * 0.88 + ci as f32;
+            let ox = ix + theta.cos() * 0.25;
+            let oz = iz + theta.sin() * 0.25;
             let mat = if step % 3 == 0 {
                 moss_bright.clone()
             } else {
                 moss_dark.clone()
             };
             commands.spawn((
-                Mesh3d(leaf_card_mesh.clone()),
+                Mesh3d(leaf_mesh.clone()),
                 MeshMaterial3d(mat),
                 Transform::from_xyz(ox, h, oz).with_rotation(Quat::from_euler(
                     EulerRot::YXZ,
                     theta,
-                    0.45,
-                    0.35,
+                    0.55,
+                    0.25,
                 )),
             ));
         }
     }
 
-    // 8. Volumetric-style Diagonal Daylight Sunbeam Shafts (Board 2 Image 3 & 4)
-    let shaft_mesh = meshes.add(Cuboid::new(2.6, 15.0, 0.08));
+    // 9. Soft Feathered Volumetric Sunbeam Shafts + 54 Drifting Golden Sunlit Dust Motes!
+    let shaft_mesh = meshes.add(Rectangle::new(4.2, 16.5));
     for i in 0..4 {
-        let z = -1.5 - i as f32 * 4.5;
+        let z = -1.2 - i as f32 * 4.6;
         commands.spawn((
             Mesh3d(shaft_mesh.clone()),
             MeshMaterial3d(sunbeam_mat.clone()),
-            Transform::from_xyz(2.8, 6.2, z)
-                .with_rotation(Quat::from_rotation_z(0.46) * Quat::from_rotation_y(0.15)),
+            Transform::from_xyz(2.6, 6.4, z)
+                .with_rotation(Quat::from_rotation_z(0.46) * Quat::from_rotation_y(0.14)),
         ));
     }
 
-    // 9. Rich Sunlit Daylight Lighting (Dramatic Warm Sun Patches vs Cool Atmospheric Shadows)
+    let mote_mesh = meshes.add(Sphere::new(0.024));
+    for i in 0..54 {
+        let fi = i as f32;
+        let sx = -5.5 + ((fi * 3.71).sin() * 0.5 + 0.5) * 12.5;
+        let sy = 1.1 + ((fi * 2.13).cos() * 0.5 + 0.5) * 6.4;
+        let sz = -17.5 + ((fi * 1.47).sin() * 0.5 + 0.5) * 19.5;
+        commands.spawn((
+            Mesh3d(mote_mesh.clone()),
+            MeshMaterial3d(dust_mote_mat.clone()),
+            Transform::from_xyz(sx, sy, sz),
+            DustMote {
+                base_pos: Vec3::new(sx, sy, sz),
+                phase: fi * 0.9,
+                speed: 0.45 + (i % 5) as f32 * 0.14,
+                amp: Vec3::new(0.32, 0.24, 0.28),
+            },
+        ));
+    }
+
+    // 10. Rich Sunlit Daylight Lighting (Dramatic Warm Afternoon Sun vs. Cool Atmospheric Sky)
     commands.insert_resource(AmbientLight {
-        color: Color::srgb(0.56, 0.68, 0.78),
-        brightness: 440.0,
+        color: Color::srgb(0.55, 0.68, 0.80),
+        brightness: 430.0,
     });
 
-    // Strong warm afternoon sun streaming diagonally through the right skylights & roof trusses!
     commands.spawn((
         DirectionalLight {
             color: Color::srgb(1.0, 0.90, 0.70),
-            illuminance: 27_000.0,
+            illuminance: 28_500.0,
             shadows_enabled: true,
             ..default()
         },
         Transform::from_xyz(14.0, 18.0, 6.0).looking_at(Vec3::new(-1.0, 0.0, -5.0), Vec3::Y),
     ));
 
-    // Soft cool skylight bounce from the huge back factory window
+    // Cool sky bounce from the huge back factory window
     commands.spawn((
         PointLight {
-            color: Color::srgb(0.72, 0.88, 0.98),
-            intensity: 540_000.0,
-            range: 28.0,
+            color: Color::srgb(0.70, 0.88, 0.99),
+            intensity: 560_000.0,
+            range: 30.0,
             shadows_enabled: false,
             ..default()
         },
         Transform::from_xyz(0.0, 6.5, -17.5),
     ));
 
-    // Warm sunlit bounce light near the center parkour runway so the character pops cleanly
+    // Warm sunlit bounce light over central tricking court
     commands.spawn((
         PointLight {
-            color: Color::srgb(1.0, 0.88, 0.68),
-            intensity: 340_000.0,
-            range: 18.0,
+            color: Color::srgb(1.0, 0.89, 0.70),
+            intensity: 360_000.0,
+            range: 20.0,
             shadows_enabled: false,
             ..default()
         },
-        Transform::from_xyz(2.2, 4.2, -1.5),
+        Transform::from_xyz(2.2, 4.4, -1.8),
     ));
 
-    // Warm sunlit front-right floor-bounce fill so character portrait & face cel-shading glow warmly
+    // Warm floor-bounce fill for clean portrait & face cel-shading
     commands.spawn((
         PointLight {
             color: Color::srgb(1.0, 0.92, 0.78),
-            intensity: 380_000.0,
-            range: 14.0,
+            intensity: 390_000.0,
+            range: 15.0,
             shadows_enabled: false,
             ..default()
         },
