@@ -194,41 +194,86 @@ pub struct CoordinatedPoseTargets {
     pub active_subconscious_arms: f32,
 }
 
+/// Dynamic motion and environmental context consumed by the Subconscious auto-posturing layer.
+#[derive(Debug, Clone, Copy)]
+pub struct PoseContext {
+    pub gait_phase: f32,
+    /// Smoothly blended locomotion intensity `[0.0, 1.0]` (0 = idle, 0.4 = walk/jog, 1.0 = sprint)
+    pub run_blend: f32,
+    /// Current torso forward/back pitch in heading frame (radians, negative = leaning forward)
+    pub torso_pitch_local: f32,
+    /// Current torso side roll in heading frame (radians, positive = leaning left)
+    pub torso_roll_local: f32,
+    /// Horizontal unit forward vector of the character's current facing heading
+    pub heading_fwd: [f32; 3],
+    /// Horizontal unit right vector of the character's current facing heading
+    pub heading_right: [f32; 3],
+    /// Signed yaw turning speed (rad/s, positive = turning left / CCW)
+    pub turn_rate: f32,
+    /// Deceleration / braking intensity `[0.0, 1.0]` when coming to a stop from speed
+    pub braking: f32,
+    /// Smooth landing shock-absorption crouch `[0.0, 1.0]` triggered on touchdown
+    pub landing_crouch: f32,
+    /// Proximity brace intensity `[0.0, 1.0]` when running directly into a wall/tall obstacle
+    pub wall_brace: f32,
+    /// True when airborne in a normal jump/drop (not actively twisting/flipping in a trick)
+    pub airborne_neutral: bool,
+    /// Subtle continuous breathing phase (radians) for relaxed idle micro-motion
+    pub breath_phase: f32,
+}
+
+impl Default for PoseContext {
+    fn default() -> Self {
+        Self {
+            gait_phase: 0.0,
+            run_blend: 0.0,
+            torso_pitch_local: 0.0,
+            torso_roll_local: 0.0,
+            heading_fwd: [0.0, 0.0, -1.0],
+            heading_right: [1.0, 0.0, 0.0],
+            turn_rate: 0.0,
+            braking: 0.0,
+            landing_crouch: 0.0,
+            wall_brace: 0.0,
+            airborne_neutral: false,
+            breath_phase: 0.0,
+        }
+    }
+}
+
 /// Combines the character's subconscious auto-posturing with the player's conscious `LimbInput`.
 ///
-/// - When the player provides no input, the subconscious holds a calm, relaxed, balanced standing
-///   stance with zero oscillation.
-/// - When the player inputs movement (`W/A/S/D`), the subconscious automatically coordinates the
-///   entire body: athletic forward lean, alternating hip/knee running stride, opposite-arm pump,
-///   spine counter-twist, and vestibular head stabilization.
-/// - When the player consciously controls specific body parts (`Q/E`, `I/K`, `J/L`, `U/O`,
-///   `Shift`, `1/2`), each part blends according to its `SubconsciousWeights` dominance.
+/// Handles all movement & environment scenarios naturally in the character's local heading frame:
+/// - Calm idle standing with subtle upper-body breathing and zero pelvis bounce
+/// - Walk / jog / sprint scaling with athletic lean, stride, opposite-arm pump, and turn banking
+/// - Athletic braking when stopping from speed
+/// - Natural airborne jump tuck & landing-ready extension
+/// - Cushioned knee/hip absorption on touchdown (`landing_crouch`)
+/// - Subconscious hand-bracing when approaching/contacting a wall (`wall_brace`)
+/// - Per-body-part dominance blending whenever conscious limb controls are pressed
 pub fn compute_coordinated_pose(
     weights: &SubconsciousWeights,
     limits: &AnatomicalJointLimits,
     input: &LimbInput,
     telem: &PhysicsTelemetry,
-    gait_phase: f32,
-    run_blend: f32,
-    torso_pitch_world: f32,
-    torso_roll_world: f32,
+    ctx: &PoseContext,
 ) -> CoordinatedPoseTargets {
-    let rb = run_blend.clamp(0.0, 1.0);
+    let rb = ctx.run_blend.clamp(0.0, 1.0);
+    let crouch = ctx.landing_crouch.clamp(0.0, 1.0);
+    let brake = ctx.braking.clamp(0.0, 1.0);
+    let brace = ctx.wall_brace.clamp(0.0, 1.0);
     let wants_bend_down = input.torso_pitch > 0.35 && input.arm_raise < -0.25;
+    let breath = ctx.breath_phase.sin() * (1.0 - rb) * (1.0 - crouch);
 
     // -------------------------------------------------------------------------
     // 1. SPINE (Torso relative to Pelvis)
     // -------------------------------------------------------------------------
-    // Subconscious: calm upright at idle; gentle athletic forward lean (~10 deg),
-    // counter-rotation yaw opposite hip swing, and subtle lateral shift when running.
-    let stride_sin = gait_phase.sin();
-    let sub_spine_x = -0.17 * rb; // slight forward run lean
-    let sub_spine_y = -stride_sin * 0.14 * rb; // counter-rotate shoulders against hips
-    let sub_spine_z = stride_sin * 0.05 * rb;
+    let stride_sin = ctx.gait_phase.sin();
+    let bank_z = (ctx.turn_rate * 0.065).clamp(-0.22, 0.22);
+    let sub_spine_x = -0.17 * rb - 0.22 * crouch + 0.09 * brake + 0.012 * breath;
+    let sub_spine_y = -stride_sin * 0.14 * rb;
+    let sub_spine_z = stride_sin * 0.05 * rb + bank_z;
 
-    // Conscious: I/K pitch (+1 = bend forward -> -AngX, -1 = arch back -> +AngX),
-    // J/L roll (-1 = lean left -> +AngZ, +1 = lean right -> -AngZ),
-    // Q/E head turn subtly pre-twists spine yaw.
     let con_spine_x = if input.torso_pitch >= 0.0 {
         -input.torso_pitch * 1.05
     } else {
@@ -257,21 +302,20 @@ pub fn compute_coordinated_pose(
     // -------------------------------------------------------------------------
     // 2. NECK / HEAD (Highest subconscious dominance: vestibular head-up reflex!)
     // -------------------------------------------------------------------------
-    // Subconscious actively cancels torso pitch & roll so the head stays upright and level
-    // in world space without any player input!
-    let sub_neck_x = clamp_limit(-torso_pitch_world * weights.head, limits.neck_x);
-    let sub_neck_z = clamp_limit(-torso_roll_world * weights.head, limits.neck_z);
-    // Look gently into strafe/turn direction when running without conscious head_turn
-    let sub_neck_y = clamp_limit(-input.move_dir[0] * 0.22 * rb, limits.neck_y);
+    let sub_neck_x = clamp_limit(-ctx.torso_pitch_local * weights.head, limits.neck_x);
+    let sub_neck_z = clamp_limit(-ctx.torso_roll_local * weights.head, limits.neck_z);
+    // Look smoothly into turns when steering without conscious Q/E input
+    let sub_neck_y = clamp_limit((ctx.turn_rate * 0.14).clamp(-0.34, 0.34), limits.neck_y);
 
-    // Conscious Q/E head turn directly commands yaw (-1 = turn left -> +AngY, +1 = turn right -> -AngY)
     let head_yaw_demand = input.head_turn.abs();
-    let con_neck_y = -input.head_turn * 1.12; // ~64 deg, cleanly within ±68 deg ROM
+    let con_neck_y = -input.head_turn * 1.12;
 
-    // Notice: head pitch & roll stay strongly subconscious (vestibular reflex keeps head up!),
-    // only relaxing during intentional full-body hand-plant/inversion.
     let head_vestibular_strength = if !telem.feet_grounded || wants_bend_down {
-        weights.head * 0.35
+        if ctx.airborne_neutral {
+            weights.head * 0.72
+        } else {
+            weights.head * 0.35
+        }
     } else {
         weights.head
     };
@@ -286,18 +330,56 @@ pub fn compute_coordinated_pose(
     // -------------------------------------------------------------------------
     // 3. ARMS (Lowest subconscious dominance: yields immediately to conscious U/O/Shift)
     // -------------------------------------------------------------------------
-    // Subconscious idle: relaxed arms hanging naturally with slight 10 deg elbow bend.
-    // Subconscious run: natural opposite-arm pump (left arm swings forward when right leg swings forward).
-    let l_arm_phase = gait_phase + std::f32::consts::PI;
-    let r_arm_phase = gait_phase;
+    let l_arm_phase = ctx.gait_phase + std::f32::consts::PI;
+    let r_arm_phase = ctx.gait_phase;
 
-    let sub_l_sh_x = 0.04 * (1.0 - rb) + (0.14 + 0.58 * l_arm_phase.sin()) * rb;
-    let sub_r_sh_x = 0.04 * (1.0 - rb) + (0.14 + 0.58 * r_arm_phase.sin()) * rb;
-    let sub_l_sh_z = -0.05 * (1.0 - rb) - 0.08 * rb;
-    let sub_r_sh_z = 0.05 * (1.0 - rb) + 0.08 * rb;
-    // Elbows bend FORWARD (+AngX): soft 10 deg at idle, athletic 68 deg pump while running!
-    let sub_l_el_x = 0.16 * (1.0 - rb) + (1.10 + 0.22 * l_arm_phase.sin().max(0.0)) * rb;
-    let sub_r_el_x = 0.16 * (1.0 - rb) + (1.10 + 0.22 * r_arm_phase.sin().max(0.0)) * rb;
+    let mut sub_l_sh_x = 0.04 * (1.0 - rb) + (0.14 + 0.58 * l_arm_phase.sin()) * rb;
+    let mut sub_r_sh_x = 0.04 * (1.0 - rb) + (0.14 + 0.58 * r_arm_phase.sin()) * rb;
+    let mut sub_l_sh_z = -0.05 * (1.0 - rb) - 0.08 * rb - 0.015 * breath;
+    let mut sub_r_sh_z = 0.05 * (1.0 - rb) + 0.08 * rb + 0.015 * breath;
+    let mut sub_l_el_x = 0.16 * (1.0 - rb) + (1.10 + 0.22 * l_arm_phase.sin().max(0.0)) * rb;
+    let mut sub_r_el_x = 0.16 * (1.0 - rb) + (1.10 + 0.22 * r_arm_phase.sin().max(0.0)) * rb;
+
+    // Landing cushion & braking: spread arms slightly forward/outward for athletic balance
+    if crouch > 0.02 || brake > 0.05 {
+        let bal = crouch.max(brake * 0.65);
+        sub_l_sh_x = sub_l_sh_x * (1.0 - bal) + 0.58 * bal;
+        sub_r_sh_x = sub_r_sh_x * (1.0 - bal) + 0.58 * bal;
+        sub_l_sh_z -= 0.34 * bal;
+        sub_r_sh_z += 0.34 * bal;
+        sub_l_el_x = sub_l_el_x * (1.0 - bal) + 0.78 * bal;
+        sub_r_el_x = sub_r_el_x * (1.0 - bal) + 0.78 * bal;
+    }
+
+    // Neutral airborne jump / ledge drop: arms lift smoothly on ascent and balance on descent
+    if ctx.airborne_neutral {
+        let vy = telem.pelvis_vel[1];
+        if vy > 0.5 {
+            sub_l_sh_x = 0.92;
+            sub_r_sh_x = 0.92;
+            sub_l_sh_z = -0.22;
+            sub_r_sh_z = 0.22;
+            sub_l_el_x = 0.72;
+            sub_r_el_x = 0.72;
+        } else {
+            sub_l_sh_x = 0.48;
+            sub_r_sh_x = 0.48;
+            sub_l_sh_z = -0.34;
+            sub_r_sh_z = 0.34;
+            sub_l_el_x = 0.46;
+            sub_r_el_x = 0.46;
+        }
+    }
+
+    // Wall bracing: put both hands forward at chest height to cushion contact against brick wall
+    if brace > 0.05 {
+        sub_l_sh_x = sub_l_sh_x * (1.0 - brace) + 1.18 * brace;
+        sub_r_sh_x = sub_r_sh_x * (1.0 - brace) + 1.18 * brace;
+        sub_l_sh_z = sub_l_sh_z * (1.0 - brace) - 0.16 * brace;
+        sub_r_sh_z = sub_r_sh_z * (1.0 - brace) + 0.16 * brace;
+        sub_l_el_x = sub_l_el_x * (1.0 - brace) + 1.05 * brace;
+        sub_r_el_x = sub_r_el_x * (1.0 - brace) + 1.05 * brace;
+    }
 
     let arm_demand = if input.arm_tuck {
         1.0
@@ -306,20 +388,17 @@ pub fn compute_coordinated_pose(
     };
 
     let (con_l_sh_x, con_l_sh_z, con_l_el_x, con_r_sh_x, con_r_sh_z, con_r_el_x) = if input.arm_tuck {
-        // Tight acrobatic tuck/wrap across chest (anatomically valid forward shoulder + inward Z + 112 deg elbow flex!)
-        (0.88, 0.48, 1.95, 0.88, -0.48, 1.95)
+        (1.05, 0.55, 2.15, 1.05, -0.55, 2.15)
     } else if input.arm_raise > 0.1 {
-        // Swing arms forward & overhead (up to +145 deg, well inside +165 deg shoulder ROM!)
         let lift = input.arm_raise * 2.52;
         (lift, -0.22, 0.22, lift, 0.22, 0.22)
     } else if input.arm_raise < -0.1 {
-        // Reach forward/down toward floor for cartwheel/hand-plant (arms nearly straight)
+        // Reach forward/down cleanly for hand-plant or crate vault
         (1.52, -0.18, 0.12, 1.52, 0.18, 0.12)
     } else {
         (sub_l_sh_x, sub_l_sh_z, sub_l_el_x, sub_r_sh_x, sub_r_sh_z, sub_r_el_x)
     };
 
-    // Arms have low subconscious weight (0.42) & high yield sensitivity (0.98) so conscious input wins crisply!
     let l_sh_x = clamp_limit(
         SubconsciousWeights::blend_angle(weights.arms, sub_l_sh_x, con_l_sh_x, arm_demand, 0.98),
         limits.l_shoulder_x,
@@ -346,20 +425,15 @@ pub fn compute_coordinated_pose(
     );
 
     // -------------------------------------------------------------------------
-    // 4. LEGS (Standing stance + coordinated biomechanical running gait)
+    // 4. LEGS (Standing stance, gait, landing shock absorption & jump tuck)
     // -------------------------------------------------------------------------
-    // Idle: soft athletic standing knees (hip +3 deg, knee -6 deg) for zero rigid bounce.
-    // Run: alternating hip flexion (+AngX forward) / extension (-AngX back) paired with
-    // natural backward knee fold (-AngX) during the swing-recovery phase!
-    let l_leg_phase = gait_phase;
-    let r_leg_phase = gait_phase + std::f32::consts::PI;
+    let l_leg_phase = ctx.gait_phase;
+    let r_leg_phase = ctx.gait_phase + std::f32::consts::PI;
 
     let leg_stride = |phase: f32| -> (f32, f32) {
         let s = phase.sin();
         let c = phase.cos();
-        // Forward thigh swing up to +42 deg (+0.74 rad), back extension to -28 deg (-0.49 rad)
         let hip_run = if s >= 0.0 { s * 0.74 } else { s * 0.49 };
-        // Knee flexes backward (-AngX): deep bend during recovery/swing (~-68 deg), soft -10 deg at stance
         let swing_fold = ((-c).max(0.0) * 0.85 + s.max(0.0) * 0.45).min(1.18);
         let knee_run = -(0.16 + swing_fold);
 
@@ -371,19 +445,53 @@ pub fn compute_coordinated_pose(
         )
     };
 
-    let (sub_l_hip_x, sub_l_knee_x) = leg_stride(l_leg_phase);
-    let (sub_r_hip_x, sub_r_knee_x) = leg_stride(r_leg_phase);
-    let sub_l_hip_z = -0.03;
-    let sub_r_hip_z = 0.03;
+    let (mut sub_l_hip_x, mut sub_l_knee_x) = leg_stride(l_leg_phase);
+    let (mut sub_r_hip_x, mut sub_r_knee_x) = leg_stride(r_leg_phase);
+    let mut sub_l_hip_z = -0.03;
+    let mut sub_r_hip_z = 0.03;
+
+    // Wall-bracing staggered stance when planted against a wall (stops running in place!)
+    if brace > 0.25 && rb < 0.25 {
+        let w = ((brace - 0.25) / 0.75).clamp(0.0, 1.0);
+        sub_l_hip_x = sub_l_hip_x * (1.0 - w) + 0.22 * w;
+        sub_l_knee_x = sub_l_knee_x * (1.0 - w) - 0.34 * w;
+        sub_r_hip_x = sub_r_hip_x * (1.0 - w) - 0.18 * w;
+        sub_r_knee_x = sub_r_knee_x * (1.0 - w) - 0.16 * w;
+    }
+
+    // Landing shock absorption & athletic braking bend knees & hips cleanly
+    if crouch > 0.02 || brake > 0.08 {
+        let bend = crouch.max(brake * 0.42);
+        sub_l_hip_x = sub_l_hip_x * (1.0 - bend) + 0.56 * bend;
+        sub_r_hip_x = sub_r_hip_x * (1.0 - bend) + 0.56 * bend;
+        sub_l_knee_x = sub_l_knee_x * (1.0 - bend) - 0.96 * bend;
+        sub_r_knee_x = sub_r_knee_x * (1.0 - bend) - 0.96 * bend;
+        sub_l_hip_z -= 0.05 * bend;
+        sub_r_hip_z += 0.05 * bend;
+    }
+
+    // Neutral airborne jump: athletic knee tuck at ascent/apex, landing-ready extension on descent
+    if ctx.airborne_neutral {
+        let vy = telem.pelvis_vel[1];
+        if vy > -0.6 {
+            sub_l_hip_x = 0.62;
+            sub_r_hip_x = 0.42;
+            sub_l_knee_x = -0.92;
+            sub_r_knee_x = -0.68;
+        } else {
+            sub_l_hip_x = 0.24;
+            sub_r_hip_x = 0.18;
+            sub_l_knee_x = -0.34;
+            sub_r_knee_x = -0.28;
+        }
+    }
 
     let l_leg_demand = if input.kick_left || input.arm_tuck { 1.0 } else { 0.0 };
     let r_leg_demand = if input.kick_right || input.arm_tuck { 1.0 } else { 0.0 };
 
     let (con_l_hip_x, con_l_hip_z, con_l_knee_x) = if input.kick_left {
-        // High forward parkour kick (+95 deg hip flexion, nearly straight knee -10 deg)
         (1.66, -0.26, -0.18)
     } else if input.arm_tuck {
-        // Acrobatic mid-air tuck (+68 deg hips, -110 deg knees bent cleanly backward!)
         (1.18, -0.05, -1.92)
     } else {
         (sub_l_hip_x, sub_l_hip_z, sub_l_knee_x)
@@ -424,17 +532,22 @@ pub fn compute_coordinated_pose(
     );
 
     // -------------------------------------------------------------------------
-    // 5. CORE BALANCE & PELVIS HEIGHT TARGET
+    // 5. CORE BALANCE & PELVIS HEIGHT TARGET (in character's heading frame!)
     // -------------------------------------------------------------------------
-    // Natural grounded leg length with soft knees = ~0.935m; lift ~1.8cm during running stride
-    // so the flexing swing leg clears the warehouse floor cleanly without dragging!
-    let target_pelvis_height = 0.935 + 0.018 * rb;
+    // Natural grounded leg length with soft knees = ~0.935m; lowers smoothly during landing cushion
+    // or braking, and lifts ~1.8cm during sprint stride for clean swing-leg clearance.
+    let target_pelvis_height = 0.935 + 0.018 * rb - 0.21 * crouch - 0.06 * brake;
 
-    // Combine subconscious athletic forward run lean with conscious torso roll/pitch balance intent
-    let lean_x = input.torso_roll * 0.42 + input.move_dir[0] * 0.08 * rb;
-    let lean_z = -input.torso_pitch * 0.48 - input.move_dir[1] * 0.14 * rb;
-    let len = (lean_x * lean_x + 1.0 + lean_z * lean_z).sqrt();
-    let target_torso_up = [lean_x / len, 1.0 / len, lean_z / len];
+    // Express lean strictly in the character's local heading frame (fwd, right) so turning,
+    // running, leaning, and tricking feel identical facing ANY direction in the warehouse!
+    let lean_fwd = input.torso_pitch * 0.48 + 0.14 * rb + 0.10 * crouch - 0.10 * brake;
+    let lean_right = input.torso_roll * 0.42 - (ctx.turn_rate * 0.045).clamp(-0.14, 0.14);
+
+    let ux = ctx.heading_fwd[0] * lean_fwd + ctx.heading_right[0] * lean_right;
+    let uy = 1.0;
+    let uz = ctx.heading_fwd[2] * lean_fwd + ctx.heading_right[2] * lean_right;
+    let len = (ux * ux + uy * uy + uz * uz).sqrt();
+    let target_torso_up = [ux / len, uy / len, uz / len];
 
     CoordinatedPoseTargets {
         spine: [spine_x, spine_y, spine_z],

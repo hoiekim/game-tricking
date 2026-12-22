@@ -202,17 +202,35 @@ pub fn update_hud(
         None => "None yet".to_string(),
     };
 
+    let cue = if telem.obstacle_vault_ready {
+        "VAULT [O+Space]"
+    } else if telem.wall_contact {
+        if telem.feet_grounded {
+            "WALL BRACE"
+        } else {
+            "WALL-KICK [Space]"
+        }
+    } else if telem.swing_momentum > 0.35 && telem.feet_grounded {
+        "SWING SET [Space]"
+    } else if telem.ground_y > 0.25 {
+        "ELEVATED"
+    } else {
+        "OPEN FLOOR"
+    };
+
     if let Ok(mut text) = telem_q.get_single_mut() {
         **text = format!(
             "FLIP: {:5.1} deg   TWIST: {:5.1} deg\n\
-             FEET: {}   HANDS: {}\n\
-             HEIGHT: {:.2}m   TORSO UP: {:+.2}\n\
+             FEET: {}   HANDS: {}   ENV: {}\n\
+             HEIGHT: {:.2}m (SURF {:.2}m)  UP: {:+.2}\n\
              LAST TRICK: {}",
             detector.flip_deg,
             detector.twist_deg,
             if telem.feet_grounded { "GROUND" } else { "AIR" },
             if telem.hands_grounded { "PLANTED" } else { "FREE" },
+            cue,
             telem.pelvis_pos[1],
+            telem.ground_y,
             telem.torso_up_dot,
             last_str
         );

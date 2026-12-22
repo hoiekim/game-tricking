@@ -38,6 +38,7 @@ struct SimState {
 #[derive(Resource, Default)]
 struct CaptureDemoConfig {
     output_dir: Option<PathBuf>,
+    scenarios_mode: bool,
     stage: usize,
     stage_frames: u32,
     sim_elapsed: f32,
@@ -49,19 +50,28 @@ struct MainCamera;
 
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
-    let capture_dir = {
+    let (capture_dir, scenarios_mode) = {
         let args: Vec<String> = std::env::args().collect();
-        let dir = args
+        let scen = args
+            .windows(2)
+            .find(|w| w[0] == "--capture-scenarios")
+            .map(|w| PathBuf::from(&w[1]));
+        let demo = args
             .windows(2)
             .find(|w| w[0] == "--capture-demo")
             .map(|w| PathBuf::from(&w[1]));
+        let (dir, is_scen) = if let Some(d) = scen {
+            (Some(d), true)
+        } else {
+            (demo, false)
+        };
         if let Some(ref d) = dir {
             let _ = std::fs::create_dir_all(d);
         }
-        dir
+        (dir, is_scen)
     };
     #[cfg(target_arch = "wasm32")]
-    let capture_dir: Option<PathBuf> = None;
+    let (capture_dir, scenarios_mode): (Option<PathBuf>, bool) = (None, false);
 
     let world = ParkourWorld::new();
     let telemetry = world.compute_telemetry();
@@ -77,6 +87,7 @@ fn main() {
         })
         .insert_resource(CaptureDemoConfig {
             output_dir: capture_dir,
+            scenarios_mode,
             ..default()
         })
         .add_plugins((
@@ -313,28 +324,135 @@ fn camera_follow_system(
     if let Ok(mut cam) = cam_q.get_single_mut() {
         let p = Vec3::from_array(sim.telemetry.pelvis_pos);
         if capture.output_dir.is_some() {
-            // Dramatic cinematic camera angles showcasing full-body front-3/4, close-up portrait, warehouse, and tricks
-            let (offset, look_offset) = match capture.stage {
-                0 => (Vec3::new(0.85, 0.08, -2.55), Vec3::new(0.0, -0.06, 0.0)), // Full-body front-3/4 silhouette
-                1 => (Vec3::new(0.32, 0.56, -1.10), Vec3::new(0.0, 0.48, 0.0)),  // Head/face/hair & bomber close-up
-                2 => (Vec3::new(2.2, 1.25, 4.3), Vec3::new(-0.3, 1.45, -10.0)),  // Warehouse cathedral establishing
-                3 => (Vec3::new(2.3, 0.70, 2.1), Vec3::new(0.0, 0.10, -0.3)),    // Cart-Full hand-plant (hero centered)
-                4 => (Vec3::new(2.8, 0.45, 2.7), Vec3::new(0.0, 0.0, -0.4)),     // Cart-Full twist apex (hero centered)
-                _ => (Vec3::new(2.7, 0.40, 2.6), Vec3::new(0.0, 0.0, -0.4)),     // Corkscrew apex (hero centered)
+            let (offset, look_offset) = if capture.scenarios_mode {
+                match capture.stage {
+                    0 => (Vec3::new(2.7, 0.55, 1.4), Vec3::new(0.0, 0.15, -0.3)),  // Sprint stride side-3/4
+                    1 => (Vec3::new(2.5, 0.35, 1.8), Vec3::new(0.0, -0.05, 0.0)), // Landing cushion crouch
+                    2 => (Vec3::new(2.8, 0.55, 2.6), Vec3::new(0.0, 0.0, 0.0)),   // Standing on 0.70m concrete plinth
+                    3 => (Vec3::new(2.6, 0.55, 2.2), Vec3::new(-0.3, 0.15, 0.0)), // Wall bracing against left graffiti wall
+                    4 => (Vec3::new(2.9, 0.45, 2.3), Vec3::new(0.0, -0.2, -0.4)), // Mid-vault over 1.10m teal crate
+                    _ => (Vec3::new(0.6, 0.75, 4.2), Vec3::new(-0.6, -0.2, 0.0)), // Corkscrew launched off 1.50m red container
+                }
+            } else {
+                // Dramatic cinematic camera angles showcasing full-body front-3/4, close-up portrait, warehouse, and tricks
+                match capture.stage {
+                    0 => (Vec3::new(0.85, 0.08, -2.55), Vec3::new(0.0, -0.06, 0.0)), // Full-body front-3/4 silhouette
+                    1 => (Vec3::new(0.32, 0.56, -1.10), Vec3::new(0.0, 0.48, 0.0)),  // Head/face/hair & bomber close-up
+                    2 => (Vec3::new(2.2, 1.25, 4.3), Vec3::new(-0.3, 1.45, -10.0)),  // Warehouse cathedral establishing
+                    3 => (Vec3::new(2.3, 0.70, 2.1), Vec3::new(0.0, 0.10, -0.3)),    // Cart-Full hand-plant (hero centered)
+                    4 => (Vec3::new(2.8, 0.45, 2.7), Vec3::new(0.0, 0.0, -0.4)),     // Cart-Full twist apex (hero centered)
+                    _ => (Vec3::new(2.7, 0.40, 2.6), Vec3::new(0.0, 0.0, -0.4)),     // Corkscrew apex (hero centered)
+                }
             };
-            cam.translation = p + offset;
+            let mut cam_pos = p + offset;
+            cam_pos.x = cam_pos.x.clamp(-9.4, 9.4);
+            cam_pos.z = cam_pos.z.clamp(-19.5, 6.0);
+            cam.translation = cam_pos;
             cam.look_at(p + look_offset, Vec3::Y);
         } else {
-            let target_pos = p + Vec3::new(3.6, 1.65, 4.4);
+            let mut target_pos = p + Vec3::new(3.6, 1.65, 4.4);
+            // Keep camera cleanly inside the cathedral warehouse walls (x in ±10.2, z in -20.6..+6.6)
+            target_pos.x = target_pos.x.clamp(-9.1, 9.1);
+            target_pos.y = target_pos.y.clamp(1.1, 9.2);
+            target_pos.z = target_pos.z.clamp(-19.2, 5.7);
             cam.translation = cam.translation.lerp(target_pos, 0.12);
-            cam.look_at(p + Vec3::new(0.0, 0.2, -0.6), Vec3::Y);
+            cam.look_at(p + Vec3::new(0.0, 0.25, -0.5), Vec3::Y);
         }
     }
 }
 
-/// Automated deterministic screenshot capture driver for `--capture-demo <dir>`.
-/// Plays through the full-body showcase, close-up portrait, establishing shot,
-/// Cart-Full (hand-plant + twist apex), and Corkscrew apex.
+fn sample_scenario_stage_input(stage: usize, t: f32, pre: &PhysicsTelemetry) -> LimbInput {
+    match stage {
+        // 0: Mid-sprint stride (W)
+        0 => LimbInput {
+            move_dir: [0.0, 1.0],
+            ..Default::default()
+        },
+        // 1: Jump -> cushioned touchdown crouch
+        1 => {
+            if t < 0.10 {
+                LimbInput {
+                    push_off: true,
+                    ..Default::default()
+                }
+            } else {
+                LimbInput::default()
+            }
+        }
+        // 2: Jump onto 0.70m back concrete plinth & stand upright
+        2 => {
+            if t < 0.28 {
+                LimbInput {
+                    move_dir: [0.0, 1.0],
+                    ..Default::default()
+                }
+            } else if t < 0.38 {
+                LimbInput {
+                    move_dir: [0.0, 1.0],
+                    push_off: true,
+                    ..Default::default()
+                }
+            } else if t < 0.54 {
+                LimbInput {
+                    move_dir: [0.0, 1.0],
+                    ..Default::default()
+                }
+            } else {
+                LimbInput::default()
+            }
+        }
+        // 3: Run into left brick wall -> upright wall brace
+        3 => LimbInput {
+            move_dir: [-1.0, 0.0],
+            ..Default::default()
+        },
+        // 4: Run up to 1.10m teal crate -> hand-plant vault [O + Space]
+        4 => {
+            if pre.obstacle_vault_ready {
+                LimbInput {
+                    move_dir: [0.0, 1.0],
+                    arm_raise: -1.0,
+                    push_off: true,
+                    ..Default::default()
+                }
+            } else {
+                LimbInput {
+                    move_dir: [0.0, 1.0],
+                    ..Default::default()
+                }
+            }
+        }
+        // 5: Corkscrew off the 1.50m red container (2-key sequential human inputs!)
+        _ => {
+            if t < 0.42 {
+                LimbInput {
+                    move_dir: [-1.0, 0.0],
+                    ..Default::default()
+                }
+            } else if t < 0.56 {
+                LimbInput {
+                    move_dir: [-1.0, 0.0],
+                    kick_right: true,
+                    arm_raise: 1.0,
+                    ..Default::default()
+                }
+            } else if t < 0.66 {
+                LimbInput {
+                    push_off: true,
+                    ..Default::default()
+                }
+            } else {
+                LimbInput {
+                    head_turn: -1.0,
+                    arm_tuck: true,
+                    ..Default::default()
+                }
+            }
+        }
+    }
+}
+
+/// Automated deterministic screenshot capture driver for `--capture-demo <dir>` and `--capture-scenarios <dir>`.
 fn capture_demo_driver_system(
     mut commands: Commands,
     mut exit: EventWriter<AppExit>,
@@ -353,8 +471,7 @@ fn capture_demo_driver_system(
 
     cap.stage_frames += 1;
 
-    // Stage definitions: (filename, optional demo sequence, target sim time to reach)
-    let stages: [(&str, Option<DemoSequence>, f32); 6] = [
+    let demo_stages: [(&str, Option<DemoSequence>, f32); 6] = [
         ("00_character_front.png", None, 0.05),
         ("00b_character_closeup.png", None, 0.05),
         ("01_warehouse_establishing.png", None, 0.05),
@@ -363,22 +480,47 @@ fn capture_demo_driver_system(
         ("04_corkscrew_apex.png", Some(DemoSequence::Corkscrew), 1.06),
     ];
 
-    if cap.stage >= stages.len() {
+    let scenario_stages: [(&str, [f32; 3], f32); 6] = [
+        ("s01_sprint_stride.png", [0.0, 0.94, 0.0], 0.66),
+        ("s02_landing_cushion.png", [0.0, 0.94, 0.0], 0.96),
+        ("s03_on_plinth.png", [0.0, 0.94, -10.6], 1.70),
+        ("s04_wall_brace.png", [-7.5, 0.94, 2.0], 1.15),
+        ("s05_crate_vault.png", [-5.5, 0.94, 0.6], 0.68),
+        ("s06_container_drop_cork.png", [6.8, 2.44, -3.5], 1.05),
+    ];
+
+    let total_stages = if cap.scenarios_mode {
+        scenario_stages.len()
+    } else {
+        demo_stages.len()
+    };
+
+    if cap.stage >= total_stages {
         if cap.stage_frames > 15 {
             exit.send(AppExit::Success);
         }
         return;
     }
 
-    let (filename, seq_opt, target_t) = stages[cap.stage];
+    let (filename, target_t) = if cap.scenarios_mode {
+        (scenario_stages[cap.stage].0, scenario_stages[cap.stage].2)
+    } else {
+        (demo_stages[cap.stage].0, demo_stages[cap.stage].2)
+    };
 
     // On first frame of a stage, reset world & run physics deterministically up to target_t
     if cap.stage_frames == 1 {
-        sim.world.reset();
+        if cap.scenarios_mode {
+            let p = scenario_stages[cap.stage].1;
+            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(p[0], p[1], p[2]));
+            sim.active_demo = None;
+        } else {
+            sim.world.reset();
+            sim.active_demo = demo_stages[cap.stage].1.map(|s| (s, 0.0));
+        }
         sim.detector = TrickDetector::new(85.0);
         cap.sim_elapsed = 0.0;
         cap.shot_taken = false;
-        sim.active_demo = seq_opt.map(|s| (s, 0.0));
     }
 
     // Advance physics smoothly a few steps per frame so motion trails populate naturally
@@ -389,9 +531,15 @@ fn capture_demo_driver_system(
             if cap.sim_elapsed >= target_t {
                 break;
             }
-            let input = seq_opt
-                .map(|s| s.sample_input(cap.sim_elapsed))
-                .unwrap_or_default();
+            let pre = sim.world.compute_telemetry();
+            let input = if cap.scenarios_mode {
+                sample_scenario_stage_input(cap.stage, cap.sim_elapsed, &pre)
+            } else {
+                demo_stages[cap.stage]
+                    .1
+                    .map(|s| s.sample_input(cap.sim_elapsed))
+                    .unwrap_or_default()
+            };
             let sim_dt = 1.0 / 60.0;
             let telem = sim.world.step(sim_dt, input);
             sim.detector.update(fixed_real_dt, sim_dt, &telem, &input);
@@ -405,7 +553,7 @@ fn capture_demo_driver_system(
         return;
     }
 
-    // Wait 6 rendered frames after reaching target_t so meshes, HUD, and lighting settle, then capture
+    // Wait 12 rendered frames after reaching target_t so meshes, HUD, and lighting settle, then capture
     if !cap.shot_taken && cap.stage_frames >= 12 {
         let out_path = dir.join(filename);
         commands
