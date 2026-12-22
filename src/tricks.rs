@@ -36,6 +36,7 @@ pub enum RecognizedTrick {
     Frontflip,
     Sideflip,
     SpeedVault,
+    ParkourRoll,
     Cartwheel,
     Twist360,
     FreestyleTrick,
@@ -52,6 +53,7 @@ impl RecognizedTrick {
             RecognizedTrick::Frontflip => "FRONTFLIP",
             RecognizedTrick::Sideflip => "SIDEFLIP",
             RecognizedTrick::SpeedVault => "SPEED VAULT",
+            RecognizedTrick::ParkourRoll => "PARKOUR ROLL",
             RecognizedTrick::Cartwheel => "CARTWHEEL",
             RecognizedTrick::Twist360 => "360 TWIST",
             RecognizedTrick::FreestyleTrick => "FREESTYLE",
@@ -69,6 +71,7 @@ impl RecognizedTrick {
             RecognizedTrick::Sideflip => 900,
             RecognizedTrick::Twist360 => 650,
             RecognizedTrick::Cartwheel => 550,
+            RecognizedTrick::ParkourRoll => 500,
             RecognizedTrick::SpeedVault => 450,
             RecognizedTrick::FreestyleTrick => 400,
         }
@@ -82,6 +85,7 @@ impl RecognizedTrick {
             RecognizedTrick::ButterflyTwist => 7.0,
             RecognizedTrick::Backflip | RecognizedTrick::Frontflip | RecognizedTrick::Sideflip => 5.5,
             RecognizedTrick::Twist360 | RecognizedTrick::Cartwheel => 4.0,
+            RecognizedTrick::ParkourRoll => 3.5,
             RecognizedTrick::SpeedVault => 3.0,
             RecognizedTrick::FreestyleTrick => 2.5,
         }
@@ -247,13 +251,17 @@ impl TrickDetector {
             }
         }
 
-        // Track tactile parkour events (vaults, wall-kicks, ramp launches)
+        // Track tactile parkour events (vaults, safety rolls, wall-kicks, ramp launches)
         if telem.just_vaulted {
             self.had_vault = true;
             if self.phase == TrickPhase::Normal {
                 // Award immediate stylish Speed Vault in the combo chain!
                 self.award_trick(RecognizedTrick::SpeedVault, true, telem);
             }
+        }
+        if telem.just_rolled && self.phase == TrickPhase::Normal {
+            // Award smooth Rooftops & Alleys-style Parkour Safety Roll in the combo chain!
+            self.award_trick(RecognizedTrick::ParkourRoll, true, telem);
         }
         if telem.just_wall_kicked {
             self.had_wall_kick = true;

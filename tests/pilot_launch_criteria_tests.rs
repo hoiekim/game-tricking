@@ -439,3 +439,83 @@ fn pilot_p11_and_p13_organic_xp_progression_combo_chain_and_style_grading() {
     assert!(detector.total_score > score_after_1 * 2, "Total score must persist after combo banks");
     assert_eq!(detector.experience, final_exp, "Earned XP must persist");
 }
+
+#[test]
+fn pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault() {
+    // Parkour Safety Shoulder Roll: sprint forward (W), jump (Space), and hold Bend (I) into landing!
+    let mut world = ParkourWorld::new();
+    let mut detector = TrickDetector::with_progression(50.0);
+    let mut rolled = false;
+    let mut roll_max_fwd = 0.0_f32;
+    let mut worst_clear = f32::MAX;
+
+    for i in 0..240 {
+        let t = i as f32 * DT;
+        let pre = world.compute_telemetry();
+        let input = if t < 0.35 {
+            LimbInput {
+                move_dir: [0.0, 1.0],
+                ..Default::default()
+            }
+        } else if t < 0.48 {
+            LimbInput {
+                move_dir: [0.0, 1.0],
+                push_off: true,
+                ..Default::default()
+            }
+        } else if (!pre.feet_grounded && pre.pelvis_vel[1] < -0.5)
+            || (rolled && world.parkour_roll_timer > 0.0)
+        {
+            // Hold Bend Forward (I) during descent & landing to flow smoothly into Parkour Safety Roll!
+            LimbInput {
+                move_dir: [0.0, 1.0],
+                torso_pitch: 0.9,
+                ..Default::default()
+            }
+        } else {
+            LimbInput {
+                move_dir: [0.0, 1.0],
+                ..Default::default()
+            }
+        };
+        let telem = world.step(DT, input);
+        detector.update(DT, DT, &telem, &input);
+        if telem.just_rolled {
+            rolled = true;
+        }
+        if world.parkour_roll_timer > 0.0 {
+            roll_max_fwd = roll_max_fwd.max(telem.speed_horiz);
+            let sc = world.measure_self_clearances();
+            worst_clear = worst_clear.min(sc.worst_clearance);
+        }
+    }
+    let end = world.compute_telemetry();
+    let tricks: Vec<_> = detector
+        .completed_history
+        .iter()
+        .map(|c| c.trick.clone())
+        .collect();
+    println!(
+        "[Pilot P17 Parkour Roll] rolled={rolled}, roll_max_fwd={roll_max_fwd:.2}m/s, worst_clear={worst_clear:+.3}m, end_up={:.2}, tricks={tricks:?}",
+        end.torso_up_dot
+    );
+    assert!(rolled, "Holding Bend (I) on container drop landing must trigger Parkour Safety Roll");
+    assert!(
+        tricks.contains(&RecognizedTrick::ParkourRoll),
+        "Parkour Safety Roll must register in combo chain (got {tricks:?})"
+    );
+    assert!(
+        roll_max_fwd >= 3.2,
+        "Parkour Safety Roll must preserve forward sprint momentum (>= 3.2 m/s, got {roll_max_fwd:.2})"
+    );
+    assert!(
+        worst_clear >= -0.005,
+        "Parkour Safety Roll must stay free of limb self-collision (worst={worst_clear:+.3}m)"
+    );
+    assert!(
+        end.torso_up_dot > 0.75,
+        "Character must exit Parkour Safety Roll cleanly upright into sprint (end_up={:.2})",
+        end.torso_up_dot
+    );
+}
+

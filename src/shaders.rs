@@ -74,6 +74,25 @@ pub fn painterly_mat(
     }
 }
 
+/// Build an AAA stylized satin PBR character material that preserves all glTF PBR maps
+/// (BaseColor, Tangent-Space Normal Map, Metallic/Roughness, Occlusion) while adding a clean
+/// sunlit rim light and gentle cool-sky shadow bounce — zero cheek banding or blotchy grain!
+pub fn character_stylized_pbr_mat(mut std_mat: StandardMaterial) -> PainterlyMaterial {
+    std_mat.base_color = Color::WHITE;
+    std_mat.cull_mode = None;
+    ExtendedMaterial {
+        base: std_mat,
+        extension: PainterlyToonExtension {
+            uniform: PainterlyToonUniform {
+                rim_color: Vec4::new(1.0, 0.94, 0.80, 0.30),
+                shadow_tint: Vec4::new(0.24, 0.32, 0.42, 1.0),
+                // x = 0.0 activates AAA Stylized Satin PBR Character Mode in painterly_toon.wgsl
+                params: Vec4::new(0.0, 3.2, 0.0, 0.0),
+            },
+        },
+    }
+}
+
 fn hash2(x: i32, y: i32, seed: u32) -> f32 {
     let mut h = (x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263)) as u32 ^ seed;
     h = (h ^ (h >> 13)).wrapping_mul(1274126177);

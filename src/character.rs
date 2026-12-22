@@ -5,7 +5,7 @@ use bevy::{
 
 use crate::{
     physics::{BodyPart, ParkourWorld, PhysicsTelemetry},
-    shaders::{create_contact_shadow_texture, painterly_mat, PainterlyMaterial},
+    shaders::{character_stylized_pbr_mat, create_contact_shadow_texture, PainterlyMaterial},
     tricks::TrickDetector,
 };
 
@@ -52,18 +52,125 @@ pub struct TrailAssets {
     pub prev_hands_grounded: bool,
 }
 
-/// Runtime mapping from our 11 Rapier 3D rigid bodies to the spawned glTF armature bone entities.
+/// All 21 articulated AAA skeleton bones in `assets/models/character_rigged.glb`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
+pub enum RigBone {
+    Pelvis = 0,
+    Spine = 1,
+    Chest = 2,
+    Neck = 3,
+    Head = 4,
+    LeftClavicle = 5,
+    LeftUpperArm = 6,
+    LeftForearm = 7,
+    LeftHand = 8,
+    RightClavicle = 9,
+    RightUpperArm = 10,
+    RightForearm = 11,
+    RightHand = 12,
+    LeftThigh = 13,
+    LeftShin = 14,
+    LeftFoot = 15,
+    LeftToe = 16,
+    RightThigh = 17,
+    RightShin = 18,
+    RightFoot = 19,
+    RightToe = 20,
+}
+
+impl RigBone {
+    pub const COUNT: usize = 21;
+    pub const ALL: [RigBone; Self::COUNT] = [
+        RigBone::Pelvis,
+        RigBone::Spine,
+        RigBone::Chest,
+        RigBone::Neck,
+        RigBone::Head,
+        RigBone::LeftClavicle,
+        RigBone::LeftUpperArm,
+        RigBone::LeftForearm,
+        RigBone::LeftHand,
+        RigBone::RightClavicle,
+        RigBone::RightUpperArm,
+        RigBone::RightForearm,
+        RigBone::RightHand,
+        RigBone::LeftThigh,
+        RigBone::LeftShin,
+        RigBone::LeftFoot,
+        RigBone::LeftToe,
+        RigBone::RightThigh,
+        RigBone::RightShin,
+        RigBone::RightFoot,
+        RigBone::RightToe,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RigBone::Pelvis => "Pelvis",
+            RigBone::Spine => "Spine",
+            RigBone::Chest => "Chest",
+            RigBone::Neck => "Neck",
+            RigBone::Head => "Head",
+            RigBone::LeftClavicle => "LeftClavicle",
+            RigBone::LeftUpperArm => "LeftUpperArm",
+            RigBone::LeftForearm => "LeftForearm",
+            RigBone::LeftHand => "LeftHand",
+            RigBone::RightClavicle => "RightClavicle",
+            RigBone::RightUpperArm => "RightUpperArm",
+            RigBone::RightForearm => "RightForearm",
+            RigBone::RightHand => "RightHand",
+            RigBone::LeftThigh => "LeftThigh",
+            RigBone::LeftShin => "LeftShin",
+            RigBone::LeftFoot => "LeftFoot",
+            RigBone::LeftToe => "LeftToe",
+            RigBone::RightThigh => "RightThigh",
+            RigBone::RightShin => "RightShin",
+            RigBone::RightFoot => "RightFoot",
+            RigBone::RightToe => "RightToe",
+        }
+    }
+
+    pub fn parent(self) -> Option<RigBone> {
+        match self {
+            RigBone::Pelvis => None,
+            RigBone::Spine => Some(RigBone::Pelvis),
+            RigBone::Chest => Some(RigBone::Spine),
+            RigBone::Neck => Some(RigBone::Chest),
+            RigBone::Head => Some(RigBone::Neck),
+            RigBone::LeftClavicle => Some(RigBone::Chest),
+            RigBone::LeftUpperArm => Some(RigBone::LeftClavicle),
+            RigBone::LeftForearm => Some(RigBone::LeftUpperArm),
+            RigBone::LeftHand => Some(RigBone::LeftForearm),
+            RigBone::RightClavicle => Some(RigBone::Chest),
+            RigBone::RightUpperArm => Some(RigBone::RightClavicle),
+            RigBone::RightForearm => Some(RigBone::RightUpperArm),
+            RigBone::RightHand => Some(RigBone::RightForearm),
+            RigBone::LeftThigh => Some(RigBone::Pelvis),
+            RigBone::LeftShin => Some(RigBone::LeftThigh),
+            RigBone::LeftFoot => Some(RigBone::LeftShin),
+            RigBone::LeftToe => Some(RigBone::LeftFoot),
+            RigBone::RightThigh => Some(RigBone::Pelvis),
+            RigBone::RightShin => Some(RigBone::RightThigh),
+            RigBone::RightFoot => Some(RigBone::RightShin),
+            RigBone::RightToe => Some(RigBone::RightFoot),
+        }
+    }
+}
+
+/// Runtime mapping from our Rapier 3D articulated physics rig + procedural secondary biomechanics
+/// to the 21 spawned glTF armature bone entities.
 #[derive(Resource)]
 pub struct CharacterSkeletonRig {
     pub ready: bool,
     pub materials_upgraded: bool,
-    pub bones: [Option<Entity>; 11],
-    /// Each bone's world-space rotation in the glTF bind pose (standing upright facing -Z, A-pose arms).
-    pub bind_world_rot: [Quat; 11],
+    pub bones: [Option<Entity>; RigBone::COUNT],
+    /// Each bone's world-space rotation in the glTF bind pose (standing upright facing -Z, 20 deg A-pose).
+    pub bind_world_rot: [Quat; RigBone::COUNT],
     /// World-space rotation & translation of the Pelvis bone's parent node (the Armature node).
     pub root_parent_world_rot: Quat,
     pub root_parent_world_pos: Vec3,
-    /// Height (Y) of the Pelvis bone head in bind pose (feet are at Y=0.0).
+    /// Height (Y) of the Pelvis bone head in bind pose (feet flush at Y=0.0).
     pub pelvis_bind_y: f32,
 }
 
@@ -72,57 +179,23 @@ impl Default for CharacterSkeletonRig {
         Self {
             ready: false,
             materials_upgraded: false,
-            bones: [None; 11],
-            bind_world_rot: [Quat::IDENTITY; 11],
+            bones: [None; RigBone::COUNT],
+            bind_world_rot: [Quat::IDENTITY; RigBone::COUNT],
             root_parent_world_rot: Quat::IDENTITY,
             root_parent_world_pos: Vec3::ZERO,
-            pelvis_bind_y: 0.95,
+            pelvis_bind_y: 0.92,
         }
     }
 }
 
-fn body_part_bone_name(part: BodyPart) -> &'static str {
-    match part {
-        BodyPart::Pelvis => "Pelvis",
-        BodyPart::Torso => "Torso",
-        BodyPart::Head => "Head",
-        BodyPart::LeftUpperArm => "LeftUpperArm",
-        BodyPart::LeftForearm => "LeftForearm",
-        BodyPart::RightUpperArm => "RightUpperArm",
-        BodyPart::RightForearm => "RightForearm",
-        BodyPart::LeftThigh => "LeftThigh",
-        BodyPart::LeftShin => "LeftShin",
-        BodyPart::RightThigh => "RightThigh",
-        BodyPart::RightShin => "RightShin",
-    }
-}
-
-fn body_part_parent(part: BodyPart) -> Option<BodyPart> {
-    match part {
-        BodyPart::Pelvis => None,
-        BodyPart::Torso => Some(BodyPart::Pelvis),
-        BodyPart::Head => Some(BodyPart::Torso),
-        BodyPart::LeftUpperArm => Some(BodyPart::Torso),
-        BodyPart::LeftForearm => Some(BodyPart::LeftUpperArm),
-        BodyPart::RightUpperArm => Some(BodyPart::Torso),
-        BodyPart::RightForearm => Some(BodyPart::RightUpperArm),
-        BodyPart::LeftThigh => Some(BodyPart::Pelvis),
-        BodyPart::LeftShin => Some(BodyPart::LeftThigh),
-        BodyPart::RightThigh => Some(BodyPart::Pelvis),
-        BodyPart::RightShin => Some(BodyPart::RightThigh),
-    }
-}
-
-/// Bind-pose arm offset: the TRELLIS mesh is modeled in a ~38 deg A-pose, while Rapier's neutral
-/// arm orientation hangs vertically downward (0 deg). Applying a gentle inward offset brings the
-/// arms to a relaxed, natural parkour ready stance (~10 deg outward) at idle without pinching the
-/// puffy bomber sleeves into the torso.
-fn apose_rest_offset(part: BodyPart) -> Quat {
-    match part {
-        BodyPart::LeftUpperArm => Quat::from_rotation_z(24.0_f32.to_radians()),
-        BodyPart::LeftForearm => Quat::from_rotation_z(20.0_f32.to_radians()),
-        BodyPart::RightUpperArm => Quat::from_rotation_z(-24.0_f32.to_radians()),
-        BodyPart::RightForearm => Quat::from_rotation_z(-20.0_f32.to_radians()),
+/// Gentle A-pose rest offset for the new 20 deg upper-arm / 8.5 deg forearm studio sculpt:
+/// brings arms smoothly into a relaxed ~9 deg parkour ready stance without pinching bomber sleeves.
+fn apose_rest_offset(bone: RigBone) -> Quat {
+    match bone {
+        RigBone::LeftUpperArm => Quat::from_rotation_z(11.0_f32.to_radians()),
+        RigBone::LeftForearm => Quat::from_rotation_z(4.0_f32.to_radians()),
+        RigBone::RightUpperArm => Quat::from_rotation_z(-11.0_f32.to_radians()),
+        RigBone::RightForearm => Quat::from_rotation_z(-4.0_f32.to_radians()),
         _ => Quat::IDENTITY,
     }
 }
@@ -204,7 +277,7 @@ pub fn spawn_parkour_character(
 
     commands.insert_resource(CharacterSkeletonRig::default());
 
-    // Spawn the high-detail AI-sculpted & Blender-rigged glTF character scene
+    // Spawn the composite AAA sculpted & 21-bone rigged glTF character scene
     let scene_handle: Handle<Scene> = asset_server.load("models/character_rigged.glb#Scene0");
     commands.spawn((
         SceneRoot(scene_handle),
@@ -240,8 +313,9 @@ fn compute_hierarchy_world_pose(
     (pos, rot)
 }
 
-/// Discovers the glTF armature bones once the scene spawns and upgrades character materials
-/// to our sunlit painterly cel-shader + crisp comic ink outline.
+/// Discovers all 21 glTF armature bones once the scene spawns and upgrades both Head & Body
+/// glTF materials to our full-PBR AAA stylized character shader (preserving BaseColor, Normal,
+/// Metallic/Roughness maps).
 pub fn setup_rigged_character_system(
     mut commands: Commands,
     mut rig: ResMut<CharacterSkeletonRig>,
@@ -252,28 +326,30 @@ pub fn setup_rigged_character_system(
     mut std_materials: ResMut<Assets<StandardMaterial>>,
     mut painterly_materials: ResMut<Assets<PainterlyMaterial>>,
 ) {
-    // 1. Discover all 11 skeleton bone entities once spawned
+    // 1. Discover all 21 skeleton bone entities once spawned
     if !rig.ready {
-        let mut found = [None; 11];
+        let mut found = [None; RigBone::COUNT];
         let mut count = 0usize;
 
         for (entity, name) in &named_q {
             let n = name.as_str();
-            for (idx, part) in BodyPart::ALL.iter().enumerate() {
-                if n == body_part_bone_name(*part) && found[idx].is_none() {
+            for bone in RigBone::ALL {
+                let idx = bone as usize;
+                if n == bone.name() && found[idx].is_none() {
                     found[idx] = Some(entity);
                     count += 1;
                 }
             }
         }
 
-        if count == 11 {
-            for idx in 0..11 {
+        if count == RigBone::COUNT {
+            for bone in RigBone::ALL {
+                let idx = bone as usize;
                 let entity = found[idx].unwrap();
                 let (w_pos, w_rot) = compute_hierarchy_world_pose(entity, &transforms_q, &parents_q);
                 rig.bones[idx] = Some(entity);
                 rig.bind_world_rot[idx] = w_rot;
-                if idx == BodyPart::Pelvis as usize {
+                if bone == RigBone::Pelvis {
                     rig.pelvis_bind_y = w_pos.y;
                     if let Ok(parent) = parents_q.get(entity) {
                         let (pp, pr) =
@@ -285,39 +361,34 @@ pub fn setup_rigged_character_system(
             }
             rig.ready = true;
             info!(
-                "Rigged glTF parkour character bound! pelvis_bind_y={:.3}",
+                "Rigged 21-bone AAA glTF parkour character bound! pelvis_bind_y={:.3}",
                 rig.pelvis_bind_y
             );
         }
     }
 
-    // 2. Upgrade the glTF mesh material to sunlit painterly cel-shading & unlit comic ink outline
+    // 2. Upgrade character mesh primitives to AAA Stylized Satin PBR (preserving all normal/MR maps!)
     if rig.ready && !rig.materials_upgraded {
-        let mut upgraded_any = false;
-        let sun_rim = Vec4::new(1.0, 0.93, 0.76, 0.36);
+        let mut upgraded_count = 0usize;
 
         for (entity, mat_handle, name_opt) in &mesh_q {
             let Some(std_mat) = std_materials.get(&mat_handle.0).cloned() else {
                 continue;
             };
-            let is_outline = name_opt
-                .map(|n| n.as_str().contains("Outline"))
-                .unwrap_or(false)
-                || std_mat.base_color_texture.is_none();
 
             let mut is_char_mesh = false;
             let mut cur = entity;
             while let Ok(p) = parents_q.get(cur) {
                 cur = p.get();
                 if let Ok((_, n)) = named_q.get(cur) {
-                    if n.as_str().contains("ParkourCharacter") || n.as_str().contains("ParkourArmature") {
+                    if n.as_str().contains("Parkour") {
                         is_char_mesh = true;
                         break;
                     }
                 }
             }
             if let Some(n) = name_opt {
-                if n.as_str().contains("ParkourCharacter") || n.as_str().contains("geometry_0") {
+                if n.as_str().contains("Parkour") || n.as_str().contains("geometry_0") {
                     is_char_mesh = true;
                 }
             }
@@ -326,6 +397,11 @@ pub fn setup_rigged_character_system(
             }
 
             commands.entity(entity).insert(NoFrustumCulling);
+
+            let is_outline = name_opt
+                .map(|n| n.as_str().contains("Outline"))
+                .unwrap_or(false)
+                || std_mat.base_color_texture.is_none();
 
             if is_outline {
                 let ink_mat = std_materials.add(StandardMaterial {
@@ -336,33 +412,35 @@ pub fn setup_rigged_character_system(
                     ..default()
                 });
                 commands.entity(entity).insert(MeshMaterial3d(ink_mat));
-                upgraded_any = true;
             } else {
-                let char_mat = painterly_materials.add(painterly_mat(
-                    Color::WHITE,
-                    0.82,
-                    0.0,
-                    LinearRgba::BLACK,
-                    sun_rim,
-                    0.06, // Clean skin/face highlights; main crisp silhouette comes from inverted-hull ink
-                    std_mat.base_color_texture.clone(),
-                ));
+                let char_mat = painterly_materials.add(character_stylized_pbr_mat(std_mat));
                 commands
                     .entity(entity)
                     .remove::<MeshMaterial3d<StandardMaterial>>()
                     .insert(MeshMaterial3d(char_mat));
-                upgraded_any = true;
             }
+            upgraded_count += 1;
         }
 
-        if upgraded_any {
+        if upgraded_count > 0 {
             rig.materials_upgraded = true;
-            info!("Rigged glTF character materials upgraded to sunlit painterly cel-shader + ink outline");
+            info!(
+                "Upgraded {} AAA character mesh primitive(s) with full PBR Normal + MetallicRoughness maps",
+                upgraded_count
+            );
         }
     }
 }
 
-/// Drives all 11 glTF armature bones every frame from the Rapier 3D articulated rigid bodies.
+#[inline]
+fn phys_quat(world: &ParkourWorld, part: BodyPart) -> Quat {
+    let p = world.part_pose(part);
+    Quat::from_xyzw(p.rotation[0], p.rotation[1], p.rotation[2], p.rotation[3]).normalize()
+}
+
+/// Drives all 21 glTF armature bones every frame from the Rapier 3D articulated rigid bodies PLUS
+/// biomechanical secondary articulation (Spine/Chest S-curve, Neck/Head curvature, Clavicle shrug
+/// & protraction, 3-phase Foot/Toe gait roll, pointed airborne feet, and flat palm contact!).
 pub fn sync_character_visuals(
     world: &ParkourWorld,
     rig: &CharacterSkeletonRig,
@@ -375,34 +453,166 @@ pub fn sync_character_visuals(
         return;
     }
 
-    let mut target_world_rot = [Quat::IDENTITY; 11];
-    let mut pelvis_phys_pos = Vec3::ZERO;
-    let mut pelvis_phys_rot = Quat::IDENTITY;
+    let telem = world.compute_telemetry();
+    let pelvis_pose = world.part_pose(BodyPart::Pelvis);
+    let pelvis_phys_pos = Vec3::from_array(pelvis_pose.translation);
 
-    for (idx, part) in BodyPart::ALL.iter().enumerate() {
-        let pose = world.part_pose(*part);
-        let phys_rot = Quat::from_xyzw(
-            pose.rotation[0],
-            pose.rotation[1],
-            pose.rotation[2],
-            pose.rotation[3],
-        )
-        .normalize();
+    let q_pelvis = phys_quat(world, BodyPart::Pelvis);
+    let q_torso = phys_quat(world, BodyPart::Torso);
+    let q_head = phys_quat(world, BodyPart::Head);
+    let q_luarm = phys_quat(world, BodyPart::LeftUpperArm);
+    let q_lfarm = phys_quat(world, BodyPart::LeftForearm);
+    let q_ruarm = phys_quat(world, BodyPart::RightUpperArm);
+    let q_rfarm = phys_quat(world, BodyPart::RightForearm);
+    let q_lthigh = phys_quat(world, BodyPart::LeftThigh);
+    let q_lshin = phys_quat(world, BodyPart::LeftShin);
+    let q_rthigh = phys_quat(world, BodyPart::RightThigh);
+    let q_rshin = phys_quat(world, BodyPart::RightShin);
 
-        if *part == BodyPart::Pelvis {
-            pelvis_phys_pos = Vec3::from_array(pose.translation);
-            pelvis_phys_rot = phys_rot;
+    let rb = world.run_blend.clamp(0.0, 1.0);
+    let walk_f = rb.sqrt();
+    let sprint_f = ((rb - 0.40) / 0.60).clamp(0.0, 1.0);
+    let crouch = world.landing_crouch.clamp(0.0, 1.0);
+    let breath = (world.sim_time * 1.9).sin() * (1.0 - rb) * (1.0 - crouch);
+    let gp = world.gait_phase;
+
+    // -------------------------------------------------------------------------
+    // 1. SPINE -> CHEST -> NECK -> HEAD S-Curve & Overlapping Follow-Through
+    // -------------------------------------------------------------------------
+    // Split Pelvis->Torso bend/twist smoothly: 45% Spine, 55% Chest + living breath & stride counter-wave!
+    let torso_rel = (q_pelvis.inverse() * q_torso).normalize();
+    let q_spine_phys = (q_pelvis * Quat::IDENTITY.slerp(torso_rel, 0.45)).normalize();
+    let chest_extra = Quat::from_euler(
+        EulerRot::XYZ,
+        0.025 * breath - 0.04 * sprint_f,
+        -gp.sin() * (0.06 * walk_f + 0.07 * sprint_f),
+        gp.sin() * 0.03 * walk_f,
+    );
+    let q_chest_phys = (q_torso * chest_extra).normalize();
+
+    // Split Torso->Head smoothly: 40% cervical Neck curvature, 60% Head!
+    let head_rel = (q_torso.inverse() * q_head).normalize();
+    let q_neck_phys = (q_chest_phys * Quat::IDENTITY.slerp(head_rel, 0.40)).normalize();
+    let q_head_phys = q_head;
+
+    // -------------------------------------------------------------------------
+    // 2. CLAVICLES (Dynamic shoulder elevation on jumps/overhead + protraction on wraps/sprints!)
+    // -------------------------------------------------------------------------
+    let l_arm_rel = (q_torso.inverse() * q_luarm).normalize();
+    let r_arm_rel = (q_torso.inverse() * q_ruarm).normalize();
+    let (l_ax, _, l_az) = l_arm_rel.to_euler(EulerRot::XYZ);
+    let (r_ax, _, r_az) = r_arm_rel.to_euler(EulerRot::XYZ);
+
+    // Raise clavicle smoothly as arm lifts overhead (l_ax > 0.6) & roll forward during arm swing/wrap
+    let l_elev = ((l_ax - 0.55).max(0.0) * 0.14 + (-l_az - 0.4).max(0.0) * 0.10).clamp(-0.08, 0.24);
+    let r_elev = ((r_ax - 0.55).max(0.0) * 0.14 + (r_az - 0.4).max(0.0) * 0.10).clamp(-0.08, 0.24);
+    let l_protract = (l_ax * 0.10).clamp(-0.14, 0.18);
+    let r_protract = (r_ax * 0.10).clamp(-0.14, 0.18);
+
+    let q_lclav_phys =
+        (q_chest_phys * Quat::from_euler(EulerRot::XYZ, 0.0, -l_protract, -l_elev)).normalize();
+    let q_rclav_phys =
+        (q_chest_phys * Quat::from_euler(EulerRot::XYZ, 0.0, r_protract, r_elev)).normalize();
+
+    // -------------------------------------------------------------------------
+    // 3. WRISTS & HANDS (Flat palm contact on floor/crates/walls + sprint trailing follow-through!)
+    // -------------------------------------------------------------------------
+    let hand_plant_pose = telem.hands_grounded && !telem.wall_contact;
+    let (l_wrist_x, r_wrist_x) = if hand_plant_pose {
+        // Extend palms cleanly flat onto concrete/vault crate (~66 deg wrist extension)
+        (-1.12, -1.12)
+    } else if telem.wall_contact {
+        // Brace palms flat against brick wall (~54 deg extension)
+        (-0.92, -0.92)
+    } else if !telem.feet_grounded {
+        // Sleek aerodynamic athletic hands in mid-air tricks
+        (0.18, 0.18)
+    } else {
+        // Natural trailing wrist overlap synced to opposite-arm sprint pump
+        let lw = (gp + std::f32::consts::PI).cos() * (0.14 * walk_f + 0.10 * sprint_f);
+        let rw = gp.cos() * (0.14 * walk_f + 0.10 * sprint_f);
+        (lw + 0.06, rw + 0.06)
+    };
+    let q_lhand_phys = (q_lfarm * Quat::from_rotation_x(l_wrist_x)).normalize();
+    let q_rhand_phys = (q_rfarm * Quat::from_rotation_x(r_wrist_x)).normalize();
+
+    // -------------------------------------------------------------------------
+    // 4. ANKLES, FEET & TOES (3-Phase Heel-Strike/Toe-Off Gait + Pointed Mid-Air Trick Feet!)
+    // -------------------------------------------------------------------------
+    let foot_articulation = |phase: f32, shin_q: Quat| -> (Quat, Quat) {
+        if !telem.feet_grounded {
+            // Sleek athletic pointed toes in mid-air tricks & jumps (Rooftops & Alleys style!)
+            let is_trick = telem.angular_speed > 2.2 || telem.torso_up_dot < 0.70;
+            let ankle_x = if is_trick { -0.58 } else { -0.26 };
+            let toe_x = if is_trick { -0.24 } else { -0.08 };
+            let fq = (shin_q * Quat::from_rotation_x(ankle_x)).normalize();
+            let tq = (fq * Quat::from_rotation_x(toe_x)).normalize();
+            return (fq, tq);
         }
 
-        let apose = apose_rest_offset(*part);
-        target_world_rot[idx] = (phys_rot * apose * rig.bind_world_rot[idx]).normalize();
+        // Grounded: real 3-phase human gait (Heel-strike dorsiflexion -> Flat stance -> Explosive toe-off!)
+        let s = phase.sin(); // +1 = forward swing / heel strike, -1 = trailing push-off
+        let c = phase.cos();
+        // Heel-strike lift (+0.26 rad toes up) vs trailing explosive toe-off (-0.42 rad plantarflexion)
+        let gait_ankle = if s >= 0.0 {
+            s * (0.22 * walk_f + 0.08 * sprint_f) + c.max(0.0) * 0.08 * walk_f
+        } else {
+            s * (0.34 * walk_f + 0.16 * sprint_f)
+        };
+        // Toe peels cleanly against concrete during trailing push-off (counter-bends upward +0.40 rad!)
+        let gait_toe = (-s).max(0.0) * (0.32 * walk_f + 0.18 * sprint_f);
+
+        // Landing shock absorption & counter-movement crouch: dorsiflex ankles so sneakers stay flat!
+        let crouch_dorsi = 0.28 * crouch;
+        let ankle_x = (gait_ankle * (1.0 - crouch) + crouch_dorsi).clamp(-0.55, 0.42);
+        let toe_x = (gait_toe * (1.0 - crouch)).clamp(-0.20, 0.52);
+
+        let fq = (shin_q * Quat::from_rotation_x(ankle_x)).normalize();
+        let tq = (fq * Quat::from_rotation_x(toe_x)).normalize();
+        (fq, tq)
+    };
+
+    let (q_lfoot_phys, q_ltoe_phys) = foot_articulation(gp, q_lshin);
+    let (q_rfoot_phys, q_rtoe_phys) = foot_articulation(gp + std::f32::consts::PI, q_rshin);
+
+    // Assemble world-space physics orientation per bone
+    let phys_rots: [Quat; RigBone::COUNT] = [
+        q_pelvis,
+        q_spine_phys,
+        q_chest_phys,
+        q_neck_phys,
+        q_head_phys,
+        q_lclav_phys,
+        q_luarm,
+        q_lfarm,
+        q_lhand_phys,
+        q_rclav_phys,
+        q_ruarm,
+        q_rfarm,
+        q_rhand_phys,
+        q_lthigh,
+        q_lshin,
+        q_lfoot_phys,
+        q_ltoe_phys,
+        q_rthigh,
+        q_rshin,
+        q_rfoot_phys,
+        q_rtoe_phys,
+    ];
+
+    let mut target_world_rot = [Quat::IDENTITY; RigBone::COUNT];
+    for bone in RigBone::ALL {
+        let idx = bone as usize;
+        let apose = apose_rest_offset(bone);
+        target_world_rot[idx] = (phys_rots[idx] * apose * rig.bind_world_rot[idx]).normalize();
     }
 
     let pelvis_height_delta = rig.pelvis_bind_y - 0.94;
     let desired_pelvis_world_pos =
-        pelvis_phys_pos + pelvis_phys_rot * Vec3::new(0.0, pelvis_height_delta, 0.0);
+        pelvis_phys_pos + q_pelvis * Vec3::new(0.0, pelvis_height_delta, 0.0);
 
-    for (idx, part) in BodyPart::ALL.iter().enumerate() {
+    for bone in RigBone::ALL {
+        let idx = bone as usize;
         let Some(bone_entity) = rig.bones[idx] else {
             continue;
         };
@@ -410,8 +620,8 @@ pub fn sync_character_visuals(
             continue;
         };
 
-        if let Some(parent_part) = body_part_parent(*part) {
-            let parent_world = target_world_rot[parent_part as usize];
+        if let Some(parent_bone) = bone.parent() {
+            let parent_world = target_world_rot[parent_bone as usize];
             tf.rotation = (parent_world.inverse() * target_world_rot[idx]).normalize();
         } else {
             let parent_inv = rig.root_parent_world_rot.inverse();

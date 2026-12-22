@@ -224,6 +224,12 @@ pub struct PoseContext {
     pub airborne_neutral: bool,
     /// Subtle continuous breathing phase (radians) for relaxed idle micro-motion
     pub breath_phase: f32,
+    /// Explosive forward sprint-acceleration drive `[0.0, 1.0]` when bursting into speed
+    pub accel_drive: f32,
+    /// Active side-sweep Speed Vault shaping `[0.0, 1.0]` while vaulting over a crate/rail
+    pub speed_vault: f32,
+    /// Active tucked Parkour Safety Shoulder Roll shaping `[0.0, 1.0]` on cushioned roll landings
+    pub parkour_roll: f32,
 }
 
 impl Default for PoseContext {
@@ -243,6 +249,9 @@ impl Default for PoseContext {
             wall_brace: 0.0,
             airborne_neutral: false,
             breath_phase: 0.0,
+            accel_drive: 0.0,
+            speed_vault: 0.0,
+            parkour_roll: 0.0,
         }
     }
 }
@@ -250,11 +259,11 @@ impl Default for PoseContext {
 /// Combines the character's subconscious auto-posturing with the player's conscious `LimbInput`.
 ///
 /// Handles all movement & environment scenarios naturally in the character's local heading frame:
-/// - Calm idle standing with subtle upper-body breathing and zero pelvis bounce
-/// - Distinct stylish walk vs. athletic sprint with rhythmic stride bob, heel kick-up & arm pump
+/// - Alive asymmetrical freerunning idle with subtle ribcage breathing and zero pelvis bounce
+/// - Explosive sprint acceleration drive -> stylish walk vs. athletic sprint with crisp stride weight
 /// - Counter-movement jump anticipation coil -> full-body upward extension -> airborne tuck -> cushion
-/// - Athletic braking & turn banking
-/// - Subconscious hand-bracing when approaching/contacting a wall (`wall_brace`)
+/// - Authentic side-sweep Speed Vault & momentum-preserving Parkour Safety Shoulder Roll
+/// - Athletic braking, turn banking, and subconscious wall hand-bracing (`wall_brace`)
 /// - Per-body-part dominance blending whenever conscious limb controls are pressed
 pub fn compute_coordinated_pose(
     weights: &SubconsciousWeights,
@@ -272,24 +281,38 @@ pub fn compute_coordinated_pose(
     let jlaunch = ctx.jump_launch.clamp(0.0, 1.0);
     let brake = ctx.braking.clamp(0.0, 1.0);
     let brace = ctx.wall_brace.clamp(0.0, 1.0);
+    let accel = ctx.accel_drive.clamp(0.0, 1.0);
+    let svault = ctx.speed_vault.clamp(0.0, 1.0);
+    let proll = ctx.parkour_roll.clamp(0.0, 1.0);
     let wants_bend_down = input.torso_pitch > 0.35 && input.arm_raise < -0.25;
-    let breath = ctx.breath_phase.sin() * (1.0 - rb) * (1.0 - crouch) * (1.0 - jprep);
+    let idle_w = (1.0 - rb) * (1.0 - crouch) * (1.0 - jprep) * (1.0 - proll) * (1.0 - svault);
+    let breath = ctx.breath_phase.sin() * idle_w;
 
     // -------------------------------------------------------------------------
     // 1. SPINE (Torso relative to Pelvis)
     // -------------------------------------------------------------------------
     let stride_sin = ctx.gait_phase.sin();
-    let bank_z = (ctx.turn_rate * 0.068).clamp(-0.22, 0.22);
-    let gait_lean_x = -0.07 * walk_f - 0.14 * sprint_f;
+    let bank_z = (ctx.turn_rate * 0.075).clamp(-0.24, 0.24);
+    // Explosive sprinter burst lean (+0.11 rad extra during accel_drive) easing into sleek athletic cruise
+    let gait_lean_x = -0.07 * walk_f - 0.16 * sprint_f - 0.11 * accel * walk_f;
     let sub_spine_x = gait_lean_x
-        - 0.22 * crouch
+        - 0.24 * crouch
         - 0.34 * jprep
-        + 0.14 * jlaunch
-        + 0.12 * brake
-        + 0.014 * breath;
-    // Stylish shoulder/hip counter-rotation during both walk (~7 deg swagger) and sprint (~12 deg)
-    let sub_spine_y = -stride_sin * (0.12 * walk_f + 0.08 * sprint_f);
-    let sub_spine_z = stride_sin * (0.050 * walk_f + 0.025 * sprint_f) + bank_z;
+        + 0.16 * jlaunch
+        + 0.14 * brake
+        - 0.46 * svault
+        - 0.85 * proll
+        + 0.016 * breath;
+    // Expressive shoulder/hip counter-rotation during walk (~8 deg swagger) & sprint (~14 deg athletic drive)
+    let sub_spine_y = -stride_sin * (0.14 * walk_f + 0.10 * sprint_f)
+        + 0.26 * svault
+        - 0.28 * proll
+        + 0.045 * idle_w; // Subtle relaxed athletic idle shoulder turn
+    let sub_spine_z = stride_sin * (0.055 * walk_f + 0.030 * sprint_f)
+        + bank_z
+        - 0.34 * svault
+        - 0.24 * proll
+        + 0.025 * idle_w;
 
     let con_spine_x = if input.torso_pitch >= 0.0 {
         -input.torso_pitch * 1.05
@@ -299,7 +322,11 @@ pub fn compute_coordinated_pose(
     let con_spine_z = -input.torso_roll * 0.55;
     let con_spine_y = -input.head_turn * 0.32;
 
-    let torso_pitch_demand = input.torso_pitch.abs();
+    let torso_pitch_demand = if proll > 0.1 || svault > 0.1 {
+        0.0
+    } else {
+        input.torso_pitch.abs()
+    };
     let torso_roll_demand = input.torso_roll.abs();
     let torso_yaw_demand = input.head_turn.abs() * 0.65;
 
@@ -319,15 +346,25 @@ pub fn compute_coordinated_pose(
     // -------------------------------------------------------------------------
     // 2. NECK / HEAD (Highest subconscious dominance: vestibular head-up reflex!)
     // -------------------------------------------------------------------------
-    let sub_neck_x = clamp_limit(-ctx.torso_pitch_local * weights.head, limits.neck_x);
+    let sub_neck_x = if proll > 0.15 {
+        // Tuck chin safely toward chest during Parkour Safety Roll!
+        clamp_limit(-0.56 * proll, limits.neck_x)
+    } else {
+        clamp_limit(-ctx.torso_pitch_local * weights.head, limits.neck_x)
+    };
     let sub_neck_z = clamp_limit(-ctx.torso_roll_local * weights.head, limits.neck_z);
-    // Look smoothly into turns when steering without conscious Q/E input
-    let sub_neck_y = clamp_limit((ctx.turn_rate * 0.14).clamp(-0.34, 0.34), limits.neck_y);
+    // Look smoothly into turns + gentle idle head poise
+    let sub_neck_y = clamp_limit(
+        (ctx.turn_rate * 0.16).clamp(-0.36, 0.36) - 0.04 * idle_w + 0.18 * proll,
+        limits.neck_y,
+    );
 
     let head_yaw_demand = input.head_turn.abs();
     let con_neck_y = -input.head_turn * 1.12;
 
-    let head_vestibular_strength = if !telem.feet_grounded || wants_bend_down {
+    let head_vestibular_strength = if proll > 0.15 {
+        0.08
+    } else if !telem.feet_grounded || wants_bend_down {
         if ctx.airborne_neutral {
             weights.head * 0.72
         } else {
@@ -352,19 +389,19 @@ pub fn compute_coordinated_pose(
     let l_arm_s = l_arm_phase.sin();
     let r_arm_s = r_arm_phase.sin();
 
-    // Stylish walk (confident ~46 deg arc, relaxed ~26 deg elbows) vs sprint (athletic ~95 deg pump, ~90 deg elbows)
-    let arm_swing_amp = 0.56 * walk_f + 0.20 * sprint_f;
-    let mut sub_l_sh_x = 0.05 * (1.0 - walk_f) + (0.06 * walk_f + 0.14 * sprint_f + arm_swing_amp * l_arm_s);
-    let mut sub_r_sh_x = 0.05 * (1.0 - walk_f) + (0.06 * walk_f + 0.14 * sprint_f + arm_swing_amp * r_arm_s);
-    let mut sub_l_sh_y = -0.14 * sprint_f * l_arm_s.max(0.0);
-    let mut sub_r_sh_y = 0.14 * sprint_f * r_arm_s.max(0.0);
+    // Stylish walk (~50 deg arc, relaxed ~26 deg elbows) vs explosive Rooftops & Alleys sprint (~104 deg pump!)
+    let arm_swing_amp = 0.58 * walk_f + 0.24 * sprint_f + 0.10 * accel * walk_f;
+    let mut sub_l_sh_x = 0.07 * idle_w + (0.06 * walk_f + 0.16 * sprint_f + arm_swing_amp * l_arm_s);
+    let mut sub_r_sh_x = 0.04 * idle_w + (0.06 * walk_f + 0.16 * sprint_f + arm_swing_amp * r_arm_s);
+    let mut sub_l_sh_y = -0.15 * sprint_f * l_arm_s.max(0.0);
+    let mut sub_r_sh_y = 0.15 * sprint_f * r_arm_s.max(0.0);
     // Keep resting/swinging arms comfortably clear of hips/thighs (zero forearm-vs-thigh clipping!)
-    let mut sub_l_sh_z = -0.12 * (1.0 - walk_f) - (0.14 + 0.06 * sprint_f) * walk_f - 0.015 * breath;
-    let mut sub_r_sh_z = 0.12 * (1.0 - walk_f) + (0.14 + 0.06 * sprint_f) * walk_f + 0.015 * breath;
+    let mut sub_l_sh_z = -0.13 * idle_w - (0.14 + 0.06 * sprint_f) * walk_f - 0.015 * breath;
+    let mut sub_r_sh_z = 0.11 * idle_w + (0.14 + 0.06 * sprint_f) * walk_f + 0.015 * breath;
     let mut sub_l_el_x =
-        0.18 * (1.0 - walk_f) + (0.34 * walk_f + 0.84 * sprint_f + 0.34 * sprint_f * l_arm_s.max(0.0));
+        0.24 * idle_w + (0.36 * walk_f + 0.88 * sprint_f + 0.34 * sprint_f * l_arm_s.max(0.0));
     let mut sub_r_el_x =
-        0.18 * (1.0 - walk_f) + (0.34 * walk_f + 0.84 * sprint_f + 0.34 * sprint_f * r_arm_s.max(0.0));
+        0.20 * idle_w + (0.36 * walk_f + 0.88 * sprint_f + 0.34 * sprint_f * r_arm_s.max(0.0));
 
     // Landing cushion & braking: spread arms forward/outward for athletic balance
     if crouch > 0.02 || brake > 0.05 {
@@ -373,16 +410,16 @@ pub fn compute_coordinated_pose(
         sub_r_sh_x = sub_r_sh_x * (1.0 - bal) + 0.56 * bal;
         sub_l_sh_y *= 1.0 - bal;
         sub_r_sh_y *= 1.0 - bal;
-        sub_l_sh_z -= 0.32 * bal;
-        sub_r_sh_z += 0.32 * bal;
+        sub_l_sh_z -= 0.34 * bal;
+        sub_r_sh_z += 0.34 * bal;
         sub_l_el_x = sub_l_el_x * (1.0 - bal) + 0.72 * bal;
         sub_r_el_x = sub_r_el_x * (1.0 - bal) + 0.72 * bal;
     }
 
     // Counter-movement Jump Preparation: swing BOTH arms crisply BACK behind hips to load momentum!
     if jprep > 0.01 {
-        sub_l_sh_x = sub_l_sh_x * (1.0 - jprep) - 0.82 * jprep;
-        sub_r_sh_x = sub_r_sh_x * (1.0 - jprep) - 0.82 * jprep;
+        sub_l_sh_x = sub_l_sh_x * (1.0 - jprep) - 0.84 * jprep;
+        sub_r_sh_x = sub_r_sh_x * (1.0 - jprep) - 0.84 * jprep;
         sub_l_sh_y *= 1.0 - jprep;
         sub_r_sh_y *= 1.0 - jprep;
         sub_l_sh_z = sub_l_sh_z * (1.0 - jprep) - 0.24 * jprep;
@@ -393,18 +430,40 @@ pub fn compute_coordinated_pose(
 
     // Explosive Jump Launch: whip BOTH arms forward and UP overhead right through toe-off!
     if jlaunch > 0.01 {
-        sub_l_sh_x = sub_l_sh_x * (1.0 - jlaunch) + 2.02 * jlaunch;
-        sub_r_sh_x = sub_r_sh_x * (1.0 - jlaunch) + 2.02 * jlaunch;
+        sub_l_sh_x = sub_l_sh_x * (1.0 - jlaunch) + 2.06 * jlaunch;
+        sub_r_sh_x = sub_r_sh_x * (1.0 - jlaunch) + 2.06 * jlaunch;
         sub_l_sh_y *= 1.0 - jlaunch;
         sub_r_sh_y *= 1.0 - jlaunch;
         sub_l_sh_z = sub_l_sh_z * (1.0 - jlaunch) - 0.22 * jlaunch;
         sub_r_sh_z = sub_r_sh_z * (1.0 - jlaunch) + 0.22 * jlaunch;
-        sub_l_el_x = sub_l_el_x * (1.0 - jlaunch) + 0.36 * jlaunch;
-        sub_r_el_x = sub_r_el_x * (1.0 - jlaunch) + 0.36 * jlaunch;
+        sub_l_el_x = sub_l_el_x * (1.0 - jlaunch) + 0.34 * jlaunch;
+        sub_r_el_x = sub_r_el_x * (1.0 - jlaunch) + 0.34 * jlaunch;
+    }
+
+    // Authentic Side-Sweep Speed Vault: left hand pushes down/back off obstacle, right arm flares out for balance!
+    if svault > 0.02 {
+        sub_l_sh_x = sub_l_sh_x * (1.0 - svault) + 1.05 * svault;
+        sub_l_sh_z = sub_l_sh_z * (1.0 - svault) - 0.28 * svault;
+        sub_l_el_x = sub_l_el_x * (1.0 - svault) + 0.16 * svault;
+        sub_r_sh_x = sub_r_sh_x * (1.0 - svault) + 0.72 * svault;
+        sub_r_sh_z = sub_r_sh_z * (1.0 - svault) + 0.85 * svault;
+        sub_r_el_x = sub_r_el_x * (1.0 - svault) + 0.42 * svault;
+    }
+
+    // Parkour Safety Shoulder Roll: protective tucked arms cleanly clear of chest (zero self-collision!)
+    if proll > 0.02 {
+        sub_l_sh_x = sub_l_sh_x * (1.0 - proll) + 0.72 * proll;
+        sub_r_sh_x = sub_r_sh_x * (1.0 - proll) + 0.92 * proll;
+        sub_l_sh_y = sub_l_sh_y * (1.0 - proll) - 0.35 * proll;
+        sub_r_sh_y = sub_r_sh_y * (1.0 - proll) + 0.35 * proll;
+        sub_l_sh_z = sub_l_sh_z * (1.0 - proll) - 0.26 * proll;
+        sub_r_sh_z = sub_r_sh_z * (1.0 - proll) + 0.26 * proll;
+        sub_l_el_x = sub_l_el_x * (1.0 - proll) + 1.65 * proll;
+        sub_r_el_x = sub_r_el_x * (1.0 - proll) + 1.72 * proll;
     }
 
     // Neutral airborne jump / ledge drop: arms carry upward momentum on ascent, ease into apex & balance wide on descent
-    if ctx.airborne_neutral {
+    if ctx.airborne_neutral && svault < 0.05 && proll < 0.05 {
         let vy = telem.pelvis_vel[1];
         if vy > 0.4 {
             let rise = ((vy - 0.4) / 3.2).clamp(0.0, 1.0);
@@ -441,15 +500,19 @@ pub fn compute_coordinated_pose(
         sub_r_el_x = sub_r_el_x * (1.0 - brace) + 0.82 * brace;
     }
 
-    let arm_demand = if input.arm_tuck {
+    let arm_demand = if proll > 0.15 || svault > 0.15 {
+        0.0
+    } else if input.arm_tuck {
         1.0
     } else {
         input.arm_raise.abs()
     };
 
     // Detect cartwheel hand-plant posture (bending/rolling with hands reaching for floor, or bearing weight on hands)
-    let in_cartwheel_plant = (input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35))
-        || (telem.hands_grounded && telem.torso_up_dot < 0.45 && !input.arm_tuck);
+    let in_cartwheel_plant = proll < 0.15
+        && svault < 0.15
+        && ((input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35))
+            || (telem.hands_grounded && telem.torso_up_dot < 0.45 && !input.arm_tuck));
 
     // Detect airborne twisting wrap (Corkscrew / Cart-Full) vs pure tucked somersault
     let airborne_twisting_wrap = !telem.feet_grounded
@@ -457,7 +520,6 @@ pub fn compute_coordinated_pose(
         && input.arm_tuck
         && (input.head_turn.abs() > 0.1 || telem.twist_rate.abs() > 2.2);
 
-    // (l_sh_x, l_sh_y, l_sh_z, l_el_x, r_sh_x, r_sh_y, r_sh_z, r_el_x)
     let (
         con_l_sh_x,
         con_l_sh_y,
@@ -468,18 +530,13 @@ pub fn compute_coordinated_pose(
         con_r_sh_z,
         con_r_el_x,
     ) = if input.arm_tuck {
-        // Mathematically solved zero-self-collision tricker wrap: Left forearm stacked cleanly above
-        // Right forearm across the front of the chest (+3.2cm clear of Torso & +3.3cm clear of each
-        // other) while pulling both hands tight (0.24-0.28m) for crisp rotational inertia!
         (0.55, -0.70, -0.25, 2.00, 0.25, 0.70, 0.25, 2.00)
     } else if in_cartwheel_plant {
-        // Straight weight-bearing overhead cartwheel arms (~159 deg overhead, straight elbows, V-spread)
         (2.76, 0.0, -0.24, 0.08, 2.76, 0.0, 0.24, 0.08)
     } else if input.arm_raise > 0.1 {
         let lift = input.arm_raise * 2.52;
         (lift, 0.0, -0.24, 0.22, lift, 0.0, 0.24, 0.22)
     } else if input.arm_raise < -0.1 {
-        // Forward/down reach for crate hand-vault (clear of thighs)
         (1.48, 0.0, -0.26, 0.16, 1.48, 0.0, 0.26, 0.16)
     } else {
         (sub_l_sh_x, sub_l_sh_y, sub_l_sh_z, sub_l_el_x, sub_r_sh_x, sub_r_sh_y, sub_r_sh_z, sub_r_el_x)
@@ -520,36 +577,34 @@ pub fn compute_coordinated_pose(
     );
 
     // -------------------------------------------------------------------------
-    // 4. LEGS (Standing stance, stylish walk/sprint gait, jump coil, cartwheel, wrap & cushion)
+    // 4. LEGS (Asymmetrical idle, stylish walk/sprint, jump coil, speed vault, roll & tricks)
     // -------------------------------------------------------------------------
     let l_leg_phase = ctx.gait_phase;
     let r_leg_phase = ctx.gait_phase + std::f32::consts::PI;
 
-    let leg_stride = |phase: f32| -> (f32, f32) {
+    let leg_stride = |phase: f32, hip_idle: f32, knee_idle: f32| -> (f32, f32) {
         let s = phase.sin();
         let c = phase.cos();
-        // Stylish confident walk stride (walk_f ~ 0.67 -> ~48 deg hip arc & -46 deg swing knee!)
-        // vs full athletic sprint (sprint_f = 1.0 -> high-knee forward drive & -82 deg heel kick-up!)
-        let fwd_amp = 0.62 + 0.28 * sprint_f;
-        let back_amp = 0.42 + 0.14 * sprint_f;
+        // High-knee explosive Rooftops & Alleys sprint drive & crisp heel kick-up!
+        let fwd_amp = 0.64 + 0.30 * sprint_f + 0.08 * accel;
+        let back_amp = 0.44 + 0.16 * sprint_f;
         let hip_run = if s >= 0.0 { s * fwd_amp } else { s * back_amp };
-        let swing_fold = ((-c).max(0.0) * (0.98 + 0.68 * sprint_f)
-            + s.max(0.0) * (0.34 + 0.30 * sprint_f))
-            .min(1.62);
+        let swing_fold = ((-c).max(0.0) * (1.02 + 0.72 * sprint_f)
+            + s.max(0.0) * (0.34 + 0.34 * sprint_f))
+            .min(1.66);
         let knee_run = -(0.12 + swing_fold);
 
-        let hip_idle = 0.05;
-        let knee_idle = -0.10;
         (
             hip_idle * (1.0 - walk_f) + hip_run * walk_f,
             knee_idle * (1.0 - walk_f) + knee_run * walk_f,
         )
     };
 
-    let (mut sub_l_hip_x, mut sub_l_knee_x) = leg_stride(l_leg_phase);
-    let (mut sub_r_hip_x, mut sub_r_knee_x) = leg_stride(r_leg_phase);
-    let mut sub_l_hip_z = -0.04;
-    let mut sub_r_hip_z = 0.04;
+    // Subtle asymmetrical freerunning ready stance (left foot slightly forward, knees gently poised)
+    let (mut sub_l_hip_x, mut sub_l_knee_x) = leg_stride(l_leg_phase, 0.08, -0.13);
+    let (mut sub_r_hip_x, mut sub_r_knee_x) = leg_stride(r_leg_phase, 0.02, -0.07);
+    let mut sub_l_hip_z = -0.05;
+    let mut sub_r_hip_z = 0.05;
 
     // Wall-bracing staggered stance when planted against a wall (stops running in place!)
     if brace > 0.25 && rb < 0.25 {
@@ -563,10 +618,10 @@ pub fn compute_coordinated_pose(
     // Landing shock absorption & athletic braking bend knees & hips cleanly
     if crouch > 0.02 || brake > 0.08 {
         let bend = crouch.max(brake * 0.42);
-        sub_l_hip_x = sub_l_hip_x * (1.0 - bend) + 0.56 * bend;
-        sub_r_hip_x = sub_r_hip_x * (1.0 - bend) + 0.56 * bend;
-        sub_l_knee_x = sub_l_knee_x * (1.0 - bend) - 0.96 * bend;
-        sub_r_knee_x = sub_r_knee_x * (1.0 - bend) - 0.96 * bend;
+        sub_l_hip_x = sub_l_hip_x * (1.0 - bend) + 0.58 * bend;
+        sub_r_hip_x = sub_r_hip_x * (1.0 - bend) + 0.58 * bend;
+        sub_l_knee_x = sub_l_knee_x * (1.0 - bend) - 0.98 * bend;
+        sub_r_knee_x = sub_r_knee_x * (1.0 - bend) - 0.98 * bend;
         sub_l_hip_z -= 0.05 * bend;
         sub_r_hip_z += 0.05 * bend;
     }
@@ -589,13 +644,33 @@ pub fn compute_coordinated_pose(
         sub_r_knee_x = sub_r_knee_x * (1.0 - jlaunch) - 0.10 * jlaunch;
     }
 
+    // Authentic Side-Sweep Speed Vault: sweep both legs stylishly sideways to the right over obstacle!
+    if svault > 0.02 {
+        sub_l_hip_x = sub_l_hip_x * (1.0 - svault) + 0.72 * svault;
+        sub_r_hip_x = sub_r_hip_x * (1.0 - svault) + 0.88 * svault;
+        sub_l_knee_x = sub_l_knee_x * (1.0 - svault) - 1.05 * svault;
+        sub_r_knee_x = sub_r_knee_x * (1.0 - svault) - 1.20 * svault;
+        sub_l_hip_z = sub_l_hip_z * (1.0 - svault) + 0.16 * svault;
+        sub_r_hip_z = sub_r_hip_z * (1.0 - svault) + 0.48 * svault;
+    }
+
+    // Parkour Safety Shoulder Roll: tight tucked knees neatly apart (zero leg-to-leg clip!)
+    if proll > 0.02 {
+        sub_l_hip_x = sub_l_hip_x * (1.0 - proll) + 1.24 * proll;
+        sub_r_hip_x = sub_r_hip_x * (1.0 - proll) + 1.18 * proll;
+        sub_l_knee_x = sub_l_knee_x * (1.0 - proll) - 1.85 * proll;
+        sub_r_knee_x = sub_r_knee_x * (1.0 - proll) - 1.80 * proll;
+        sub_l_hip_z = sub_l_hip_z * (1.0 - proll) - 0.10 * proll;
+        sub_r_hip_z = sub_r_hip_z * (1.0 - proll) + 0.10 * proll;
+    }
+
     // Neutral airborne jump / landing-ready descent
-    if ctx.airborne_neutral {
+    if ctx.airborne_neutral && svault < 0.05 && proll < 0.05 {
         let vy = telem.pelvis_vel[1];
         if vy > -0.6 {
-            sub_l_hip_x = 0.66;
+            sub_l_hip_x = 0.68;
             sub_r_hip_x = 0.42;
-            sub_l_knee_x = -0.96;
+            sub_l_knee_x = -0.98;
             sub_r_knee_x = -0.70;
         } else {
             sub_l_hip_x = 0.24;
@@ -605,28 +680,24 @@ pub fn compute_coordinated_pose(
         }
     }
 
-    let l_leg_demand = if input.kick_left
-        || (input.arm_tuck && !telem.feet_grounded)
-        || in_cartwheel_plant
-    {
+    let l_leg_demand = if proll > 0.15 || svault > 0.15 {
+        0.0
+    } else if input.kick_left || (input.arm_tuck && !telem.feet_grounded) || in_cartwheel_plant {
         1.0
     } else {
         0.0
     };
-    let r_leg_demand = if input.kick_right
-        || (input.arm_tuck && !telem.feet_grounded)
-        || in_cartwheel_plant
-    {
+    let r_leg_demand = if proll > 0.15 || svault > 0.15 {
+        0.0
+    } else if input.kick_right || (input.arm_tuck && !telem.feet_grounded) || in_cartwheel_plant {
         1.0
     } else {
         0.0
     };
 
     let (con_l_hip_x, con_l_hip_z, con_l_knee_x) = if airborne_twisting_wrap {
-        // Sleek streamlined Corkscrew / Full-twist legs pinched neatly side-by-side (zero shin overlap!)
         (0.08, 0.06, -0.14)
     } else if in_cartwheel_plant {
-        // Athletic straight-leg cartwheel straddle / scissor whip overhead (never curled into a pike!)
         let whip = if input.kick_left { 0.35 } else { 0.08 };
         (whip, -0.52, -0.10)
     } else if input.kick_left {
@@ -679,16 +750,16 @@ pub fn compute_coordinated_pose(
     // -------------------------------------------------------------------------
     // 5. CORE BALANCE & PELVIS HEIGHT TARGET (in character's heading frame!)
     // -------------------------------------------------------------------------
-    // Subtle rhythmic double-frequency stride rise & fall during walk (~1.5cm) and sprint (~6cm)
-    let gait_bob = -(2.0 * ctx.gait_phase).cos() * (0.052 * walk_f) * (1.0 - jprep) * (1.0 - crouch);
-    let target_pelvis_height = 0.935 + 0.016 * rb + gait_bob - 0.19 * crouch - 0.28 * jprep - 0.05 * brake;
+    let gait_bob = -(2.0 * ctx.gait_phase).cos() * (0.055 * walk_f) * (1.0 - jprep) * (1.0 - crouch) * (1.0 - proll);
+    let target_pelvis_height =
+        0.935 + 0.016 * rb + gait_bob - 0.19 * crouch - 0.28 * jprep - 0.05 * brake - 0.34 * proll;
 
     let lean_fwd = input.torso_pitch * 0.48
-        + (0.09 * rb + 0.11 * sprint_f)
+        + (0.09 * rb + 0.11 * sprint_f + 0.03 * accel * walk_f)
         + 0.10 * crouch
         + 0.16 * jprep
         - 0.14 * brake;
-    let lean_right = input.torso_roll * 0.42 - (ctx.turn_rate * 0.048).clamp(-0.15, 0.15);
+    let lean_right = input.torso_roll * 0.42 - (ctx.turn_rate * 0.052).clamp(-0.16, 0.16);
 
     let ux = ctx.heading_fwd[0] * lean_fwd + ctx.heading_right[0] * lean_right;
     let uy = 1.0;

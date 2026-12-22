@@ -197,6 +197,8 @@ pub struct PhysicsTelemetry {
     pub gait_phase: f32,
     /// True on the frame a hand-vault launches over a crate or rail
     pub just_vaulted: bool,
+    /// True on the frame a landing transitions into a Parkour Safety Shoulder Roll
+    pub just_rolled: bool,
     /// True on the frame an airborne wall-kick fires off a vertical wall
     pub just_wall_kicked: bool,
     /// Downward vertical impact speed (m/s) on the touchdown frame (0.0 otherwise)
@@ -360,10 +362,15 @@ pub struct ParkourWorld {
     pub pending_plain_jump_vy: f32,
     /// Previously applied joint targets for smooth slew-rate blending across conscious/subconscious transitions
     pub prev_pose: Option<crate::subconscious::CoordinatedPoseTargets>,
-    /// Per-step tactile event flags pulsed on vault, wall-kick, or touchdown
+    /// Per-step tactile event flags pulsed on vault, roll, wall-kick, or touchdown
     pub step_vaulted: bool,
+    pub step_rolled: bool,
     pub step_wall_kicked: bool,
     pub step_landed_speed: f32,
+    /// Active Parkour Safety Shoulder Roll timer (seconds remaining)
+    pub parkour_roll_timer: f32,
+    /// Active Side-Sweep Speed Vault shaping timer (seconds remaining)
+    pub speed_vault_timer: f32,
 }
 
 impl ParkourWorld {
@@ -433,8 +440,11 @@ impl ParkourWorld {
             pending_plain_jump_vy: 0.0,
             prev_pose: None,
             step_vaulted: false,
+            step_rolled: false,
             step_wall_kicked: false,
             step_landed_speed: 0.0,
+            parkour_roll_timer: 0.0,
+            speed_vault_timer: 0.0,
         }
     }
 
@@ -915,6 +925,7 @@ impl ParkourWorld {
     /// using the player's raw `LimbInput`.
     pub fn step(&mut self, dt: f32, input: LimbInput) -> PhysicsTelemetry {
         self.step_vaulted = false;
+        self.step_rolled = false;
         self.step_wall_kicked = false;
         self.step_landed_speed = 0.0;
 
@@ -984,14 +995,27 @@ impl ParkourWorld {
         let torso_iso = *self.rigid_body_set[torso_h].position();
         let torso_linvel = *self.rigid_body_set[torso_h].linvel();
 
-        // Landing shock absorption: trigger smooth knee/hip crouch proportional to downward impact speed
+        // Landing shock absorption & Rooftops & Alleys Parkour Safety Roll (hold Bend `I` without `O` into landing!)
+        let wants_hand_plant =
+            input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35);
         if !self.prev_feet_grounded && telem.feet_grounded && pelvis_linvel.y < -1.8 {
             let impact_speed = -pelvis_linvel.y;
             let impact = ((impact_speed - 1.5) / 8.0).clamp(0.22, 1.0);
             self.landing_crouch = self.landing_crouch.max(impact);
             self.step_landed_speed = self.step_landed_speed.max(impact_speed);
+            if impact_speed > 2.6
+                && input.torso_pitch > 0.35
+                && !wants_hand_plant
+                && telem.torso_up_dot > 0.55
+                && self.parkour_roll_timer <= 0.0
+            {
+                self.parkour_roll_timer = 0.52;
+                self.step_rolled = true;
+            }
         }
         self.landing_crouch = (self.landing_crouch - dt * 3.1).max(0.0);
+        self.parkour_roll_timer = (self.parkour_roll_timer - dt).max(0.0);
+        self.speed_vault_timer = (self.speed_vault_timer - dt).max(0.0);
 
         let move_mag = (input.move_dir[0].powi(2) + input.move_dir[1].powi(2))
             .sqrt()
@@ -1033,8 +1057,6 @@ impl ParkourWorld {
         };
 
         // Smoothly ramp run_blend (0 = calm idle, 0.45 = jog/walk, 1.0 = full sprint).
-        // When blocked by a solid wall, scale gait by actual sliding speed so legs plant & brace
-        // naturally instead of pumping in place against brick!
         let effective_run_mag = if wall_blocked {
             move_mag * (telem.speed_horiz / 3.8).clamp(0.0, 1.0)
         } else {
@@ -1049,7 +1071,7 @@ impl ParkourWorld {
         }
 
         // Prevent capsule-shin floor drag during running stride while keeping high grip at idle/landing/wall-brace
-        let shin_friction = if effective_run_mag > 0.08 || self.run_blend > 0.08 {
+        let shin_friction = if effective_run_mag > 0.08 || self.run_blend > 0.08 || self.parkour_roll_timer > 0.0 {
             0.03
         } else {
             1.1
@@ -1075,6 +1097,25 @@ impl ParkourWorld {
             0.0
         };
 
+        // Explosive sprint acceleration drive [0..1] when accelerating toward target sprint speed
+        let accel_drive = if wants_run && !wall_blocked {
+            ((move_mag * 6.2 - telem.speed_horiz) / 3.8).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        // Smooth bell-curve envelopes for Side-Sweep Speed Vault and Parkour Safety Shoulder Roll
+        let speed_vault = if self.speed_vault_timer > 0.0 {
+            ((self.speed_vault_timer / 0.40) * std::f32::consts::PI).sin().clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let parkour_roll = if self.parkour_roll_timer > 0.0 {
+            ((self.parkour_roll_timer / 0.52) * std::f32::consts::PI).sin().clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
         // Neutral airborne jump (not inverted or twisting in a trick)
         let airborne_neutral = !telem.feet_grounded
             && !telem.hands_grounded
@@ -1090,7 +1131,6 @@ impl ParkourWorld {
                 let progress = 1.0 - ((self.jump_prep_timer - 0.05) / 0.13).clamp(0.0, 1.0);
                 ((progress / 0.55).clamp(0.0, 1.0), 0.0)
             } else {
-                // Final 50ms of counter-movement: arms already whip forward-up into toe-off!
                 let up = 1.0 - (self.jump_prep_timer / 0.05).clamp(0.0, 1.0);
                 (1.0 - up, up)
             }
@@ -1115,6 +1155,9 @@ impl ParkourWorld {
             wall_brace,
             airborne_neutral,
             breath_phase: self.sim_time * 1.9,
+            accel_drive,
+            speed_vault,
+            parkour_roll,
         };
 
         // Compute Subconscious + Conscious blended joint targets (all clamped to AnatomicalJointLimits)
@@ -1276,7 +1319,11 @@ impl ParkourWorld {
             input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35);
 
         // 2. Subconscious Active Balance, Surface-Aware Support & Wall-Safe Locomotion
-        if telem.feet_grounded && !wants_bend_down && self.takeoff_drive.remaining <= 0.0 {
+        if telem.feet_grounded
+            && !wants_bend_down
+            && self.takeoff_drive.remaining <= 0.0
+            && self.parkour_roll_timer <= 0.14
+        {
             // Surface-aware target height: stands & runs identically on floor (0.0), plinth (0.70),
             // vault crate (1.10), or shipping container (1.50)!
             let target_h = telem.ground_y + pose.target_pelvis_height;
@@ -1522,8 +1569,44 @@ impl ParkourWorld {
                 drive_angvel: false,
             };
             self.step_vaulted = true;
+            self.speed_vault_timer = 0.40;
             self.vault_cooldown = 0.55;
             self.foot_push_cooldown = 0.50;
+        }
+
+        // 4c. Parkour Safety Shoulder Roll Momentum Flow (full smooth 360-deg diagonal roll -> upright sprint!)
+        if self.parkour_roll_timer > 0.0 {
+            let desired_roll_fwd = 5.0_f32;
+            let cur_fwd = pelvis_linvel.dot(&heading_fwd);
+            let fwd_push = heading_fwd * ((desired_roll_fwd - cur_fwd) * 210.0).clamp(-260.0, 420.0);
+            let pelvis_h_above = pelvis_iso.translation.vector.y - telem.ground_y;
+            let avg_vy = pelvis_linvel.y * 0.6 + torso_linvel.y * 0.4;
+
+            if self.parkour_roll_timer > 0.14 {
+                // Closed-loop diagonal forward shoulder roll (~15.5 rad/s completes full 360 deg in ~0.38s!)
+                let roll_axis = (heading_right * (-1.0) + (-heading_fwd) * 0.25).normalize();
+                let desired_w = 15.5_f32;
+                let cur_w = pelvis_angvel.dot(&roll_axis);
+                let roll_tq = roll_axis * ((desired_w - cur_w) * 145.0).clamp(-380.0, 380.0);
+                let target_h = 0.62_f32;
+                let roll_sup = (880.0 + (target_h - pelvis_h_above) * 2200.0 - avg_vy * 480.0).clamp(0.0, 2200.0);
+                self.rigid_body_set[pelvis_h].add_force(vector![fwd_push.x * 0.6, roll_sup * 0.6, fwd_push.z * 0.6], true);
+                self.rigid_body_set[torso_h].add_force(vector![fwd_push.x * 0.4, roll_sup * 0.4, fwd_push.z * 0.4], true);
+                self.rigid_body_set[pelvis_h].add_torque(roll_tq * 0.65, true);
+                self.rigid_body_set[torso_h].add_torque(roll_tq * 0.35, true);
+            } else {
+                // Elastic Rooftops & Alleys spring-out: pop cleanly back upright onto feet into sprint stride!
+                let target_h = 0.92_f32;
+                let lift = (920.0 + (target_h - pelvis_h_above) * 2600.0 - avg_vy * 540.0).clamp(0.0, 2600.0);
+                let local_up = pelvis_iso.rotation * Vector::y();
+                let righting_p = local_up.cross(&Vector::y()) * 420.0 - pelvis_angvel * 32.0;
+                let torso_angvel = *self.rigid_body_set[torso_h].angvel();
+                let righting_t = torso_up_w.cross(&Vector::y()) * 360.0 - torso_angvel * 28.0;
+                self.rigid_body_set[pelvis_h].add_force(vector![fwd_push.x * 0.6, lift * 0.6, fwd_push.z * 0.6], true);
+                self.rigid_body_set[torso_h].add_force(vector![fwd_push.x * 0.4, lift * 0.4, fwd_push.z * 0.4], true);
+                self.rigid_body_set[pelvis_h].add_torque(righting_p, true);
+                self.rigid_body_set[torso_h].add_torque(righting_t, true);
+            }
         }
 
         // 5. Foot Push-Off: Counter-Movement Anticipation for Plain Jumps & Immediate Limb-Driven Aerials
@@ -2487,6 +2570,7 @@ impl ParkourWorld {
             roll_flip_rate,
             gait_phase: self.gait_phase,
             just_vaulted: self.step_vaulted,
+            just_rolled: self.step_rolled,
             just_wall_kicked: self.step_wall_kicked,
             just_landed_speed: self.step_landed_speed,
             on_ramp,
