@@ -216,6 +216,69 @@ pub struct JointAngles {
     pub r_knee_x: f32,
 }
 
+/// Minimum 3D capsule-to-capsule clearance (meters) between non-adjacent body parts.
+/// Values `< 0.0` indicate physical self-penetration between limbs or torso/head.
+#[derive(Debug, Clone, Copy)]
+pub struct SelfCollisionReport {
+    pub worst_clearance: f32,
+    pub worst_pair: &'static str,
+    pub leg_clearance: f32,
+    pub arm_torso_clearance: f32,
+    pub arm_arm_clearance: f32,
+}
+
+/// Exact shortest Euclidean distance & closest points between two 3D line segments `[p1, q1]` and `[p2, q2]`.
+fn segment_closest_points(
+    p1: Vector<Real>,
+    q1: Vector<Real>,
+    p2: Vector<Real>,
+    q2: Vector<Real>,
+) -> (Vector<Real>, Vector<Real>, f32) {
+    let d1 = q1 - p1;
+    let d2 = q2 - p2;
+    let r = p1 - p2;
+    let a = d1.dot(&d1);
+    let e = d2.dot(&d2);
+    let f = d2.dot(&r);
+    let eps = 1e-6;
+
+    let (s, t) = if a <= eps && e <= eps {
+        (0.0, 0.0)
+    } else if a <= eps {
+        (0.0, (f / e).clamp(0.0, 1.0))
+    } else {
+        let c = d1.dot(&r);
+        if e <= eps {
+            ((-c / a).clamp(0.0, 1.0), 0.0)
+        } else {
+            let b = d1.dot(&d2);
+            let denom = a * e - b * b;
+            let mut s = if denom != 0.0 {
+                ((b * f - c * e) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut t = (b * s + f) / e;
+            if t < 0.0 {
+                t = 0.0;
+                s = (-c / a).clamp(0.0, 1.0);
+            } else if t > 1.0 {
+                t = 1.0;
+                s = ((b - c) / a).clamp(0.0, 1.0);
+            }
+            (s, t)
+        }
+    };
+
+    let c1 = p1 + d1 * s;
+    let c2 = p2 + d2 * t;
+    (c1, c2, (c1 - c2).norm())
+}
+
+fn segment_distance(p1: Vector<Real>, q1: Vector<Real>, p2: Vector<Real>, q2: Vector<Real>) -> f32 {
+    segment_closest_points(p1, q1, p2, q2).2
+}
+
 pub struct ArticulatedRig {
     pub bodies: [RigidBodyHandle; 11],
     pub colliders: [ColliderHandle; 11],
@@ -277,6 +340,12 @@ pub struct ParkourWorld {
     pub momentum: LimbMomentum,
     /// Active smooth ground/hand push-off drive (eliminates 1-frame velocity teleports)
     pub takeoff_drive: TakeoffDrive,
+    /// Active counter-movement jump preparation timer (seconds remaining before upward extension)
+    pub jump_prep_timer: f32,
+    /// Stored vertical launch speed for pending plain jump once counter-movement coil completes
+    pub pending_plain_jump_vy: f32,
+    /// Previously applied joint targets for smooth slew-rate blending across conscious/subconscious transitions
+    pub prev_pose: Option<crate::subconscious::CoordinatedPoseTargets>,
 }
 
 impl ParkourWorld {
@@ -342,6 +411,9 @@ impl ParkourWorld {
             prev_tucked: false,
             momentum: LimbMomentum::default(),
             takeoff_drive: TakeoffDrive::default(),
+            jump_prep_timer: 0.0,
+            pending_plain_jump_vy: 0.0,
+            prev_pose: None,
         }
     }
 
@@ -946,6 +1018,23 @@ impl ParkourWorld {
             && !input.arm_tuck
             && input.head_turn.abs() < 0.2;
 
+        // Counter-movement jump anticipation [0..1] while coiling before plain jump, transitioning
+        // smoothly into explosive full-body upward arm/leg drive right before & during toe-off!
+        let (jump_prep, jump_launch) = if self.jump_prep_timer > 0.0 {
+            if self.jump_prep_timer > 0.05 {
+                let progress = 1.0 - ((self.jump_prep_timer - 0.05) / 0.13).clamp(0.0, 1.0);
+                ((progress / 0.55).clamp(0.0, 1.0), 0.0)
+            } else {
+                // Final 50ms of counter-movement: arms already whip forward-up into toe-off!
+                let up = 1.0 - (self.jump_prep_timer / 0.05).clamp(0.0, 1.0);
+                (1.0 - up, up)
+            }
+        } else if self.takeoff_drive.remaining > 0.0 && !self.takeoff_drive.drive_angvel {
+            (0.0, (self.takeoff_drive.remaining / 0.12).clamp(0.0, 1.0))
+        } else {
+            (0.0, 0.0)
+        };
+
         let pose_ctx = PoseContext {
             gait_phase: self.gait_phase,
             run_blend: self.run_blend,
@@ -956,19 +1045,63 @@ impl ParkourWorld {
             turn_rate: self.turn_rate,
             braking,
             landing_crouch: self.landing_crouch,
+            jump_prep,
+            jump_launch,
             wall_brace,
             airborne_neutral,
             breath_phase: self.sim_time * 1.9,
         };
 
         // Compute Subconscious + Conscious blended joint targets (all clamped to AnatomicalJointLimits)
-        let pose = compute_coordinated_pose(
+        let raw_pose = compute_coordinated_pose(
             &self.subconscious,
             &self.joint_limits,
             &input,
             telem,
             &pose_ctx,
         );
+
+        // Smooth per-joint slew-rate limiter eliminates unnatural 50 deg/frame snaps during abrupt
+        // conscious overrides while keeping airborne wraps, hand-plants & jump arm-whips crisp!
+        let in_trick_pose = input.arm_tuck
+            || jump_prep > 0.05
+            || jump_launch > 0.05
+            || (input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35));
+        let pose = if let Some(prev) = self.prev_pose {
+            let slew = |old: f32, target: f32, max_rate: f32| -> f32 {
+                let step = max_rate * dt;
+                old + (target - old).clamp(-step, step)
+            };
+            let slew3 = |old: [f32; 3], target: [f32; 3], max_rate: f32| -> [f32; 3] {
+                [
+                    slew(old[0], target[0], max_rate),
+                    slew(old[1], target[1], max_rate),
+                    slew(old[2], target[2], max_rate),
+                ]
+            };
+            let arm_rate = if in_trick_pose { 24.0 } else { 16.0 };
+            let leg_rate = 19.0;
+            crate::subconscious::CoordinatedPoseTargets {
+                spine: slew3(prev.spine, raw_pose.spine, 14.0),
+                neck: slew3(prev.neck, raw_pose.neck, 16.0),
+                l_shoulder: slew3(prev.l_shoulder, raw_pose.l_shoulder, arm_rate),
+                l_elbow_x: slew(prev.l_elbow_x, raw_pose.l_elbow_x, arm_rate * 1.15),
+                r_shoulder: slew3(prev.r_shoulder, raw_pose.r_shoulder, arm_rate),
+                r_elbow_x: slew(prev.r_elbow_x, raw_pose.r_elbow_x, arm_rate * 1.15),
+                l_hip: slew3(prev.l_hip, raw_pose.l_hip, leg_rate),
+                l_knee_x: slew(prev.l_knee_x, raw_pose.l_knee_x, leg_rate * 1.15),
+                r_hip: slew3(prev.r_hip, raw_pose.r_hip, leg_rate),
+                r_knee_x: slew(prev.r_knee_x, raw_pose.r_knee_x, leg_rate * 1.15),
+                target_pelvis_height: raw_pose.target_pelvis_height,
+                target_torso_up: raw_pose.target_torso_up,
+                head_vestibular_strength: raw_pose.head_vestibular_strength,
+                active_subconscious_head: raw_pose.active_subconscious_head,
+                active_subconscious_arms: raw_pose.active_subconscious_arms,
+            }
+        } else {
+            raw_pose
+        };
+        self.prev_pose = Some(pose);
 
         // 1. Apply critically-damped implicit PD joint motors.
         // Rapier 0.22 SphericalJoint angular motors compare `2.0 * asin(q_rel.imag()[axis])` against
@@ -1008,6 +1141,9 @@ impl ParkourWorld {
         let (sh_stiff, sh_damp, el_stiff, el_damp) = if input.arm_tuck {
             // Snappy athletic wrap so both arms pull rapidly & symmetrically across the chest against spin!
             (7200.0, 130.0, 6400.0, 120.0)
+        } else if jump_prep > 0.05 || jump_launch > 0.05 || (airborne_neutral && pelvis_linvel.y > 0.8) {
+            // Crisp athletic arm backswing -> overhead launch drive during counter-movement jump
+            (4200.0, 96.0, 2800.0, 90.0)
         } else {
             (1800.0, 92.0, 1650.0, 86.0)
         };
@@ -1063,8 +1199,8 @@ impl ParkourWorld {
             let head_iso = *self.rigid_body_set[head_h].position();
             let head_angvel = *self.rigid_body_set[head_h].angvel();
             let head_up = head_iso.rotation * Vector::y();
-            let vest_gain = 16.0 * pose.head_vestibular_strength;
-            let vest_damp = 1.05 * pose.head_vestibular_strength;
+            let vest_gain = 20.0 * pose.head_vestibular_strength;
+            let vest_damp = 1.25 * pose.head_vestibular_strength;
             let horiz_angvel = vector![head_angvel.x, 0.0, head_angvel.z];
             let vest_torque = head_up.cross(&Vector::y()) * vest_gain - horiz_angvel * vest_damp;
             self.rigid_body_set[head_h].add_torque(vest_torque, true);
@@ -1324,7 +1460,7 @@ impl ParkourWorld {
             self.foot_push_cooldown = 0.50;
         }
 
-        // 5. Foot Push-Off & Human-Scale Corkscrew Takeoff (smooth 0.12s ground-reaction push-off!)
+        // 5. Foot Push-Off: Counter-Movement Anticipation for Plain Jumps & Immediate Corkscrew Launch
         let has_kick_windup =
             input.kick_left || input.kick_right || self.momentum.kick_energy > 0.28;
         let has_upper_set = input.arm_raise > 0.25
@@ -1332,8 +1468,34 @@ impl ParkourWorld {
             || input.torso_pitch < -0.25
             || self.momentum.arch_energy > 0.28;
         let wants_cork_set = has_kick_windup && has_upper_set && input.push_off;
+        let is_plain_jump =
+            !wants_cork_set && input.torso_pitch.abs() <= 0.35 && input.torso_roll.abs() <= 0.35;
 
-        if telem.feet_grounded && input.push_off && self.foot_push_cooldown <= 0.0 && !wants_bend_down {
+        // Tick active counter-movement jump preparation coil; once complete, explode seamlessly into TakeoffDrive!
+        if self.jump_prep_timer > 0.0 {
+            self.jump_prep_timer = (self.jump_prep_timer - dt).max(0.0);
+            if self.jump_prep_timer > 0.04 {
+                // Smooth elastic downward counter-movement pull so pelvis visibly coils ~7-8cm before launch!
+                self.rigid_body_set[pelvis_h].add_force(vector![0.0, -340.0, 0.0], true);
+            }
+            if self.jump_prep_timer <= 0.0 {
+                let launch_vy = self.pending_plain_jump_vy;
+                self.takeoff_drive = TakeoffDrive {
+                    remaining: 0.12,
+                    target_vel: [pelvis_linvel.x, launch_vy, pelvis_linvel.z],
+                    target_angvel: [0.0, 0.0, 0.0],
+                    drive_angvel: false,
+                };
+                self.foot_push_cooldown = 0.55;
+            }
+        }
+
+        if telem.feet_grounded
+            && input.push_off
+            && self.foot_push_cooldown <= 0.0
+            && self.jump_prep_timer <= 0.0
+            && !wants_bend_down
+        {
             let speed_bonus = (telem.speed_horiz * 0.08).min(0.38);
             let leg_swing = if has_kick_windup { 0.30 } else { 0.0 };
             let arm_lift = input.arm_raise.max(self.momentum.arm_lift_energy).clamp(0.0, 1.0) * 0.26;
@@ -1345,44 +1507,49 @@ impl ParkourWorld {
                 5.35 + speed_bonus * 0.75 + leg_swing * 0.5 + arm_lift * 0.4
             };
 
-            let init_angvel = if wants_cork_set {
-                let swing_dir = if input.kick_right && !input.kick_left {
-                    1.0
-                } else if input.kick_left && !input.kick_right {
-                    -1.0
-                } else if self.momentum.kick_swing >= 0.0 {
-                    1.0
-                } else {
-                    -1.0
-                };
-                let back_pitch = (-input.torso_pitch)
-                    .max(self.momentum.arch_energy * 0.85)
-                    .max(0.65);
-                let twist_cmd = if input.head_turn.abs() > 0.1 {
-                    -input.head_turn * 5.2
-                } else if self.momentum.head_twist_dir.abs() > 0.15 {
-                    -self.momentum.head_twist_dir * 4.8
-                } else {
-                    swing_dir * 3.8
-                };
-                heading_right * (5.2 * back_pitch)
-                    + Vector::y() * (twist_cmd + swing_dir * 1.5)
-                    + (-heading_fwd) * (swing_dir * 4.3)
-            } else if input.torso_pitch.abs() > 0.35 || input.torso_roll.abs() > 0.35 {
-                heading_right * (-input.torso_pitch * 4.5)
-                    + Vector::y() * (-input.head_turn * 2.8)
-                    + (-heading_fwd) * (-input.torso_roll * 4.2)
+            if is_plain_jump {
+                // Standing jump uses a full 0.18s counter-movement squat & arm backswing; full-speed
+                // running jump uses a brisk 0.04s athletic gather step so ledge/plinth leaps stay crisp!
+                self.jump_prep_timer = if telem.speed_horiz < 2.0 { 0.18 } else { 0.04 };
+                self.pending_plain_jump_vy = launch_vy;
             } else {
-                vector![0.0, 0.0, 0.0]
-            };
+                let init_angvel = if wants_cork_set {
+                    let swing_dir = if input.kick_right && !input.kick_left {
+                        1.0
+                    } else if input.kick_left && !input.kick_right {
+                        -1.0
+                    } else if self.momentum.kick_swing >= 0.0 {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    let back_pitch = (-input.torso_pitch)
+                        .max(self.momentum.arch_energy * 0.85)
+                        .max(0.65);
+                    let twist_cmd = if input.head_turn.abs() > 0.1 {
+                        -input.head_turn * 5.2
+                    } else if self.momentum.head_twist_dir.abs() > 0.15 {
+                        -self.momentum.head_twist_dir * 4.8
+                    } else {
+                        swing_dir * 3.8
+                    };
+                    heading_right * (5.2 * back_pitch)
+                        + Vector::y() * (twist_cmd + swing_dir * 1.5)
+                        + (-heading_fwd) * (swing_dir * 4.3)
+                } else {
+                    heading_right * (-input.torso_pitch * 4.5)
+                        + Vector::y() * (-input.head_turn * 2.8)
+                        + (-heading_fwd) * (-input.torso_roll * 4.2)
+                };
 
-            self.takeoff_drive = TakeoffDrive {
-                remaining: 0.12,
-                target_vel: [pelvis_linvel.x, launch_vy, pelvis_linvel.z],
-                target_angvel: [init_angvel.x, init_angvel.y, init_angvel.z],
-                drive_angvel: init_angvel.norm() > 0.1,
-            };
-            self.foot_push_cooldown = 0.55;
+                self.takeoff_drive = TakeoffDrive {
+                    remaining: 0.12,
+                    target_vel: [pelvis_linvel.x, launch_vy, pelvis_linvel.z],
+                    target_angvel: [init_angvel.x, init_angvel.y, init_angvel.z],
+                    drive_angvel: init_angvel.norm() > 0.1,
+                };
+                self.foot_push_cooldown = 0.55;
+            }
         }
 
         // 5b. Airborne Wall-Kick (smooth push off a nearby vertical wall while airborne!)
@@ -1508,12 +1675,81 @@ impl ParkourWorld {
                 self.rigid_body_set[torso_h].add_torque(torso_spot, true);
             }
         }
+
+        // 7. Real-Time Soft Self-Collision Separation: smoothly keeps non-adjacent limbs from clipping
+        //    through the torso, head, or each other during tight wraps, sprints, vaults, and landings!
+        self.apply_self_collision_repulsion();
+    }
+
+    /// Applies smooth, critically-damped separation forces between non-adjacent body capsules
+    /// whenever they come within a 1.5 cm safety cushion, preventing limbs from ever intersecting.
+    fn apply_self_collision_repulsion(&mut self) {
+        let seg = |rbs: &RigidBodySet, h: RigidBodyHandle, half_len: f32| -> (Vector<Real>, Vector<Real>) {
+            let iso = *rbs[h].position();
+            let p = iso.translation.vector;
+            let up = iso.rotation * Vector::y();
+            (p - up * half_len, p + up * half_len)
+        };
+
+        let torso_h = self.part_handle(BodyPart::Torso);
+        let torso_rot = self.rigid_body_set[torso_h].position().rotation;
+        let torso_fwd = torso_rot * (-Vector::z());
+        let torso_up = torso_rot * Vector::y();
+
+        // (part_a, half_a, rad_a, part_b, half_b, rad_b, push_both)
+        let pairs: [(BodyPart, f32, f32, BodyPart, f32, f32, bool); 10] = [
+            (BodyPart::LeftForearm, 0.12, 0.052, BodyPart::Torso, 0.16, 0.125, false),
+            (BodyPart::RightForearm, 0.12, 0.052, BodyPart::Torso, 0.16, 0.125, false),
+            (BodyPart::LeftForearm, 0.12, 0.052, BodyPart::Head, 0.0, 0.125, false),
+            (BodyPart::RightForearm, 0.12, 0.052, BodyPart::Head, 0.0, 0.125, false),
+            (BodyPart::LeftForearm, 0.12, 0.052, BodyPart::RightForearm, 0.12, 0.052, true),
+            (BodyPart::LeftThigh, 0.16, 0.072, BodyPart::RightThigh, 0.16, 0.072, true),
+            (BodyPart::LeftShin, 0.18, 0.062, BodyPart::RightShin, 0.18, 0.062, true),
+            (BodyPart::LeftForearm, 0.12, 0.052, BodyPart::LeftThigh, 0.16, 0.072, false),
+            (BodyPart::RightForearm, 0.12, 0.052, BodyPart::RightThigh, 0.16, 0.072, false),
+            (BodyPart::LeftUpperArm, 0.11, 0.055, BodyPart::RightUpperArm, 0.11, 0.055, true),
+        ];
+
+        let cushion = 0.014;
+        for (pa, ha, ra, pb, hb, rb, push_both) in pairs {
+            let ha_body = self.part_handle(pa);
+            let hb_body = self.part_handle(pb);
+            let (a0, a1) = seg(&self.rigid_body_set, ha_body, ha);
+            let (b0, b1) = seg(&self.rigid_body_set, hb_body, hb);
+            let (c1, c2, dist) = segment_closest_points(a0, a1, b0, b1);
+            let min_dist = ra + rb + cushion;
+            if dist < min_dist {
+                let pen = min_dist - dist;
+                let dir = if dist > 1e-4 {
+                    (c1 - c2) / dist
+                } else if pb == BodyPart::Torso || pb == BodyPart::Head {
+                    torso_fwd
+                } else {
+                    torso_up
+                };
+                let va = *self.rigid_body_set[ha_body].linvel();
+                let vb = *self.rigid_body_set[hb_body].linvel();
+                let rel_vn = (va - vb).dot(&dir);
+                let force_mag = (pen * 3800.0 - rel_vn.min(0.0) * 65.0).clamp(0.0, 220.0);
+                let f = dir * force_mag;
+                if push_both {
+                    self.rigid_body_set[ha_body].add_force(f * 0.5, true);
+                    self.rigid_body_set[hb_body].add_force(-f * 0.5, true);
+                } else {
+                    self.rigid_body_set[ha_body].add_force(f, true);
+                }
+            }
+        }
     }
 
     /// Strictly projects all 10 articulated joints top-down into realistic human anatomical
     /// range-of-motion bounds (`AnatomicalJointLimits`), preserving welded joint anchors and
     /// damping outward angular velocity whenever a hard anatomical stop is reached.
     fn enforce_anatomical_joint_limits(&mut self) {
+        // First clear any non-adjacent limb self-penetration by pivoting arms at 3-DOF shoulders
+        // and legs at 3-DOF hips, then strictly project all 10 joints into human anatomical ROM!
+        self.project_self_collision_clearances();
+
         let lim = self.joint_limits;
         let constraints: [(
             BodyPart,
@@ -1663,6 +1899,189 @@ impl ParkourWorld {
         }
     }
 
+    /// Anchor-preserving geometric self-collision clearance pass: pivots whole arm chains around
+    /// their 3-DOF shoulder joints and whole leg chains around their 3-DOF hip joints so non-adjacent
+    /// body parts glide cleanly past each other while keeping 1-DOF elbows & knees strictly valid!
+    fn project_self_collision_clearances(&mut self) {
+        let seg = |rbs: &RigidBodySet, h: RigidBodyHandle, half_len: f32| -> (Vector<Real>, Vector<Real>) {
+            let iso = *rbs[h].position();
+            let p = iso.translation.vector;
+            let up = iso.rotation * Vector::y();
+            (p - up * half_len, p + up * half_len)
+        };
+
+        // Rigidly rotate a 2-link limb chain (upper + lower) around its 3-DOF root joint pivot
+        let nudge_chain = |rbs: &mut RigidBodySet,
+                           root_h: RigidBodyHandle,
+                           root_anchor: Vector<Real>,
+                           upper_h: RigidBodyHandle,
+                           lower_h: RigidBodyHandle,
+                           contact_pt: Vector<Real>,
+                           push_dir: Vector<Real>,
+                           pen: f32| {
+            let root_iso = *rbs[root_h].position();
+            let pivot = root_iso.translation.vector + root_iso.rotation * root_anchor;
+            let r = contact_pt - pivot;
+            let r_len = r.norm().max(0.18);
+            let axis = r.cross(&push_dir);
+            let axis_n = axis.norm();
+            if axis_n < 1e-4 {
+                return;
+            }
+            let ang = ((pen + 0.005) / r_len).clamp(0.0, 0.42);
+            let dq = Rotation::from_axis_angle(&nalgebra::Unit::new_normalize(axis / axis_n), ang);
+            for h in [upper_h, lower_h] {
+                let iso = *rbs[h].position();
+                let new_pos = pivot + dq * (iso.translation.vector - pivot);
+                let new_rot = dq * iso.rotation;
+                rbs[h].set_position(Isometry::from_parts(Translation::from(new_pos), new_rot), false);
+            }
+        };
+
+        let pelvis_h = self.part_handle(BodyPart::Pelvis);
+        let torso_h = self.part_handle(BodyPart::Torso);
+        let head_h = self.part_handle(BodyPart::Head);
+        let lu_h = self.part_handle(BodyPart::LeftUpperArm);
+        let lf_h = self.part_handle(BodyPart::LeftForearm);
+        let ru_h = self.part_handle(BodyPart::RightUpperArm);
+        let rf_h = self.part_handle(BodyPart::RightForearm);
+        let lt_h = self.part_handle(BodyPart::LeftThigh);
+        let ls_h = self.part_handle(BodyPart::LeftShin);
+        let rt_h = self.part_handle(BodyPart::RightThigh);
+        let rs_h = self.part_handle(BodyPart::RightShin);
+
+        let torso_rot = self.rigid_body_set[torso_h].position().rotation;
+        let torso_fwd = torso_rot * (-Vector::z());
+        let torso_up = torso_rot * Vector::y();
+        let torso_right = torso_rot * Vector::x();
+
+        for _ in 0..2 {
+            // 1. Forearms vs Torso & Head (pivot entire arm outward at 3-DOF Shoulder!)
+            for (sh_anchor, u_h, f_h, side_out) in [
+                (vector![-0.21, 0.16, 0.0], lu_h, lf_h, -torso_right),
+                (vector![0.21, 0.16, 0.0], ru_h, rf_h, torso_right),
+            ] {
+                for (obs_h, obs_half, obs_rad) in [(torso_h, 0.16, 0.120), (head_h, 0.0, 0.120)] {
+                    let (a0, a1) = seg(&self.rigid_body_set, f_h, 0.12);
+                    let (b0, b1) = seg(&self.rigid_body_set, obs_h, obs_half);
+                    let (c1, c2, d) = segment_closest_points(a0, a1, b0, b1);
+                    let min_d = 0.050 + obs_rad;
+                    if d < min_d {
+                        let dir = if d > 1e-4 {
+                            (c1 - c2) / d
+                        } else {
+                            (torso_fwd * 0.75 + side_out * 0.65).normalize()
+                        };
+                        nudge_chain(
+                            &mut self.rigid_body_set,
+                            torso_h,
+                            sh_anchor,
+                            u_h,
+                            f_h,
+                            c1,
+                            dir,
+                            min_d - d,
+                        );
+                    }
+                }
+            }
+
+            // 2. Left Forearm vs Right Forearm (separate smoothly via 3-DOF Shoulders!)
+            {
+                let (a0, a1) = seg(&self.rigid_body_set, lf_h, 0.12);
+                let (b0, b1) = seg(&self.rigid_body_set, rf_h, 0.12);
+                let (c1, c2, d) = segment_closest_points(a0, a1, b0, b1);
+                let min_d = 0.052 + 0.052;
+                if d < min_d {
+                    let dir = if d > 1e-4 { (c1 - c2) / d } else { torso_up };
+                    let pen = (min_d - d) * 0.55;
+                    nudge_chain(
+                        &mut self.rigid_body_set,
+                        torso_h,
+                        vector![-0.21, 0.16, 0.0],
+                        lu_h,
+                        lf_h,
+                        c1,
+                        dir,
+                        pen,
+                    );
+                    nudge_chain(
+                        &mut self.rigid_body_set,
+                        torso_h,
+                        vector![0.21, 0.16, 0.0],
+                        ru_h,
+                        rf_h,
+                        c2,
+                        -dir,
+                        pen,
+                    );
+                }
+            }
+
+            // 3. Left Thigh vs Right Thigh & Left Shin vs Right Shin (pivot whole legs at 3-DOF Hips!)
+            for (la_h, lb_h, half_len, min_d) in [
+                (lt_h, rt_h, 0.16, 0.070 + 0.070),
+                (ls_h, rs_h, 0.18, 0.060 + 0.060),
+            ] {
+                let (a0, a1) = seg(&self.rigid_body_set, la_h, half_len);
+                let (b0, b1) = seg(&self.rigid_body_set, lb_h, half_len);
+                let (c1, c2, d) = segment_closest_points(a0, a1, b0, b1);
+                if d < min_d {
+                    let dir = if d > 1e-4 { (c1 - c2) / d } else { -torso_right };
+                    let pen = (min_d - d) * 0.55;
+                    nudge_chain(
+                        &mut self.rigid_body_set,
+                        pelvis_h,
+                        vector![-0.11, -0.09, 0.0],
+                        lt_h,
+                        ls_h,
+                        c1,
+                        dir,
+                        pen,
+                    );
+                    nudge_chain(
+                        &mut self.rigid_body_set,
+                        pelvis_h,
+                        vector![0.11, -0.09, 0.0],
+                        rt_h,
+                        rs_h,
+                        c2,
+                        -dir,
+                        pen,
+                    );
+                }
+            }
+
+            // 4. Forearms vs same-side Thighs (prevent hands/forearms clipping thighs on landing/tuck)
+            for (sh_anchor, u_h, f_h, th_h, side_out) in [
+                (vector![-0.21, 0.16, 0.0], lu_h, lf_h, lt_h, -torso_right),
+                (vector![0.21, 0.16, 0.0], ru_h, rf_h, rt_h, torso_right),
+            ] {
+                let (a0, a1) = seg(&self.rigid_body_set, f_h, 0.12);
+                let (b0, b1) = seg(&self.rigid_body_set, th_h, 0.16);
+                let (c1, c2, d) = segment_closest_points(a0, a1, b0, b1);
+                let min_d = 0.050 + 0.072;
+                if d < min_d {
+                    let dir = if d > 1e-4 {
+                        (c1 - c2) / d
+                    } else {
+                        (side_out * 0.7 + torso_up * 0.7).normalize()
+                    };
+                    nudge_chain(
+                        &mut self.rigid_body_set,
+                        torso_h,
+                        sh_anchor,
+                        u_h,
+                        f_h,
+                        c1,
+                        dir,
+                        min_d - d,
+                    );
+                }
+            }
+        }
+    }
+
     /// Measures current relative joint angles (radians) for all 10 articulated joints using
     /// `q_rel = q_parent^-1 * q_child` intrinsic XYZ Euler angles (gimbal-free across human ROM).
     pub fn measure_joint_angles(&self) -> JointAngles {
@@ -1685,6 +2104,77 @@ impl ParkourWorld {
             l_knee_x: rel_angles(BodyPart::LeftThigh, BodyPart::LeftShin)[0],
             r_hip: rel_angles(BodyPart::Pelvis, BodyPart::RightThigh),
             r_knee_x: rel_angles(BodyPart::RightThigh, BodyPart::RightShin)[0],
+        }
+    }
+
+    /// Computes exact 3D capsule/segment clearances (in meters) between all non-adjacent limb pairs.
+    /// Negative values indicate physical interpenetration between two body parts!
+    pub fn measure_self_clearances(&self) -> SelfCollisionReport {
+        // Segment endpoints (in world space) + effective collision radius per body part
+        let seg = |part: BodyPart, half_len: f32| -> (Vector<Real>, Vector<Real>) {
+            let iso = *self.rigid_body_set[self.part_handle(part)].position();
+            let p = iso.translation.vector;
+            let up = iso.rotation * Vector::y();
+            (p - up * half_len, p + up * half_len)
+        };
+
+        let torso = seg(BodyPart::Torso, 0.16);
+        let head = seg(BodyPart::Head, 0.0);
+        let l_uarm = seg(BodyPart::LeftUpperArm, 0.11);
+        let l_farm = seg(BodyPart::LeftForearm, 0.12);
+        let r_uarm = seg(BodyPart::RightUpperArm, 0.11);
+        let r_farm = seg(BodyPart::RightForearm, 0.12);
+        let l_thigh = seg(BodyPart::LeftThigh, 0.16);
+        let l_shin = seg(BodyPart::LeftShin, 0.18);
+        let r_thigh = seg(BodyPart::RightThigh, 0.16);
+        let r_shin = seg(BodyPart::RightShin, 0.18);
+
+        let pairs: [(&'static str, (Vector<Real>, Vector<Real>), f32, (Vector<Real>, Vector<Real>), f32); 12] = [
+            ("L_Forearm vs Torso", l_farm, 0.048, torso, 0.115),
+            ("R_Forearm vs Torso", r_farm, 0.048, torso, 0.115),
+            ("L_Forearm vs Head", l_farm, 0.048, head, 0.115),
+            ("R_Forearm vs Head", r_farm, 0.048, head, 0.115),
+            ("L_Forearm vs R_Forearm", l_farm, 0.048, r_farm, 0.048),
+            ("L_UpperArm vs R_UpperArm", l_uarm, 0.052, r_uarm, 0.052),
+            ("L_Thigh vs R_Thigh", l_thigh, 0.068, r_thigh, 0.068),
+            ("L_Shin vs R_Shin", l_shin, 0.058, r_shin, 0.058),
+            ("L_Shin vs R_Thigh", l_shin, 0.058, r_thigh, 0.068),
+            ("R_Shin vs L_Thigh", r_shin, 0.058, l_thigh, 0.068),
+            ("L_Forearm vs L_Thigh", l_farm, 0.048, l_thigh, 0.068),
+            ("R_Forearm vs R_Thigh", r_farm, 0.048, r_thigh, 0.068),
+        ];
+
+        let mut worst_clearance = f32::MAX;
+        let mut worst_pair = "none";
+        let mut leg_clearance = f32::MAX;
+        let mut arm_torso_clearance = f32::MAX;
+        let mut arm_arm_clearance = f32::MAX;
+
+        for (name, (a0, a1), ra, (b0, b1), rb) in pairs {
+            let d = segment_distance(a0, a1, b0, b1) - (ra + rb);
+            if d < worst_clearance {
+                worst_clearance = d;
+                worst_pair = name;
+            }
+            if name.contains("Thigh") && (name.contains("Shin") || name.contains("R_Thigh"))
+                || name == "L_Shin vs R_Shin"
+            {
+                leg_clearance = leg_clearance.min(d);
+            }
+            if name.contains("vs Torso") || name.contains("vs Head") {
+                arm_torso_clearance = arm_torso_clearance.min(d);
+            }
+            if name == "L_Forearm vs R_Forearm" || name == "L_UpperArm vs R_UpperArm" {
+                arm_arm_clearance = arm_arm_clearance.min(d);
+            }
+        }
+
+        SelfCollisionReport {
+            worst_clearance,
+            worst_pair,
+            leg_clearance,
+            arm_torso_clearance,
+            arm_arm_clearance,
         }
     }
 

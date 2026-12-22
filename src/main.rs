@@ -35,12 +35,14 @@ struct SimState {
     active_demo: Option<(DemoSequence, f32)>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum CaptureMode {
     #[default]
     Demo,
     Scenarios,
     Filmstrips,
+    MotionAudit,
 }
 
 #[derive(Resource, Default)]
@@ -61,6 +63,10 @@ fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     let (capture_dir, capture_mode) = {
         let args: Vec<String> = std::env::args().collect();
+        let audit = args
+            .windows(2)
+            .find(|w| w[0] == "--capture-motion-audit")
+            .map(|w| PathBuf::from(&w[1]));
         let film = args
             .windows(2)
             .find(|w| w[0] == "--capture-filmstrips")
@@ -73,7 +79,9 @@ fn main() {
             .windows(2)
             .find(|w| w[0] == "--capture-demo")
             .map(|w| PathBuf::from(&w[1]));
-        let (dir, mode) = if let Some(d) = film {
+        let (dir, mode) = if let Some(d) = audit {
+            (Some(d), CaptureMode::MotionAudit)
+        } else if let Some(d) = film {
             (Some(d), CaptureMode::Filmstrips)
         } else if let Some(d) = scen {
             (Some(d), CaptureMode::Scenarios)
@@ -340,6 +348,32 @@ fn camera_follow_system(
         let p = Vec3::from_array(sim.telemetry.pelvis_pos);
         if capture.output_dir.is_some() {
             let (cam_pos, look_target) = match capture.mode {
+                CaptureMode::MotionAudit => {
+                    // 6 passes x 10 frames = 60 stages:
+                    // 0: Walk (side-3/4 -X), 1: Sprint (side-3/4 -X), 2: Jump w/ Prep (side -X),
+                    // 3: Turn/Brake/Wall (3/4 +Z/+X), 4: Corkscrew (3/4), 5: Cart-Full (3/4)
+                    let pass = capture.stage / 10;
+                    let cam_y = (p.y * 0.35 + 1.15).clamp(1.15, 2.30);
+                    let look_y = (p.y * 0.55 + 0.45).clamp(0.88, 1.90);
+                    match pass {
+                        0 | 1 => (
+                            Vec3::new(p.x - 2.65, cam_y, p.z - 1.35),
+                            Vec3::new(p.x, look_y, p.z - 0.15),
+                        ),
+                        2 => (
+                            Vec3::new(p.x - 3.65, (p.y * 0.55 + 1.05).clamp(1.25, 2.45), p.z + 0.65),
+                            Vec3::new(p.x, (p.y * 0.72 + 0.32).clamp(0.92, 2.05), p.z),
+                        ),
+                        3 => (
+                            Vec3::new(p.x + 2.45, cam_y + 0.25, p.z + 2.45),
+                            Vec3::new(p.x - 0.15, look_y, p.z),
+                        ),
+                        _ => (
+                            Vec3::new(p.x + 2.95, cam_y + 0.15, p.z + 2.55),
+                            Vec3::new(p.x, look_y, p.z - 0.20),
+                        ),
+                    }
+                }
                 CaptureMode::Filmstrips => {
                     // 4 passes x 10 frames = 40 stages:
                     // pass 0: Cart-Full 3/4, pass 1: Cart-Full Side (+X),
@@ -531,17 +565,29 @@ fn capture_demo_driver_system(
     // 10-frame keyframe schedules spanning setup -> launch -> apex/wrap -> open -> landing
     const CART_TIMES: [f32; 10] = [0.36, 0.48, 0.60, 0.72, 0.84, 1.00, 1.16, 1.34, 1.56, 1.84];
     const CORK_TIMES: [f32; 10] = [0.38, 0.50, 0.60, 0.70, 0.82, 0.96, 1.10, 1.26, 1.46, 1.75];
+    const WALK_TIMES: [f32; 10] = [0.60, 0.72, 0.84, 0.96, 1.08, 1.20, 1.32, 1.44, 1.56, 1.68];
+    const SPRINT_TIMES: [f32; 10] = [0.55, 0.63, 0.71, 0.79, 0.87, 0.95, 1.03, 1.11, 1.19, 1.27];
+    const JUMP_TIMES: [f32; 10] = [0.16, 0.25, 0.33, 0.40, 0.49, 0.60, 0.76, 0.92, 1.09, 1.32];
+    const TURN_WALL_TIMES: [f32; 10] = [0.35, 0.60, 0.82, 0.98, 1.18, 1.42, 1.70, 2.05, 2.40, 2.75];
 
     let total_stages = match cap.mode {
         CaptureMode::Demo => demo_stages.len(),
         CaptureMode::Scenarios => scenario_stages.len(),
         CaptureMode::Filmstrips => 40,
+        CaptureMode::MotionAudit => 60,
     };
 
     if cap.stage >= total_stages {
-        if cap.mode == CaptureMode::Filmstrips && cap.stage_frames == 1 {
-            let meta_path = dir.join("filmstrip_meta.tsv");
-            let header = "file\tseq\tview\tt\tpelvis_y\thead_y\tup_dot\twrap_l\twrap_r\tphase\tscale\n";
+        if (cap.mode == CaptureMode::Filmstrips || cap.mode == CaptureMode::MotionAudit)
+            && cap.stage_frames == 1
+        {
+            let meta_name = if cap.mode == CaptureMode::MotionAudit {
+                "audit_meta.tsv"
+            } else {
+                "filmstrip_meta.tsv"
+            };
+            let meta_path = dir.join(meta_name);
+            let header = "file\tseq\tview\tt\tpelvis_y\thead_y\tup_dot\twrap_l\twrap_r\tself_clr\tself_pair\tknee_deg\tsh_deg\n";
             let body = format!("{}{}", header, cap.filmstrip_log.join("\n"));
             let _ = std::fs::write(meta_path, body);
         }
@@ -552,6 +598,24 @@ fn capture_demo_driver_system(
     }
 
     let (filename, target_t, film_seq, is_new_pass) = match cap.mode {
+        CaptureMode::MotionAudit => {
+            let pass = cap.stage / 10;
+            let idx = cap.stage % 10;
+            let (prefix, seq, times) = match pass {
+                0 => ("audit_walk", None, WALK_TIMES),
+                1 => ("audit_sprint", None, SPRINT_TIMES),
+                2 => ("audit_jump", None, JUMP_TIMES),
+                3 => ("audit_turn_wall", None, TURN_WALL_TIMES),
+                4 => ("audit_cork", Some(DemoSequence::Corkscrew), CORK_TIMES),
+                _ => ("audit_cartfull", Some(DemoSequence::CartFull), CART_TIMES),
+            };
+            (
+                format!("{}_{:02}.png", prefix, idx),
+                times[idx],
+                seq,
+                idx == 0,
+            )
+        }
         CaptureMode::Filmstrips => {
             let pass = cap.stage / 10;
             let idx = cap.stage % 10;
@@ -590,6 +654,18 @@ fn capture_demo_driver_system(
                 sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(p[0], p[1], p[2]));
                 sim.active_demo = None;
             }
+            CaptureMode::MotionAudit => {
+                let pass = cap.stage / 10;
+                let start = match pass {
+                    0 | 1 => [0.0, 0.94, 4.5],
+                    3 => [-5.5, 0.94, 3.5],
+                    _ => [0.0, 0.94, 0.0],
+                };
+                sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(
+                    start[0], start[1], start[2],
+                ));
+                sim.active_demo = film_seq.map(|s| (s, 0.0));
+            }
             CaptureMode::Demo | CaptureMode::Filmstrips => {
                 sim.world.reset();
                 sim.active_demo = film_seq.map(|s| (s, 0.0));
@@ -605,7 +681,7 @@ fn capture_demo_driver_system(
     // Advance physics smoothly up to target_t
     let fixed_real_dt = 1.0 / 60.0;
     if cap.sim_elapsed < target_t - 1e-4 {
-        let sub_steps = if cap.mode == CaptureMode::Filmstrips {
+        let sub_steps = if cap.mode == CaptureMode::Filmstrips || cap.mode == CaptureMode::MotionAudit {
             64
         } else if target_t - cap.sim_elapsed > 0.20 {
             8
@@ -620,6 +696,32 @@ fn capture_demo_driver_system(
             let input = match cap.mode {
                 CaptureMode::Scenarios => {
                     sample_scenario_stage_input(cap.stage, cap.sim_elapsed, &pre)
+                }
+                CaptureMode::MotionAudit => {
+                    let pass = cap.stage / 10;
+                    let t = cap.sim_elapsed;
+                    match pass {
+                        0 => LimbInput { move_dir: [0.0, 0.45], ..Default::default() },
+                        1 => LimbInput { move_dir: [0.0, 1.0], ..Default::default() },
+                        2 => LimbInput { push_off: t >= 0.18 && t < 0.28, ..Default::default() },
+                        3 => {
+                            if t < 0.70 {
+                                LimbInput { move_dir: [0.0, 1.0], ..Default::default() }
+                            } else if t < 1.35 {
+                                // Sharp 90 deg left turn toward the left brick wall!
+                                LimbInput { move_dir: [-1.0, 0.0], ..Default::default() }
+                            } else if t < 1.95 {
+                                // Hard brake to full stop
+                                LimbInput::default()
+                            } else {
+                                // Approach & brace hands upright against the left brick wall
+                                LimbInput { move_dir: [-1.0, 0.0], ..Default::default() }
+                            }
+                        }
+                        _ => film_seq
+                            .map(|s| s.sample_input(t))
+                            .unwrap_or_default(),
+                    }
                 }
                 CaptureMode::Demo | CaptureMode::Filmstrips => film_seq
                     .map(|s| s.sample_input(cap.sim_elapsed))
@@ -638,23 +740,40 @@ fn capture_demo_driver_system(
         return;
     }
 
-    let settle_frames = if cap.mode == CaptureMode::Filmstrips { 2 } else { 12 };
+    let settle_frames = if cap.mode == CaptureMode::Filmstrips || cap.mode == CaptureMode::MotionAudit {
+        2
+    } else {
+        12
+    };
     if !cap.shot_taken && cap.stage_frames >= settle_frames {
-        if cap.mode == CaptureMode::Filmstrips {
+        if cap.mode == CaptureMode::Filmstrips || cap.mode == CaptureMode::MotionAudit {
             let t = &sim.telemetry;
+            let sc = sim.world.measure_self_clearances();
+            let ang = sim.world.measure_joint_angles();
             let d3 = |a: [f32; 3], b: [f32; 3]| {
                 ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
             };
             let pass = cap.stage / 10;
-            let (seq_name, view_name) = match pass {
-                0 => ("Cart-Full", "3/4"),
-                1 => ("Cart-Full", "Side"),
-                2 => ("Corkscrew", "3/4"),
-                _ => ("Corkscrew", "Side"),
+            let (seq_name, view_name) = if cap.mode == CaptureMode::MotionAudit {
+                match pass {
+                    0 => ("Walk", "Side-3/4"),
+                    1 => ("Sprint", "Side-3/4"),
+                    2 => ("Jump+Prep", "Side"),
+                    3 => ("Turn/Brake/Wall", "3/4"),
+                    4 => ("Corkscrew", "3/4"),
+                    _ => ("Cart-Full", "3/4"),
+                }
+            } else {
+                match pass {
+                    0 => ("Cart-Full", "3/4"),
+                    1 => ("Cart-Full", "Side"),
+                    2 => ("Corkscrew", "3/4"),
+                    _ => ("Corkscrew", "Side"),
+                }
             };
             let elapsed = cap.sim_elapsed;
             let row = format!(
-                "{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:?}\t{:.2}",
+                "{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:+.3}\t{}\t{:.0}\t{:.0}",
                 filename,
                 seq_name,
                 view_name,
@@ -664,8 +783,10 @@ fn capture_demo_driver_system(
                 t.torso_up_dot,
                 d3(t.left_hand_pos, t.torso_pos),
                 d3(t.right_hand_pos, t.torso_pos),
-                sim.detector.phase,
-                sim.detector.time_scale,
+                sc.worst_clearance,
+                sc.worst_pair,
+                ang.l_knee_x.min(ang.r_knee_x).to_degrees(),
+                ang.l_shoulder[0].max(ang.r_shoulder[0]).to_degrees(),
             );
             cap.filmstrip_log.push(row);
         }
