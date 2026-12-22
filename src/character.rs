@@ -337,9 +337,10 @@ pub fn sync_character_visuals(
         target_world_rot[idx] = (phys_rot * apose * rig.bind_world_rot[idx]).normalize();
     }
 
-    // Rapier spawns Pelvis at y=1.02 with feet at y=0.015; our rigged mesh has Pelvis at pelvis_bind_y
-    // with feet at y=0.0. Applying the rotated local vertical delta keeps sneakers planted on y=0.0!
-    let pelvis_height_delta = rig.pelvis_bind_y - 1.01;
+    // Rapier spawns Pelvis at natural standing height y=0.94 with feet flush on y=0.0; our rigged
+    // mesh has Pelvis at pelvis_bind_y (~0.95) with feet at y=0.0. Applying the rotated local delta
+    // keeps sneakers planted cleanly on the warehouse floor!
+    let pelvis_height_delta = rig.pelvis_bind_y - 0.94;
     let desired_pelvis_world_pos =
         pelvis_phys_pos + pelvis_phys_rot * Vec3::new(0.0, pelvis_height_delta, 0.0);
 

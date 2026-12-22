@@ -5,4 +5,5 @@ pub mod environment;
 pub mod hud;
 pub mod physics;
 pub mod shaders;
+pub mod subconscious;
 pub mod tricks;
