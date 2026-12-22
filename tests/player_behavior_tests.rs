@@ -480,3 +480,59 @@ fn test_full_player_session_sequence() {
         completed
     );
 }
+
+#[test]
+fn test_touch_joystick_and_input_merging() {
+    use bevy::math::Vec2;
+    use game_tricking::touch_controls::{compute_joystick_dir, merge_limb_inputs};
+
+    // Deadzone suppresses tiny thumb resting jitter (< 12% of radius)
+    let (dir_dead, knob_dead) = compute_joystick_dir(Vec2::new(3.0, -4.0), 50.0);
+    assert_eq!(dir_dead, [0.0, 0.0], "Small thumb jitter must stay in deadzone");
+    assert_eq!(knob_dead, Vec2::ZERO);
+
+    // Dragging UP on screen (-Y pixels) must map to forward run (+move_dir[1]) and clamp at radius
+    let (dir_fwd, knob_fwd) = compute_joystick_dir(Vec2::new(0.0, -90.0), 50.0);
+    assert!((dir_fwd[0]).abs() < 1e-4);
+    assert!((dir_fwd[1] - 1.0).abs() < 1e-4, "Upward thumb drag must map to +1.0 forward");
+    assert!((knob_fwd.length() - 50.0).abs() < 1e-3, "Knob offset must clamp to max radius");
+
+    // Dragging diagonally clamps vector length <= 1.0
+    let (dir_diag, _) = compute_joystick_dir(Vec2::new(80.0, -80.0), 50.0);
+    let diag_mag = (dir_diag[0] * dir_diag[0] + dir_diag[1] * dir_diag[1]).sqrt();
+    assert!((diag_mag - 1.0).abs() < 1e-3);
+    assert!(dir_diag[0] > 0.65 && dir_diag[1] > 0.65);
+
+    // Merging keyboard + simultaneous multi-touch limb buttons preserves all axes & booleans
+    let kb = LimbInput {
+        move_dir: [0.0, 0.8],
+        head_turn: -0.5,
+        torso_pitch: 0.7,
+        torso_roll: 0.0,
+        arm_raise: 0.0,
+        arm_tuck: false,
+        kick_left: true,
+        kick_right: false,
+        push_off: false,
+    };
+    let touch = LimbInput {
+        move_dir: [0.9, 0.8],
+        head_turn: -0.9,
+        torso_pitch: 0.8,
+        torso_roll: -1.0,
+        arm_raise: -1.0,
+        arm_tuck: true,
+        kick_left: false,
+        kick_right: true,
+        push_off: true,
+    };
+    let merged = merge_limb_inputs(kb, touch);
+    let merged_mag = (merged.move_dir[0].powi(2) + merged.move_dir[1].powi(2)).sqrt();
+    assert!(merged_mag <= 1.001, "Merged movement vector must be normalized <= 1.0");
+    assert_eq!(merged.head_turn, -1.0);
+    assert_eq!(merged.torso_pitch, 1.0);
+    assert_eq!(merged.torso_roll, -1.0);
+    assert_eq!(merged.arm_raise, -1.0);
+    assert!(merged.arm_tuck && merged.kick_left && merged.kick_right && merged.push_off);
+}
+

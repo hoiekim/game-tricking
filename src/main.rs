@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 
 use bevy::{
-    core_pipeline::bloom::Bloom,
+    asset::AssetMetaCheck,
     pbr::MaterialPlugin,
     prelude::*,
     render::view::screenshot::{save_to_disk, Screenshot},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::core_pipeline::bloom::Bloom;
 
 use game_tricking::{
     character::{
@@ -17,6 +19,10 @@ use game_tricking::{
     hud::{spawn_hud, update_hud, ActiveLimbsText, SlowMoBorder, StatusText, TelemetryText},
     physics::{LimbInput, ParkourWorld, PhysicsTelemetry},
     shaders::PainterlyMaterial,
+    touch_controls::{
+        merge_limb_inputs, spawn_touch_controls, update_touch_controls_system, QuickAction,
+        TouchControlState,
+    },
     tricks::TrickDetector,
 };
 
@@ -42,15 +48,20 @@ struct CaptureDemoConfig {
 struct MainCamera;
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let capture_dir = args
-        .windows(2)
-        .find(|w| w[0] == "--capture-demo")
-        .map(|w| PathBuf::from(&w[1]));
-
-    if let Some(ref dir) = capture_dir {
-        let _ = std::fs::create_dir_all(dir);
-    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let capture_dir = {
+        let args: Vec<String> = std::env::args().collect();
+        let dir = args
+            .windows(2)
+            .find(|w| w[0] == "--capture-demo")
+            .map(|w| PathBuf::from(&w[1]));
+        if let Some(ref d) = dir {
+            let _ = std::fs::create_dir_all(d);
+        }
+        dir
+    };
+    #[cfg(target_arch = "wasm32")]
+    let capture_dir: Option<PathBuf> = None;
 
     let world = ParkourWorld::new();
     let telemetry = world.compute_telemetry();
@@ -69,14 +80,23 @@ fn main() {
             ..default()
         })
         .add_plugins((
-            DefaultPlugins.set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "Street Parkour — Physics Tricking Demo (Rust / Bevy + Rapier 3D)".into(),
-                    resolution: (1280.0_f32, 720.0_f32).into(),
+            DefaultPlugins
+                .set(AssetPlugin {
+                    meta_check: AssetMetaCheck::Never,
+                    ..default()
+                })
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Street Parkour — Physics Tricking Demo (Rust / Bevy + Rapier 3D)"
+                            .into(),
+                        resolution: (1280.0_f32, 720.0_f32).into(),
+                        canvas: Some("#game-canvas".into()),
+                        fit_canvas_to_parent: true,
+                        prevent_default_event_handling: true,
+                        ..default()
+                    }),
                     ..default()
                 }),
-                ..default()
-            }),
             MaterialPlugin::<PainterlyMaterial>::default(),
         ))
         .add_systems(
@@ -86,12 +106,14 @@ fn main() {
                 spawn_warehouse_environment,
                 spawn_parkour_character,
                 spawn_hud,
+                spawn_touch_controls,
             ),
         )
         .add_systems(
             Update,
             (
                 setup_rigged_character_system,
+                update_touch_controls_system,
                 simulation_and_input_system,
                 sync_visuals_and_hud_system,
                 camera_follow_system,
@@ -103,27 +125,35 @@ fn main() {
 }
 
 fn setup_camera(mut commands: Commands) {
-    commands.spawn((
-        Camera3d::default(),
-        Camera {
-            hdr: true,
-            ..default()
-        },
-        Bloom {
-            intensity: 0.14,
-            ..default()
-        },
-        DistanceFog {
-            color: Color::srgb(0.62, 0.70, 0.72),
-            falloff: FogFalloff::Linear {
-                start: 18.0,
-                end: 65.0,
+    let cam = commands
+        .spawn((
+            Camera3d::default(),
+            Camera {
+                hdr: !cfg!(target_arch = "wasm32"),
+                ..default()
             },
-            ..default()
-        },
-        Transform::from_xyz(3.2, 2.2, 4.8).looking_at(Vec3::new(0.0, 2.2, -10.0), Vec3::Y),
-        MainCamera,
-    ));
+            DistanceFog {
+                color: Color::srgb(0.62, 0.70, 0.72),
+                falloff: FogFalloff::Linear {
+                    start: 18.0,
+                    end: 65.0,
+                },
+                ..default()
+            },
+            Transform::from_xyz(3.2, 2.2, 4.8).looking_at(Vec3::new(0.0, 2.2, -10.0), Vec3::Y),
+            MainCamera,
+        ))
+        .id();
+
+    #[cfg(not(target_arch = "wasm32"))]
+    commands.entity(cam).insert(Bloom {
+        intensity: 0.14,
+        ..default()
+    });
+
+    // Disable MSAA on WebGL2 for crisp, glitch-free rendering across mobile Safari & Android Chrome
+    #[cfg(target_arch = "wasm32")]
+    commands.entity(cam).insert(Msaa::Off);
 }
 
 fn read_keyboard_limb_input(keys: &ButtonInput<KeyCode>) -> LimbInput {
@@ -174,6 +204,7 @@ fn read_keyboard_limb_input(keys: &ButtonInput<KeyCode>) -> LimbInput {
 fn simulation_and_input_system(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    touch: Res<TouchControlState>,
     capture: Res<CaptureDemoConfig>,
     mut sim: ResMut<SimState>,
 ) {
@@ -182,23 +213,34 @@ fn simulation_and_input_system(
         return;
     }
 
-    if keys.just_pressed(KeyCode::BracketLeft) {
+    let exp_down = keys.just_pressed(KeyCode::BracketLeft)
+        || touch.pending_action == Some(QuickAction::ExpDown);
+    let exp_up = keys.just_pressed(KeyCode::BracketRight)
+        || touch.pending_action == Some(QuickAction::ExpUp);
+    let do_reset =
+        keys.just_pressed(KeyCode::KeyR) || touch.pending_action == Some(QuickAction::Reset);
+    let do_cork = keys.just_pressed(KeyCode::F1)
+        || touch.pending_action == Some(QuickAction::DemoCorkscrew);
+    let do_cartfull = keys.just_pressed(KeyCode::F2)
+        || touch.pending_action == Some(QuickAction::DemoCartFull);
+
+    if exp_down {
         sim.detector.experience = (sim.detector.experience - 10.0).clamp(0.0, 100.0);
     }
-    if keys.just_pressed(KeyCode::BracketRight) {
+    if exp_up {
         sim.detector.experience = (sim.detector.experience + 10.0).clamp(0.0, 100.0);
     }
-    if keys.just_pressed(KeyCode::KeyR) {
+    if do_reset {
         sim.world.reset();
         sim.detector.reset_active();
         sim.active_demo = None;
     }
-    if keys.just_pressed(KeyCode::F1) {
+    if do_cork {
         sim.world.reset();
         sim.detector.reset_active();
         sim.active_demo = Some((DemoSequence::Corkscrew, 0.0));
     }
-    if keys.just_pressed(KeyCode::F2) {
+    if do_cartfull {
         sim.world.reset();
         sim.detector.reset_active();
         sim.active_demo = Some((DemoSequence::CartFull, 0.0));
@@ -215,7 +257,7 @@ fn simulation_and_input_system(
         }
         inp
     } else {
-        read_keyboard_limb_input(&keys)
+        merge_limb_inputs(read_keyboard_limb_input(&keys), touch.limb_input)
     };
 
     let telem = sim.world.step(sim_dt, input);

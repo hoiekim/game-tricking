@@ -20,42 +20,68 @@ A physics-driven 3D parkour & tricking game demo built in **Rust** with **Bevy 0
 
 ## Quick Start
 
+### Desktop (Native)
+
 ```bash
 # Run interactive 3D demo
 cargo run
 
-# Run all automated CI physics, subconscious, ROM, and trick playtests (9 tests)
+# Run all automated CI physics, subconscious, ROM, touch, and trick playtests (10 tests)
 cargo test -- --nocapture
 
 # Capture 6 deterministic demo screenshots
 cargo run -- --capture-demo ./captures
 ```
 
+### Web & Mobile (WebAssembly + Multi-Touch)
+
+Play directly in desktop or mobile browsers via **GitHub Pages** (`https://hoiekim.github.io/game-tricking/` once Pages is enabled under **Settings → Pages → Source: GitHub Actions**), or serve locally on your Wi-Fi to test on a phone:
+
+```bash
+# One-time setup
+rustup target add wasm32-unknown-unknown
+cargo install trunk
+
+# Serve locally on LAN (binds 0.0.0.0:8080 via Trunk.toml)
+# Desktop: http://localhost:8080
+# Phone on same Wi-Fi: http://<your-computer-lan-ip>:8080
+trunk serve --release
+
+# Or build static web bundle into ./dist
+trunk build --release
+```
+
+On web/mobile, the multi-touch overlay appears automatically (bottom-left analog `MOVE` thumbstick, bottom-right 3×4 simultaneous limb grid, and top-left quick actions `CORK`, `CART-FULL`, `EXP-`, `EXP+`, `RESET`, `PAD`). Press `T` or tap `PAD` to toggle touch controls at any time.
+
 ## Controls
 
-| Key | Action |
-| :--- | :--- |
-| `W / A / S / D` | Run / Strafe (Subconscious coordinates full-body gait) |
-| `Q / E` | Turn Head (initiate twist; subconscious keeps head level) |
-| `I / K` | Bend Forward / Arch Back |
-| `J / L` | Roll Torso Left / Right |
-| `U / O` | Raise Arms / Plant Hands |
-| `Shift` | Tuck / Wrap (accelerate spin) |
-| `1 / 2` | Kick Left / Right Leg |
-| `Space` | Push Off Ground |
-| `[ / ]` | Decrease / Increase Experience Stat |
-| `F1 / F2` | Replay Corkscrew / Cart-Full Limb Sequences |
-| `R` | Reset Character |
+| Key | Touch Control | Action |
+| :--- | :--- | :--- |
+| `W / A / S / D` | `MOVE` Stick | Run / Strafe (Subconscious coordinates full-body gait) |
+| `Q / E` | `HEAD L / R` | Turn Head (initiate twist; subconscious keeps head level) |
+| `I / K` | `BEND / ARCH` | Bend Forward / Arch Back |
+| `J / L` | `ROLL L / R` | Roll Torso Left / Right |
+| `U / O` | `ARMS UP / PLANT` | Raise Arms / Plant Hands |
+| `Shift` | `TUCK` | Tuck / Wrap (accelerate spin) |
+| `1 / 2` | `KICK L / R` | Kick Left / Right Leg |
+| `Space` | `PUSH` | Push Off Ground |
+| `[ / ]` | `EXP- / EXP+` | Decrease / Increase Experience Stat |
+| `F1 / F2` | `CORK / CART-FULL` | Replay Corkscrew / Cart-Full Limb Sequences |
+| `R` | `RESET` | Reset Character |
+| `T` | `PAD` | Toggle On-Screen Touch Controls |
 
 ## Project Structure
 
 - `src/subconscious.rs` — Subconscious auto-posturing weights, full-body gait coordination, and anatomical joint ROM limits
 - `src/physics.rs` — 11-body articulated Rapier 3D humanoid rig, critically-damped zero-bounce balance, and top-down ROM enforcement
 - `src/tricks.rs` — Motion-based mid-trick state machine, experience-scaled time dilation, trick detection
+- `src/touch_controls.rs` — Multi-touch virtual thumbstick, 3×4 conscious limb pad, and keyboard/touch input merging
 - `src/demo_scripts.rs` — Raw limb-input choreographies for Corkscrew, Cart-Full, and RunOnly
 - `src/character.rs` — Bevy 0.15 glTF skeleton binding & Rapier-to-armature bone sync
 - `src/environment.rs` — Sunlit overgrown industrial graffiti warehouse hall
 - `src/shaders.rs` & `assets/shaders/painterly_toon.wgsl` — Custom sunlit painterly cel-shader
+- `index.html`, `Trunk.toml`, `.cargo/config.toml` — WebAssembly / WebGL2 mobile-ready build configuration
+- `.github/workflows/deploy-web.yml` — Automated Trunk WebAssembly build & GitHub Pages deployment
 - `scripts/rig_character.py` — Headless Blender 4.0 pipeline (texture polish, face projection, 11-bone auto-rigging, inverted-hull ink outline)
-- `tests/player_behavior_tests.rs` — CI player-input simulation tests (idle stability, subconscious W-run, dominance hierarchy, anatomical ROM, full session)
+- `tests/player_behavior_tests.rs` — CI player-input simulation tests (idle stability, subconscious W-run, dominance hierarchy, anatomical ROM, touch input, full session)
 - `tests/trick_playtests.rs` — Automated trick & slow-motion verification suite

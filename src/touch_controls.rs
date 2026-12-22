@@ -1,0 +1,516 @@
+use bevy::prelude::*;
+
+use crate::physics::LimbInput;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimbAction {
+    HeadLeft,
+    HeadRight,
+    TorsoBend,
+    TorsoArch,
+    RollLeft,
+    RollRight,
+    ArmsUp,
+    ArmsPlant,
+    KickLeft,
+    KickRight,
+    TuckWrap,
+    PushOff,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickAction {
+    DemoCorkscrew,
+    DemoCartFull,
+    ExpDown,
+    ExpUp,
+    Reset,
+    TogglePad,
+}
+
+#[derive(Component)]
+pub struct TouchControlsRoot;
+
+#[derive(Component)]
+pub struct TouchPadContainer;
+
+#[derive(Component)]
+pub struct TouchJoystickBase;
+
+#[derive(Component)]
+pub struct TouchJoystickKnob;
+
+#[derive(Component)]
+pub struct TouchLimbButton(pub LimbAction);
+
+#[derive(Component)]
+pub struct TouchQuickButton(pub QuickAction);
+
+#[derive(Resource)]
+pub struct TouchControlState {
+    pub visible: bool,
+    pub limb_input: LimbInput,
+    pub pending_action: Option<QuickAction>,
+    pub stick_touch_id: Option<u64>,
+    pub stick_mouse_active: bool,
+}
+
+impl Default for TouchControlState {
+    fn default() -> Self {
+        Self {
+            // Show touch controls automatically on web/mobile builds; toggleable with [T] on desktop
+            visible: cfg!(target_arch = "wasm32"),
+            limb_input: LimbInput::default(),
+            pending_action: None,
+            stick_touch_id: None,
+            stick_mouse_active: false,
+        }
+    }
+}
+
+/// Combines keyboard and touch/on-screen `LimbInput` cleanly so desktop & mobile inputs work seamlessly together.
+pub fn merge_limb_inputs(kb: LimbInput, touch: LimbInput) -> LimbInput {
+    let mx = (kb.move_dir[0] + touch.move_dir[0]).clamp(-1.0, 1.0);
+    let my = (kb.move_dir[1] + touch.move_dir[1]).clamp(-1.0, 1.0);
+    let mag = (mx * mx + my * my).sqrt();
+    let move_dir = if mag > 1.0 {
+        [mx / mag, my / mag]
+    } else {
+        [mx, my]
+    };
+
+    LimbInput {
+        move_dir,
+        head_turn: (kb.head_turn + touch.head_turn).clamp(-1.0, 1.0),
+        torso_pitch: (kb.torso_pitch + touch.torso_pitch).clamp(-1.0, 1.0),
+        torso_roll: (kb.torso_roll + touch.torso_roll).clamp(-1.0, 1.0),
+        arm_raise: (kb.arm_raise + touch.arm_raise).clamp(-1.0, 1.0),
+        arm_tuck: kb.arm_tuck || touch.arm_tuck,
+        kick_left: kb.kick_left || touch.kick_left,
+        kick_right: kb.kick_right || touch.kick_right,
+        push_off: kb.push_off || touch.push_off,
+    }
+}
+
+/// Computes normalized analog joystick output `[right/left, forward/back]` from a pointer offset
+/// relative to the joystick center in screen pixels (`+Y` down -> `-Y` forward).
+pub fn compute_joystick_dir(delta_px: Vec2, max_radius_px: f32) -> ([f32; 2], Vec2) {
+    let r = max_radius_px.max(1.0);
+    let dist = delta_px.length();
+    let clamped = if dist > r {
+        delta_px * (r / dist)
+    } else {
+        delta_px
+    };
+    let norm = clamped / r;
+    // Deadzone of 12% prevents accidental drift when resting a thumb on the pad
+    if norm.length() < 0.12 {
+        ([0.0, 0.0], Vec2::ZERO)
+    } else {
+        // Screen +X = right, screen -Y = up/forward (+move_dir[1])
+        ([norm.x.clamp(-1.0, 1.0), (-norm.y).clamp(-1.0, 1.0)], clamped)
+    }
+}
+
+fn apply_limb_action(input: &mut LimbInput, action: LimbAction) {
+    match action {
+        LimbAction::HeadLeft => input.head_turn = (input.head_turn - 1.0).clamp(-1.0, 1.0),
+        LimbAction::HeadRight => input.head_turn = (input.head_turn + 1.0).clamp(-1.0, 1.0),
+        LimbAction::TorsoBend => input.torso_pitch = (input.torso_pitch + 1.0).clamp(-1.0, 1.0),
+        LimbAction::TorsoArch => input.torso_pitch = (input.torso_pitch - 1.0).clamp(-1.0, 1.0),
+        LimbAction::RollLeft => input.torso_roll = (input.torso_roll - 1.0).clamp(-1.0, 1.0),
+        LimbAction::RollRight => input.torso_roll = (input.torso_roll + 1.0).clamp(-1.0, 1.0),
+        LimbAction::ArmsUp => input.arm_raise = (input.arm_raise + 1.0).clamp(-1.0, 1.0),
+        LimbAction::ArmsPlant => input.arm_raise = (input.arm_raise - 1.0).clamp(-1.0, 1.0),
+        LimbAction::KickLeft => input.kick_left = true,
+        LimbAction::KickRight => input.kick_right = true,
+        LimbAction::TuckWrap => input.arm_tuck = true,
+        LimbAction::PushOff => input.push_off = true,
+    }
+}
+
+pub fn spawn_touch_controls(mut commands: Commands) {
+    let initial_state = TouchControlState::default();
+    let pad_vis = if initial_state.visible {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
+    commands.insert_resource(initial_state);
+
+    let bg_idle = Color::srgba(0.08, 0.10, 0.12, 0.72);
+    let border_ochre = Color::srgba(0.95, 0.68, 0.22, 0.85);
+    let border_coral = Color::srgba(0.92, 0.34, 0.22, 0.88);
+    let text_light = Color::srgb(0.96, 0.94, 0.88);
+
+    commands
+        .spawn((
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                position_type: PositionType::Absolute,
+                ..default()
+            },
+            TouchControlsRoot,
+        ))
+        .with_children(|root| {
+            // Compact quick-action bar tucked cleanly below the top-left HUD panel
+            // (zero overlap with top-right telemetry on mobile landscape & narrow viewports)
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: Val::Px(128.0),
+                    left: Val::Px(18.0),
+                    column_gap: Val::Px(5.0),
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                pad_vis,
+                TouchPadContainer,
+            ))
+            .with_children(|bar| {
+                let quick_buttons: [(&str, QuickAction, Color); 6] = [
+                    ("CORK", QuickAction::DemoCorkscrew, border_ochre),
+                    ("CART-FULL", QuickAction::DemoCartFull, border_coral),
+                    ("EXP-", QuickAction::ExpDown, border_ochre),
+                    ("EXP+", QuickAction::ExpUp, border_ochre),
+                    ("RESET", QuickAction::Reset, border_coral),
+                    ("PAD", QuickAction::TogglePad, Color::srgba(0.55, 0.72, 0.78, 0.85)),
+                ];
+                for (label, action, bcol) in quick_buttons {
+                    bar.spawn((
+                        Node {
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
+                            border: UiRect::all(Val::Px(1.5)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BackgroundColor(bg_idle),
+                        BorderColor(bcol),
+                        BorderRadius::all(Val::Px(5.0)),
+                        TouchQuickButton(action),
+                    ))
+                    .with_children(|btn| {
+                        btn.spawn((
+                            Text::new(label),
+                            TextFont {
+                                font_size: 11.0,
+                                ..default()
+                            },
+                            TextColor(text_light),
+                        ));
+                    });
+                }
+            });
+
+            // Bottom-left virtual thumbstick (multi-touch movement W/A/S/D)
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(24.0),
+                    bottom: Val::Px(24.0),
+                    width: Val::Px(132.0),
+                    height: Val::Px(132.0),
+                    border: UiRect::all(Val::Px(2.5)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.08, 0.10, 0.12, 0.56)),
+                BorderColor(border_ochre),
+                BorderRadius::all(Val::Px(66.0)),
+                pad_vis,
+                TouchPadContainer,
+                TouchJoystickBase,
+            ))
+            .with_children(|stick| {
+                stick
+                    .spawn((
+                        Node {
+                            width: Val::Px(54.0),
+                            height: Val::Px(54.0),
+                            border: UiRect::all(Val::Px(2.0)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.95, 0.68, 0.22, 0.78)),
+                        BorderColor(Color::srgb(0.98, 0.94, 0.84)),
+                        BorderRadius::all(Val::Px(27.0)),
+                        TouchJoystickKnob,
+                    ))
+                    .with_children(|knob| {
+                        knob.spawn((
+                            Text::new("MOVE"),
+                            TextFont {
+                                font_size: 11.0,
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.08, 0.09, 0.11)),
+                        ));
+                    });
+            });
+
+            // Bottom-right multi-touch conscious limb pad (3 ergonomic rows x 4 buttons)
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: Val::Px(18.0),
+                    bottom: Val::Px(20.0),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(7.0),
+                    ..default()
+                },
+                pad_vis,
+                TouchPadContainer,
+            ))
+            .with_children(|pad| {
+                let rows: [[(&str, LimbAction, Color); 4]; 3] = [
+                    [
+                        ("HEAD L", LimbAction::HeadLeft, border_ochre),
+                        ("HEAD R", LimbAction::HeadRight, border_ochre),
+                        ("BEND", LimbAction::TorsoBend, border_ochre),
+                        ("ARCH", LimbAction::TorsoArch, border_ochre),
+                    ],
+                    [
+                        ("ROLL L", LimbAction::RollLeft, border_ochre),
+                        ("ROLL R", LimbAction::RollRight, border_ochre),
+                        ("ARMS UP", LimbAction::ArmsUp, border_coral),
+                        ("PLANT", LimbAction::ArmsPlant, border_coral),
+                    ],
+                    [
+                        ("KICK L", LimbAction::KickLeft, border_ochre),
+                        ("KICK R", LimbAction::KickRight, border_ochre),
+                        ("TUCK", LimbAction::TuckWrap, border_coral),
+                        ("PUSH", LimbAction::PushOff, border_coral),
+                    ],
+                ];
+
+                for row in rows {
+                    pad.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(7.0),
+                        ..default()
+                    })
+                    .with_children(|rnode| {
+                        for (label, action, bcol) in row {
+                            rnode
+                                .spawn((
+                                    Node {
+                                        width: Val::Px(66.0),
+                                        height: Val::Px(46.0),
+                                        border: UiRect::all(Val::Px(2.0)),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        ..default()
+                                    },
+                                    BackgroundColor(bg_idle),
+                                    BorderColor(bcol),
+                                    BorderRadius::all(Val::Px(8.0)),
+                                    TouchLimbButton(action),
+                                ))
+                                .with_children(|btn| {
+                                    btn.spawn((
+                                        Text::new(label),
+                                        TextFont {
+                                            font_size: 11.5,
+                                            ..default()
+                                        },
+                                        TextColor(text_light),
+                                    ));
+                                });
+                        }
+                    });
+                }
+            });
+        });
+}
+
+fn point_in_node(pos: Vec2, gtf: &GlobalTransform, computed: &ComputedNode) -> bool {
+    let center = gtf.translation().truncate();
+    let half = computed.size() * 0.5;
+    (pos.x - center.x).abs() <= half.x && (pos.y - center.y).abs() <= half.y
+}
+
+/// Multi-touch + mouse hit-testing system for the virtual movement joystick, limb control buttons,
+/// and quick demo bar. Supports holding multiple limb buttons + joystick simultaneously on mobile.
+pub fn update_touch_controls_system(
+    keys: Res<ButtonInput<KeyCode>>,
+    touches: Res<Touches>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
+    mut state: ResMut<TouchControlState>,
+    mut containers: Query<&mut Visibility, (With<TouchPadContainer>, Without<crate::hud::DesktopControlsLegend>)>,
+    mut desktop_legends: Query<&mut Visibility, (With<crate::hud::DesktopControlsLegend>, Without<TouchPadContainer>)>,
+    joystick_base_q: Query<(&GlobalTransform, &ComputedNode), With<TouchJoystickBase>>,
+    mut joystick_knob_q: Query<&mut Node, With<TouchJoystickKnob>>,
+    mut limb_btns: Query<(
+        &TouchLimbButton,
+        &GlobalTransform,
+        &ComputedNode,
+        &mut BackgroundColor,
+    ), Without<TouchQuickButton>>,
+    mut quick_btns: Query<(
+        &TouchQuickButton,
+        &GlobalTransform,
+        &ComputedNode,
+        &mut BackgroundColor,
+    ), Without<TouchLimbButton>>,
+) {
+    // Allow toggling touch overlay with [T] on desktop, or automatically reveal on first touch!
+    if keys.just_pressed(KeyCode::KeyT) {
+        state.visible = !state.visible;
+    }
+    if touches.any_just_pressed() && !state.visible {
+        state.visible = true;
+    }
+
+    let target_vis = if state.visible {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
+    let legend_vis = if state.visible {
+        Visibility::Hidden
+    } else {
+        Visibility::Visible
+    };
+    for mut vis in &mut containers {
+        *vis = target_vis;
+    }
+    for mut vis in &mut desktop_legends {
+        *vis = legend_vis;
+    }
+
+    state.limb_input = LimbInput::default();
+    state.pending_action = None;
+
+    if !state.visible {
+        state.stick_touch_id = None;
+        state.stick_mouse_active = false;
+        return;
+    }
+
+    let scale_factor = windows
+        .get_single()
+        .map(|w| w.scale_factor())
+        .unwrap_or(1.0);
+    let cursor_phys = windows
+        .get_single()
+        .ok()
+        .and_then(|w| w.cursor_position())
+        .map(|p| p * scale_factor);
+
+    // Collect all currently active pointer positions in physical pixels (matching Bevy 0.15 UI GlobalTransform)
+    let mut active_points: Vec<(Option<u64>, Vec2, bool)> = Vec::new();
+    for touch in touches.iter() {
+        let pos = touch.position() * scale_factor;
+        let just_pressed = touches.just_pressed(touch.id());
+        active_points.push((Some(touch.id()), pos, just_pressed));
+    }
+    if let Some(cpos) = cursor_phys {
+        if mouse_buttons.pressed(MouseButton::Left) {
+            active_points.push((None, cpos, mouse_buttons.just_pressed(MouseButton::Left)));
+        }
+    }
+
+    // 1. Virtual Left Thumbstick (dedicated finger tracking so thumb can drag freely)
+    if let Ok((base_gtf, base_node)) = joystick_base_q.get_single() {
+        let base_center = base_gtf.translation().truncate();
+        let max_radius = (base_node.size().x * 0.42).max(20.0);
+
+        // Release stick if tracked touch ended
+        if let Some(tid) = state.stick_touch_id {
+            if touches.get_pressed(tid).is_none() {
+                state.stick_touch_id = None;
+            }
+        }
+        if !mouse_buttons.pressed(MouseButton::Left) {
+            state.stick_mouse_active = false;
+        }
+
+        // Claim stick if a new touch or click starts inside the joystick ring
+        if state.stick_touch_id.is_none() && !state.stick_mouse_active {
+            for &(tid_opt, pos, just_pressed) in &active_points {
+                if just_pressed && (pos - base_center).length() <= max_radius * 1.45 {
+                    if let Some(tid) = tid_opt {
+                        state.stick_touch_id = Some(tid);
+                    } else {
+                        state.stick_mouse_active = true;
+                    }
+                    break;
+                }
+            }
+        }
+
+        let stick_pos = if let Some(tid) = state.stick_touch_id {
+            touches.get_pressed(tid).map(|t| t.position() * scale_factor)
+        } else if state.stick_mouse_active {
+            cursor_phys
+        } else {
+            None
+        };
+
+        let (move_dir, knob_px) = if let Some(p) = stick_pos {
+            compute_joystick_dir(p - base_center, max_radius)
+        } else {
+            ([0.0, 0.0], Vec2::ZERO)
+        };
+        state.limb_input.move_dir = move_dir;
+
+        if let Ok(mut knob_node) = joystick_knob_q.get_single_mut() {
+            // Convert physical pixel offset back to logical CSS px for UI margin
+            let logical = knob_px / scale_factor.max(0.01);
+            knob_node.left = Val::Px(logical.x);
+            knob_node.top = Val::Px(logical.y);
+        }
+    }
+
+    // 2. Multi-Touch Limb Control Buttons
+    let bg_idle = Color::srgba(0.08, 0.10, 0.12, 0.72);
+    let bg_active = Color::srgba(0.95, 0.52, 0.16, 0.90);
+
+    for (btn, gtf, computed, mut bg) in &mut limb_btns {
+        let mut pressed = false;
+        for &(tid_opt, pos, _) in &active_points {
+            // Ignore the finger currently dragging the left thumbstick
+            if tid_opt.is_some() && tid_opt == state.stick_touch_id {
+                continue;
+            }
+            if point_in_node(pos, gtf, computed) {
+                pressed = true;
+                break;
+            }
+        }
+        if pressed {
+            apply_limb_action(&mut state.limb_input, btn.0);
+            *bg = BackgroundColor(bg_active);
+        } else {
+            *bg = BackgroundColor(bg_idle);
+        }
+    }
+
+    // 3. Quick-Action Top Bar (Corkscrew, Cart-Full, EXP +/-, Reset, Toggle Pad)
+    for (btn, gtf, computed, mut bg) in &mut quick_btns {
+        let mut hit_now = false;
+        let mut held = false;
+        for &(_, pos, just_pressed) in &active_points {
+            if point_in_node(pos, gtf, computed) {
+                held = true;
+                if just_pressed {
+                    hit_now = true;
+                }
+            }
+        }
+        *bg = BackgroundColor(if held { bg_active } else { bg_idle });
+        if hit_now {
+            if btn.0 == QuickAction::TogglePad {
+                state.visible = !state.visible;
+            } else {
+                state.pending_action = Some(btn.0);
+            }
+        }
+    }
+}

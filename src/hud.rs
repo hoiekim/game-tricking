@@ -17,6 +17,9 @@ pub struct ActiveLimbsText;
 #[derive(Component)]
 pub struct SlowMoBorder;
 
+#[derive(Component)]
+pub struct DesktopControlsLegend;
+
 pub fn spawn_hud(mut commands: Commands) {
     let panel_bg = Color::srgba(0.09, 0.10, 0.12, 0.78);
     let ochre_border = Color::srgb(0.92, 0.68, 0.22);
@@ -100,7 +103,7 @@ pub fn spawn_hud(mut commands: Commands) {
             ));
         });
 
-    // Bottom-Left Panel: Body-Part Controls Cheat Sheet
+    // Bottom-Left Panel: Body-Part Controls Cheat Sheet (hidden when touch pad is active)
     commands
         .spawn((
             Node {
@@ -113,6 +116,7 @@ pub fn spawn_hud(mut commands: Commands) {
             },
             BackgroundColor(panel_bg),
             BorderColor(Color::srgba(0.92, 0.68, 0.22, 0.7)),
+            DesktopControlsLegend,
         ))
         .with_children(|p| {
             p.spawn((
@@ -122,7 +126,7 @@ pub fn spawn_hud(mut commands: Commands) {
                      [I/K] Torso Bend/Arch   [J/L] Torso Roll\n\
                      [U/O] Arms Up / Plant   [Shift] Tuck/Wrap\n\
                      [1/2] Kick L/R Leg      [Space] Push Off\n\
-                     [ [ / ] ] Exp Stat   [F1] Cork  [F2] Cart-Full  [R] Reset",
+                     [ [ / ] ] Exp Stat   [F1] Cork  [F2] Cart-Full  [R] Reset  [T] Touch",
                 ),
                 TextFont {
                     font_size: 12.0,
@@ -132,7 +136,7 @@ pub fn spawn_hud(mut commands: Commands) {
             ));
         });
 
-    // Bottom-Right Panel: Active Limb Inputs
+    // Bottom-Right Panel: Active Limb Inputs (hidden when touch pad is active)
     commands
         .spawn((
             Node {
@@ -145,6 +149,7 @@ pub fn spawn_hud(mut commands: Commands) {
             },
             BackgroundColor(panel_bg),
             BorderColor(Color::srgba(0.88, 0.28, 0.18, 0.85)),
+            DesktopControlsLegend,
         ))
         .with_children(|p| {
             p.spawn((

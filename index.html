@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#14171c" />
+  <link
+    rel="icon"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2314171c'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23f5bd3d' stroke-width='6'/%3E%3Ccircle cx='32' cy='32' r='8' fill='%23e0472e'/%3E%3C/svg%3E"
+  />
+  <title>Street Parkour // Physics Tricking Demo</title>
+
+  <link data-trunk rel="rust" data-cargo-profile="wasm-release" />
+  <link data-trunk rel="copy-dir" href="assets/shaders" data-target-path="assets/shaders" />
+  <link
+    data-trunk
+    rel="copy-file"
+    href="assets/models/character_rigged.glb"
+    data-target-path="assets/models"
+  />
+
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #14171c;
+      color: #f0ece3;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    #game-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      outline: none;
+    }
+
+    #loading-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: radial-gradient(circle at 50% 35%, #232a34 0%, #12151a 75%);
+      z-index: 20;
+      transition: opacity 0.35s ease;
+    }
+
+    #loading-overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .title {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #f5bd3d;
+      text-align: center;
+      padding: 0 16px;
+    }
+
+    .subtitle {
+      font-size: 13px;
+      color: #c8c3b8;
+      text-align: center;
+      padding: 0 24px;
+      max-width: 420px;
+      line-height: 1.45;
+    }
+
+    .spinner {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: 3px solid rgba(245, 189, 61, 0.22);
+      border-top-color: #f5bd3d;
+      animation: spin 0.85s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="loading-overlay">
+    <div class="spinner"></div>
+    <div class="title">STREET PARKOUR // PHYSICS TRICKING</div>
+    <div class="subtitle" id="loading-status">
+      Loading WebAssembly physics &amp; 3D character…
+    </div>
+  </div>
+
+  <div id="game-container">
+    <canvas id="game-canvas"></canvas>
+  </div>
+
+  <script>
+    // Prevent long-press context menu and pinch-zoom gestures on mobile devices
+    window.addEventListener("contextmenu", (e) => e.preventDefault());
+    document.addEventListener("gesturestart", (e) => e.preventDefault());
+
+    function hideLoading() {
+      const overlay = document.getElementById("loading-overlay");
+      if (overlay && !overlay.classList.contains("hidden")) {
+        overlay.classList.add("hidden");
+        setTimeout(() => overlay.remove(), 400);
+      }
+    }
+
+    // Trunk fires TrunkApplicationStarted once WASM initializes
+    window.addEventListener("TrunkApplicationStarted", () => {
+      setTimeout(hideLoading, 350);
+    });
+
+    // Fallback: hide overlay once Bevy resizes the WebGL canvas
+    const poll = setInterval(() => {
+      const canvas = document.getElementById("game-canvas");
+      if (canvas && canvas.width > 300 && canvas.height > 150) {
+        clearInterval(poll);
+        hideLoading();
+      }
+    }, 250);
+  </script>
+</body>
+</html>

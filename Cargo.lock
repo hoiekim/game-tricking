@@ -1961,6 +1961,8 @@ name = "game_tricking"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "getrandom 0.2.17",
+ "getrandom 0.4.4",
  "rapier3d",
  "serde",
 ]

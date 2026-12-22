@@ -6,4 +6,5 @@ pub mod hud;
 pub mod physics;
 pub mod shaders;
 pub mod subconscious;
+pub mod touch_controls;
 pub mod tricks;
