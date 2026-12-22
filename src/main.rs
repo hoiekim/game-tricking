@@ -35,14 +35,23 @@ struct SimState {
     active_demo: Option<(DemoSequence, f32)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum CaptureMode {
+    #[default]
+    Demo,
+    Scenarios,
+    Filmstrips,
+}
+
 #[derive(Resource, Default)]
 struct CaptureDemoConfig {
     output_dir: Option<PathBuf>,
-    scenarios_mode: bool,
+    mode: CaptureMode,
     stage: usize,
     stage_frames: u32,
     sim_elapsed: f32,
     shot_taken: bool,
+    filmstrip_log: Vec<String>,
 }
 
 #[derive(Component)]
@@ -50,8 +59,12 @@ struct MainCamera;
 
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
-    let (capture_dir, scenarios_mode) = {
+    let (capture_dir, capture_mode) = {
         let args: Vec<String> = std::env::args().collect();
+        let film = args
+            .windows(2)
+            .find(|w| w[0] == "--capture-filmstrips")
+            .map(|w| PathBuf::from(&w[1]));
         let scen = args
             .windows(2)
             .find(|w| w[0] == "--capture-scenarios")
@@ -60,18 +73,20 @@ fn main() {
             .windows(2)
             .find(|w| w[0] == "--capture-demo")
             .map(|w| PathBuf::from(&w[1]));
-        let (dir, is_scen) = if let Some(d) = scen {
-            (Some(d), true)
+        let (dir, mode) = if let Some(d) = film {
+            (Some(d), CaptureMode::Filmstrips)
+        } else if let Some(d) = scen {
+            (Some(d), CaptureMode::Scenarios)
         } else {
-            (demo, false)
+            (demo, CaptureMode::Demo)
         };
         if let Some(ref d) = dir {
             let _ = std::fs::create_dir_all(d);
         }
-        (dir, is_scen)
+        (dir, mode)
     };
     #[cfg(target_arch = "wasm32")]
-    let (capture_dir, scenarios_mode): (Option<PathBuf>, bool) = (None, false);
+    let (capture_dir, capture_mode): (Option<PathBuf>, CaptureMode) = (None, CaptureMode::Demo);
 
     let world = ParkourWorld::new();
     let telemetry = world.compute_telemetry();
@@ -87,7 +102,7 @@ fn main() {
         })
         .insert_resource(CaptureDemoConfig {
             output_dir: capture_dir,
-            scenarios_mode,
+            mode: capture_mode,
             ..default()
         })
         .add_plugins((
@@ -324,31 +339,55 @@ fn camera_follow_system(
     if let Ok(mut cam) = cam_q.get_single_mut() {
         let p = Vec3::from_array(sim.telemetry.pelvis_pos);
         if capture.output_dir.is_some() {
-            let (offset, look_offset) = if capture.scenarios_mode {
-                match capture.stage {
-                    0 => (Vec3::new(2.7, 0.55, 1.4), Vec3::new(0.0, 0.15, -0.3)),  // Sprint stride side-3/4
-                    1 => (Vec3::new(2.5, 0.35, 1.8), Vec3::new(0.0, -0.05, 0.0)), // Landing cushion crouch
-                    2 => (Vec3::new(2.8, 0.55, 2.6), Vec3::new(0.0, 0.0, 0.0)),   // Standing on 0.70m concrete plinth
-                    3 => (Vec3::new(2.6, 0.55, 2.2), Vec3::new(-0.3, 0.15, 0.0)), // Wall bracing against left graffiti wall
-                    4 => (Vec3::new(2.9, 0.45, 2.3), Vec3::new(0.0, -0.2, -0.4)), // Mid-vault over 1.10m teal crate
-                    _ => (Vec3::new(0.6, 0.75, 4.2), Vec3::new(-0.6, -0.2, 0.0)), // Corkscrew launched off 1.50m red container
+            let (cam_pos, look_target) = match capture.mode {
+                CaptureMode::Filmstrips => {
+                    // 4 passes x 10 frames = 40 stages:
+                    // pass 0: Cart-Full 3/4, pass 1: Cart-Full Side (+X),
+                    // pass 2: Corkscrew 3/4, pass 3: Corkscrew Side (+X).
+                    let pass = capture.stage / 10;
+                    let is_side = pass % 2 == 1;
+                    let cam_y = (p.y * 0.35 + 1.25).clamp(1.25, 2.35);
+                    let look_y = (p.y * 0.55 + 0.55).clamp(0.95, 1.95);
+                    if is_side {
+                        (
+                            Vec3::new(p.x - 3.35, cam_y, p.z - 0.15),
+                            Vec3::new(p.x, look_y, p.z - 0.15),
+                        )
+                    } else {
+                        (
+                            Vec3::new(p.x + 2.95, cam_y + 0.15, p.z + 2.55),
+                            Vec3::new(p.x, look_y, p.z - 0.20),
+                        )
+                    }
                 }
-            } else {
-                // Dramatic cinematic camera angles showcasing full-body front-3/4, close-up portrait, warehouse, and tricks
-                match capture.stage {
-                    0 => (Vec3::new(0.85, 0.08, -2.55), Vec3::new(0.0, -0.06, 0.0)), // Full-body front-3/4 silhouette
-                    1 => (Vec3::new(0.32, 0.56, -1.10), Vec3::new(0.0, 0.48, 0.0)),  // Head/face/hair & bomber close-up
-                    2 => (Vec3::new(2.2, 1.25, 4.3), Vec3::new(-0.3, 1.45, -10.0)),  // Warehouse cathedral establishing
-                    3 => (Vec3::new(2.3, 0.70, 2.1), Vec3::new(0.0, 0.10, -0.3)),    // Cart-Full hand-plant (hero centered)
-                    4 => (Vec3::new(2.8, 0.45, 2.7), Vec3::new(0.0, 0.0, -0.4)),     // Cart-Full twist apex (hero centered)
-                    _ => (Vec3::new(2.7, 0.40, 2.6), Vec3::new(0.0, 0.0, -0.4)),     // Corkscrew apex (hero centered)
+                CaptureMode::Scenarios => {
+                    let (offset, look_offset) = match capture.stage {
+                        0 => (Vec3::new(2.7, 0.55, 1.4), Vec3::new(0.0, 0.15, -0.3)),  // Sprint stride side-3/4
+                        1 => (Vec3::new(2.5, 0.35, 1.8), Vec3::new(0.0, -0.05, 0.0)), // Landing cushion crouch
+                        2 => (Vec3::new(2.8, 0.55, 2.6), Vec3::new(0.0, 0.0, 0.0)),   // Standing on 0.70m concrete plinth
+                        3 => (Vec3::new(2.6, 0.55, 2.2), Vec3::new(-0.3, 0.15, 0.0)), // Wall bracing against left graffiti wall
+                        4 => (Vec3::new(2.9, 0.45, 2.3), Vec3::new(0.0, -0.2, -0.4)), // Mid-vault over 1.10m teal crate
+                        _ => (Vec3::new(0.6, 0.75, 4.2), Vec3::new(-0.6, -0.2, 0.0)), // Corkscrew launched off 1.50m red container
+                    };
+                    (p + offset, p + look_offset)
+                }
+                CaptureMode::Demo => {
+                    let (offset, look_offset) = match capture.stage {
+                        0 => (Vec3::new(0.85, 0.08, -2.55), Vec3::new(0.0, -0.06, 0.0)), // Full-body front-3/4 silhouette
+                        1 => (Vec3::new(0.32, 0.56, -1.10), Vec3::new(0.0, 0.48, 0.0)),  // Head/face/hair & bomber close-up
+                        2 => (Vec3::new(2.2, 1.25, 4.3), Vec3::new(-0.3, 1.45, -10.0)),  // Warehouse cathedral establishing
+                        3 => (Vec3::new(2.4, 0.65, 2.1), Vec3::new(0.0, 0.05, -0.2)),    // Cart-Full hand-plant (hero centered)
+                        4 => (Vec3::new(2.8, 0.45, 2.6), Vec3::new(0.0, 0.0, -0.3)),     // Cart-Full twist apex (hero centered)
+                        _ => (Vec3::new(2.7, 0.40, 2.6), Vec3::new(0.0, 0.0, -0.3)),     // Corkscrew apex (hero centered)
+                    };
+                    (p + offset, p + look_offset)
                 }
             };
-            let mut cam_pos = p + offset;
+            let mut cam_pos = cam_pos;
             cam_pos.x = cam_pos.x.clamp(-9.4, 9.4);
             cam_pos.z = cam_pos.z.clamp(-19.5, 6.0);
             cam.translation = cam_pos;
-            cam.look_at(p + look_offset, Vec3::Y);
+            cam.look_at(look_target, Vec3::Y);
         } else {
             let mut target_pos = p + Vec3::new(3.6, 1.65, 4.4);
             // Keep camera cleanly inside the cathedral warehouse walls (x in ±10.2, z in -20.6..+6.6)
@@ -475,9 +514,9 @@ fn capture_demo_driver_system(
         ("00_character_front.png", None, 0.05),
         ("00b_character_closeup.png", None, 0.05),
         ("01_warehouse_establishing.png", None, 0.05),
-        ("02_cartfull_handplant.png", Some(DemoSequence::CartFull), 0.78),
-        ("03_cartfull_twist_apex.png", Some(DemoSequence::CartFull), 1.36),
-        ("04_corkscrew_apex.png", Some(DemoSequence::Corkscrew), 1.06),
+        ("02_cartfull_handplant.png", Some(DemoSequence::CartFull), 0.85),
+        ("03_cartfull_twist_apex.png", Some(DemoSequence::CartFull), 1.17),
+        ("04_corkscrew_apex.png", Some(DemoSequence::Corkscrew), 1.08),
     ];
 
     let scenario_stages: [(&str, [f32; 3], f32); 6] = [
@@ -489,56 +528,102 @@ fn capture_demo_driver_system(
         ("s06_container_drop_cork.png", [6.8, 2.44, -3.5], 1.05),
     ];
 
-    let total_stages = if cap.scenarios_mode {
-        scenario_stages.len()
-    } else {
-        demo_stages.len()
+    // 10-frame keyframe schedules spanning setup -> launch -> apex/wrap -> open -> landing
+    const CART_TIMES: [f32; 10] = [0.36, 0.48, 0.60, 0.72, 0.84, 1.00, 1.16, 1.34, 1.56, 1.84];
+    const CORK_TIMES: [f32; 10] = [0.38, 0.50, 0.60, 0.70, 0.82, 0.96, 1.10, 1.26, 1.46, 1.75];
+
+    let total_stages = match cap.mode {
+        CaptureMode::Demo => demo_stages.len(),
+        CaptureMode::Scenarios => scenario_stages.len(),
+        CaptureMode::Filmstrips => 40,
     };
 
     if cap.stage >= total_stages {
+        if cap.mode == CaptureMode::Filmstrips && cap.stage_frames == 1 {
+            let meta_path = dir.join("filmstrip_meta.tsv");
+            let header = "file\tseq\tview\tt\tpelvis_y\thead_y\tup_dot\twrap_l\twrap_r\tphase\tscale\n";
+            let body = format!("{}{}", header, cap.filmstrip_log.join("\n"));
+            let _ = std::fs::write(meta_path, body);
+        }
         if cap.stage_frames > 15 {
             exit.send(AppExit::Success);
         }
         return;
     }
 
-    let (filename, target_t) = if cap.scenarios_mode {
-        (scenario_stages[cap.stage].0, scenario_stages[cap.stage].2)
-    } else {
-        (demo_stages[cap.stage].0, demo_stages[cap.stage].2)
+    let (filename, target_t, film_seq, is_new_pass) = match cap.mode {
+        CaptureMode::Filmstrips => {
+            let pass = cap.stage / 10;
+            let idx = cap.stage % 10;
+            let (prefix, seq, times) = match pass {
+                0 => ("cartfull_34", DemoSequence::CartFull, CART_TIMES),
+                1 => ("cartfull_side", DemoSequence::CartFull, CART_TIMES),
+                2 => ("cork_34", DemoSequence::Corkscrew, CORK_TIMES),
+                _ => ("cork_side", DemoSequence::Corkscrew, CORK_TIMES),
+            };
+            (
+                format!("{}_{:02}.png", prefix, idx),
+                times[idx],
+                Some(seq),
+                idx == 0,
+            )
+        }
+        CaptureMode::Scenarios => (
+            scenario_stages[cap.stage].0.to_string(),
+            scenario_stages[cap.stage].2,
+            None,
+            true,
+        ),
+        CaptureMode::Demo => (
+            demo_stages[cap.stage].0.to_string(),
+            demo_stages[cap.stage].2,
+            demo_stages[cap.stage].1,
+            true,
+        ),
     };
 
-    // On first frame of a stage, reset world & run physics deterministically up to target_t
-    if cap.stage_frames == 1 {
-        if cap.scenarios_mode {
-            let p = scenario_stages[cap.stage].1;
-            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(p[0], p[1], p[2]));
-            sim.active_demo = None;
-        } else {
-            sim.world.reset();
-            sim.active_demo = demo_stages[cap.stage].1.map(|s| (s, 0.0));
+    // On first frame of a new pass/stage, reset world & detector
+    if cap.stage_frames == 1 && is_new_pass {
+        match cap.mode {
+            CaptureMode::Scenarios => {
+                let p = scenario_stages[cap.stage].1;
+                sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(p[0], p[1], p[2]));
+                sim.active_demo = None;
+            }
+            CaptureMode::Demo | CaptureMode::Filmstrips => {
+                sim.world.reset();
+                sim.active_demo = film_seq.map(|s| (s, 0.0));
+            }
         }
         sim.detector = TrickDetector::new(85.0);
         cap.sim_elapsed = 0.0;
         cap.shot_taken = false;
+    } else if cap.stage_frames == 1 {
+        cap.shot_taken = false;
     }
 
-    // Advance physics smoothly a few steps per frame so motion trails populate naturally
+    // Advance physics smoothly up to target_t
     let fixed_real_dt = 1.0 / 60.0;
-    if cap.sim_elapsed < target_t {
-        let sub_steps = if target_t - cap.sim_elapsed > 0.25 { 8 } else { 1 };
+    if cap.sim_elapsed < target_t - 1e-4 {
+        let sub_steps = if cap.mode == CaptureMode::Filmstrips {
+            64
+        } else if target_t - cap.sim_elapsed > 0.20 {
+            8
+        } else {
+            2
+        };
         for _ in 0..sub_steps {
-            if cap.sim_elapsed >= target_t {
+            if cap.sim_elapsed >= target_t - 1e-4 {
                 break;
             }
             let pre = sim.world.compute_telemetry();
-            let input = if cap.scenarios_mode {
-                sample_scenario_stage_input(cap.stage, cap.sim_elapsed, &pre)
-            } else {
-                demo_stages[cap.stage]
-                    .1
+            let input = match cap.mode {
+                CaptureMode::Scenarios => {
+                    sample_scenario_stage_input(cap.stage, cap.sim_elapsed, &pre)
+                }
+                CaptureMode::Demo | CaptureMode::Filmstrips => film_seq
                     .map(|s| s.sample_input(cap.sim_elapsed))
-                    .unwrap_or_default()
+                    .unwrap_or_default(),
             };
             let sim_dt = 1.0 / 60.0;
             let telem = sim.world.step(sim_dt, input);
@@ -553,9 +638,38 @@ fn capture_demo_driver_system(
         return;
     }
 
-    // Wait 12 rendered frames after reaching target_t so meshes, HUD, and lighting settle, then capture
-    if !cap.shot_taken && cap.stage_frames >= 12 {
-        let out_path = dir.join(filename);
+    let settle_frames = if cap.mode == CaptureMode::Filmstrips { 2 } else { 12 };
+    if !cap.shot_taken && cap.stage_frames >= settle_frames {
+        if cap.mode == CaptureMode::Filmstrips {
+            let t = &sim.telemetry;
+            let d3 = |a: [f32; 3], b: [f32; 3]| {
+                ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+            };
+            let pass = cap.stage / 10;
+            let (seq_name, view_name) = match pass {
+                0 => ("Cart-Full", "3/4"),
+                1 => ("Cart-Full", "Side"),
+                2 => ("Corkscrew", "3/4"),
+                _ => ("Corkscrew", "Side"),
+            };
+            let elapsed = cap.sim_elapsed;
+            let row = format!(
+                "{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:?}\t{:.2}",
+                filename,
+                seq_name,
+                view_name,
+                elapsed,
+                t.pelvis_pos[1],
+                t.head_pos[1],
+                t.torso_up_dot,
+                d3(t.left_hand_pos, t.torso_pos),
+                d3(t.right_hand_pos, t.torso_pos),
+                sim.detector.phase,
+                sim.detector.time_scale,
+            );
+            cap.filmstrip_log.push(row);
+        }
+        let out_path = dir.join(&filename);
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(out_path));

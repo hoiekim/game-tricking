@@ -109,13 +109,11 @@ impl TrickDetector {
     /// `real_dt` is unscaled wall-clock delta; `sim_dt` is the physics step delta.
     pub fn update(&mut self, real_dt: f32, sim_dt: f32, telem: &PhysicsTelemetry, input: &LimbInput) {
         // Motion-based detection:
-        // 1. Bending over to plant hands on the floor or an obstacle top (cartwheel / cart-full entry).
+        // 1. Weight-bearing hand-plant on floor or obstacle top (cartwheel / cart-full entry).
         //    Excludes upright wall-bracing so running into a wall doesn't falsely trigger slow-mo.
         let hand_plant_motion = telem.hands_grounded
-            && (telem.torso_up_dot < 0.68
-                || (!telem.wall_contact
-                    && telem.speed_horiz > 1.0
-                    && telem.height_above_ground < 0.88));
+            && !telem.wall_contact
+            && telem.torso_up_dot < 0.72;
 
         // 2. Airborne acrobatic state (off feet + inverted/tilted or rotating fast or already in trick)
         let airborne = !telem.feet_grounded && !telem.hands_grounded;
@@ -143,7 +141,7 @@ impl TrickDetector {
             }
             TrickPhase::HandPlantEntry | TrickPhase::AirborneTrick => {
                 self.trick_duration += sim_dt;
-                if telem.hands_grounded && self.air_time < 0.15 {
+                if telem.hands_grounded && !telem.wall_contact && self.air_time < 0.35 && self.flip_deg < 240.0 {
                     self.had_hand_plant = true;
                     self.phase = TrickPhase::HandPlantEntry;
                 } else if airborne {

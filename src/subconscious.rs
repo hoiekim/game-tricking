@@ -387,45 +387,80 @@ pub fn compute_coordinated_pose(
         input.arm_raise.abs()
     };
 
-    let (con_l_sh_x, con_l_sh_z, con_l_el_x, con_r_sh_x, con_r_sh_z, con_r_el_x) = if input.arm_tuck {
-        (1.05, 0.55, 2.15, 1.05, -0.55, 2.15)
+    // Detect cartwheel hand-plant posture (bending/rolling with hands reaching for floor, or bearing weight on hands)
+    let in_cartwheel_plant = (input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35))
+        || (telem.hands_grounded && telem.torso_up_dot < 0.45 && !input.arm_tuck);
+
+    // Detect airborne twisting wrap (Corkscrew / Cart-Full) vs pure tucked somersault
+    let airborne_twisting_wrap = !telem.feet_grounded
+        && !telem.hands_grounded
+        && input.arm_tuck
+        && (input.head_turn.abs() > 0.1 || telem.twist_rate.abs() > 2.2);
+
+    // (l_sh_x, l_sh_y, l_sh_z, l_el_x, r_sh_x, r_sh_y, r_sh_z, r_el_x)
+    let (
+        con_l_sh_x,
+        con_l_sh_y,
+        con_l_sh_z,
+        con_l_el_x,
+        con_r_sh_x,
+        con_r_sh_y,
+        con_r_sh_z,
+        con_r_el_x,
+    ) = if input.arm_tuck {
+        // Tight tricker wrap: upper arms hugged to ribs, shoulders internally rotated (±58 deg)
+        // so both forearms fold tightly horizontally ACROSS the chest!
+        (0.44, -1.02, 0.34, 2.12, 0.44, 1.02, -0.34, 2.12)
+    } else if in_cartwheel_plant {
+        // Straight weight-bearing overhead cartwheel arms (~159 deg overhead, straight elbows, slight V-spread)
+        // so hands reach cleanly PAST the head and hold the head 0.50-0.70m above the floor!
+        (2.76, 0.0, -0.20, 0.08, 2.76, 0.0, 0.20, 0.08)
     } else if input.arm_raise > 0.1 {
         let lift = input.arm_raise * 2.52;
-        (lift, -0.22, 0.22, lift, 0.22, 0.22)
+        (lift, 0.0, -0.22, 0.22, lift, 0.0, 0.22, 0.22)
     } else if input.arm_raise < -0.1 {
-        // Reach forward/down cleanly for hand-plant or crate vault
-        (1.52, -0.18, 0.12, 1.52, 0.18, 0.12)
+        // Forward/down reach for crate hand-vault
+        (1.52, 0.0, -0.18, 0.14, 1.52, 0.0, 0.18, 0.14)
     } else {
-        (sub_l_sh_x, sub_l_sh_z, sub_l_el_x, sub_r_sh_x, sub_r_sh_z, sub_r_el_x)
+        (sub_l_sh_x, 0.0, sub_l_sh_z, sub_l_el_x, sub_r_sh_x, 0.0, sub_r_sh_z, sub_r_el_x)
     };
 
+    let effective_arm_demand = if in_cartwheel_plant { 1.0 } else { arm_demand };
     let l_sh_x = clamp_limit(
-        SubconsciousWeights::blend_angle(weights.arms, sub_l_sh_x, con_l_sh_x, arm_demand, 0.98),
+        SubconsciousWeights::blend_angle(weights.arms, sub_l_sh_x, con_l_sh_x, effective_arm_demand, 0.98),
         limits.l_shoulder_x,
     );
+    let l_sh_y = clamp_limit(
+        SubconsciousWeights::blend_angle(weights.arms, 0.0, con_l_sh_y, effective_arm_demand, 0.98),
+        limits.l_shoulder_y,
+    );
     let l_sh_z = clamp_limit(
-        SubconsciousWeights::blend_angle(weights.arms, sub_l_sh_z, con_l_sh_z, arm_demand, 0.98),
+        SubconsciousWeights::blend_angle(weights.arms, sub_l_sh_z, con_l_sh_z, effective_arm_demand, 0.98),
         limits.l_shoulder_z,
     );
     let l_el_x = clamp_limit(
-        SubconsciousWeights::blend_angle(weights.arms, sub_l_el_x, con_l_el_x, arm_demand, 0.98),
+        SubconsciousWeights::blend_angle(weights.arms, sub_l_el_x, con_l_el_x, effective_arm_demand, 0.98),
         limits.elbow_x,
     );
     let r_sh_x = clamp_limit(
-        SubconsciousWeights::blend_angle(weights.arms, sub_r_sh_x, con_r_sh_x, arm_demand, 0.98),
+        SubconsciousWeights::blend_angle(weights.arms, sub_r_sh_x, con_r_sh_x, effective_arm_demand, 0.98),
         limits.r_shoulder_x,
     );
+    let r_sh_y = clamp_limit(
+        SubconsciousWeights::blend_angle(weights.arms, 0.0, con_r_sh_y, effective_arm_demand, 0.98),
+        limits.r_shoulder_y,
+    );
     let r_sh_z = clamp_limit(
-        SubconsciousWeights::blend_angle(weights.arms, sub_r_sh_z, con_r_sh_z, arm_demand, 0.98),
+        SubconsciousWeights::blend_angle(weights.arms, sub_r_sh_z, con_r_sh_z, effective_arm_demand, 0.98),
         limits.r_shoulder_z,
     );
     let r_el_x = clamp_limit(
-        SubconsciousWeights::blend_angle(weights.arms, sub_r_el_x, con_r_el_x, arm_demand, 0.98),
+        SubconsciousWeights::blend_angle(weights.arms, sub_r_el_x, con_r_el_x, effective_arm_demand, 0.98),
         limits.elbow_x,
     );
 
     // -------------------------------------------------------------------------
-    // 4. LEGS (Standing stance, gait, landing shock absorption & jump tuck)
+    // 4. LEGS (Standing stance, gait, cartwheel straddle, pencil-twist wrap & landing cushion)
     // -------------------------------------------------------------------------
     let l_leg_phase = ctx.gait_phase;
     let r_leg_phase = ctx.gait_phase + std::f32::consts::PI;
@@ -470,7 +505,7 @@ pub fn compute_coordinated_pose(
         sub_r_hip_z += 0.05 * bend;
     }
 
-    // Neutral airborne jump: athletic knee tuck at ascent/apex, landing-ready extension on descent
+    // Neutral airborne jump / landing-ready descent
     if ctx.airborne_neutral {
         let vy = telem.pelvis_vel[1];
         if vy > -0.6 {
@@ -486,10 +521,25 @@ pub fn compute_coordinated_pose(
         }
     }
 
-    let l_leg_demand = if input.kick_left || input.arm_tuck { 1.0 } else { 0.0 };
-    let r_leg_demand = if input.kick_right || input.arm_tuck { 1.0 } else { 0.0 };
+    let l_leg_demand = if input.kick_left || input.arm_tuck || in_cartwheel_plant {
+        1.0
+    } else {
+        0.0
+    };
+    let r_leg_demand = if input.kick_right || input.arm_tuck || in_cartwheel_plant {
+        1.0
+    } else {
+        0.0
+    };
 
-    let (con_l_hip_x, con_l_hip_z, con_l_knee_x) = if input.kick_left {
+    let (con_l_hip_x, con_l_hip_z, con_l_knee_x) = if airborne_twisting_wrap {
+        // Sleek streamlined Corkscrew / Full-twist pencil-wrap legs (straight & pinched tightly together!)
+        (0.08, 0.24, -0.14)
+    } else if in_cartwheel_plant {
+        // Athletic straight-leg cartwheel straddle / scissor whip overhead (never curled into a pike!)
+        let whip = if input.kick_left { 0.35 } else { 0.08 };
+        (whip, -0.52, -0.10)
+    } else if input.kick_left {
         (1.66, -0.26, -0.18)
     } else if input.arm_tuck {
         (1.18, -0.05, -1.92)
@@ -497,7 +547,12 @@ pub fn compute_coordinated_pose(
         (sub_l_hip_x, sub_l_hip_z, sub_l_knee_x)
     };
 
-    let (con_r_hip_x, con_r_hip_z, con_r_knee_x) = if input.kick_right {
+    let (con_r_hip_x, con_r_hip_z, con_r_knee_x) = if airborne_twisting_wrap {
+        (0.12, -0.24, -0.18)
+    } else if in_cartwheel_plant {
+        let whip = if input.kick_right { -0.22 } else { 0.08 };
+        (whip, 0.52, -0.10)
+    } else if input.kick_right {
         (1.66, 0.26, -0.18)
     } else if input.arm_tuck {
         (1.18, 0.05, -1.92)
@@ -534,12 +589,8 @@ pub fn compute_coordinated_pose(
     // -------------------------------------------------------------------------
     // 5. CORE BALANCE & PELVIS HEIGHT TARGET (in character's heading frame!)
     // -------------------------------------------------------------------------
-    // Natural grounded leg length with soft knees = ~0.935m; lowers smoothly during landing cushion
-    // or braking, and lifts ~1.8cm during sprint stride for clean swing-leg clearance.
-    let target_pelvis_height = 0.935 + 0.018 * rb - 0.21 * crouch - 0.06 * brake;
+    let target_pelvis_height = 0.935 + 0.018 * rb - 0.19 * crouch - 0.05 * brake;
 
-    // Express lean strictly in the character's local heading frame (fwd, right) so turning,
-    // running, leaning, and tricking feel identical facing ANY direction in the warehouse!
     let lean_fwd = input.torso_pitch * 0.48 + 0.14 * rb + 0.10 * crouch - 0.10 * brake;
     let lean_right = input.torso_roll * 0.42 - (ctx.turn_rate * 0.045).clamp(-0.14, 0.14);
 
@@ -552,9 +603,9 @@ pub fn compute_coordinated_pose(
     CoordinatedPoseTargets {
         spine: [spine_x, spine_y, spine_z],
         neck: [neck_x, neck_y, neck_z],
-        l_shoulder: [l_sh_x, 0.0, l_sh_z],
+        l_shoulder: [l_sh_x, l_sh_y, l_sh_z],
         l_elbow_x: l_el_x,
-        r_shoulder: [r_sh_x, 0.0, r_sh_z],
+        r_shoulder: [r_sh_x, r_sh_y, r_sh_z],
         r_elbow_x: r_el_x,
         l_hip: [l_hip_x, 0.0, l_hip_z],
         l_knee_x,
@@ -564,6 +615,6 @@ pub fn compute_coordinated_pose(
         target_torso_up,
         head_vestibular_strength,
         active_subconscious_head: weights.head * (1.0 - head_yaw_demand * 0.35),
-        active_subconscious_arms: weights.arms * (1.0 - arm_demand * 0.95),
+        active_subconscious_arms: weights.arms * (1.0 - effective_arm_demand * 0.95),
     }
 }
