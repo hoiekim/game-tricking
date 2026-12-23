@@ -631,9 +631,9 @@ fn camera_follow_system(
     // Decay subtle landing impact cushion dip
     rig.impact_dip *= (-dt * 8.5).exp();
 
-    // Smooth auto-follow behind runner's heading while sprinting (unless user is dragging mouse!)
+    // Smooth auto-follow behind runner's heading at a sleek 3/4 chase angle so stride & tricks read clearly!
     if !allow_orbit && sim.telemetry.speed_horiz > 1.8 && sim.telemetry.feet_grounded {
-        let desired_yaw = sim.telemetry.facing_yaw + 0.16;
+        let desired_yaw = sim.telemetry.facing_yaw + 0.30;
         let mut dy = (desired_yaw - rig.orbit_yaw) % std::f32::consts::TAU;
         if dy > std::f32::consts::PI {
             dy -= std::f32::consts::TAU;
@@ -687,7 +687,7 @@ fn camera_follow_system(
     target_pos.z = target_pos.z.clamp(-19.4, 5.9);
 
     let snap_demo_clip = is_demo_video
-        && (capture.stage == 0 || capture.stage == 70 || capture.stage == 144);
+        && matches!(capture.stage, 0 | 1 | 70 | 71 | 144 | 145);
     if snap_demo_clip {
         cam.translation = target_pos;
         rig.current_look = desired_look;
@@ -874,6 +874,11 @@ fn capture_demo_driver_system(
             let pre = sim.world.compute_telemetry();
             let input = if cap.stage < 70 {
                 // Clip 1: Sprint at teal vault crate -> Side-Sweep Speed Vault -> Safety Roll on open concrete -> Sprint to ramp!
+                let already_rolled = sim
+                    .detector
+                    .completed_history
+                    .iter()
+                    .any(|c| c.trick == game_tricking::tricks::RecognizedTrick::ParkourRoll);
                 let do_vault = pre.obstacle_vault_ready && sim.world.vault_cooldown <= 0.0;
                 if do_vault {
                     LimbInput {
@@ -882,7 +887,7 @@ fn capture_demo_driver_system(
                         push_off: true,
                         ..Default::default()
                     }
-                } else if (!pre.feet_grounded && pre.pelvis_vel[1] < -0.5)
+                } else if (!already_rolled && !pre.feet_grounded && pre.pelvis_vel[1] < -0.5)
                     || sim.world.parkour_roll_timer > 0.0
                 {
                     LimbInput {

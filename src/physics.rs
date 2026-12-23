@@ -213,6 +213,8 @@ pub struct PhysicsTelemetry {
     pub on_ramp: bool,
     /// True during active Side-Sweep Speed Vault clearance
     pub in_speed_vault: bool,
+    /// True during active Parkour Safety Shoulder Roll
+    pub in_parkour_roll: bool,
     /// Total articulated whole-body angular momentum about the center of mass (kg*m^2/s)
     pub total_angular_momentum: [f32; 3],
 }
@@ -1064,6 +1066,9 @@ impl ParkourWorld {
         self.parkour_roll_timer = (self.parkour_roll_timer - dt).max(0.0);
         self.parkour_roll_cooldown = (self.parkour_roll_cooldown - dt).max(0.0);
         self.speed_vault_timer = (self.speed_vault_timer - dt).max(0.0);
+        if telem.feet_grounded && self.takeoff_drive.remaining <= 0.0 && self.speed_vault_timer < 0.62 {
+            self.speed_vault_timer = 0.0;
+        }
 
         let move_mag = (input.move_dir[0].powi(2) + input.move_dir[1].powi(2))
             .sqrt()
@@ -1154,7 +1159,7 @@ impl ParkourWorld {
 
         // Smooth bell-curve envelopes for Side-Sweep Speed Vault and Parkour Safety Shoulder Roll
         let speed_vault = if self.speed_vault_timer > 0.0 {
-            ((self.speed_vault_timer / 0.40) * std::f32::consts::PI).sin().clamp(0.0, 1.0)
+            ((self.speed_vault_timer / 0.76) * std::f32::consts::PI).sin().clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -1294,11 +1299,18 @@ impl ParkourWorld {
             ]
         };
 
+        let in_cartwheel_motor = self.parkour_roll_timer <= 0.0
+            && self.speed_vault_timer <= 0.0
+            && ((input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35))
+                || (telem.hands_grounded && telem.torso_up_dot < 0.45 && !input.arm_tuck));
+
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.spine) {
             let t = sph_targets(pose.spine);
-            j.data.set_motor_position(JointAxis::AngX, t[0], 950.0, 68.0);
+            let sp_stiff = if self.parkour_roll_timer > 0.0 { 2600.0 } else { 1450.0 };
+            let sp_damp = if self.parkour_roll_timer > 0.0 { 95.0 } else { 78.0 };
+            j.data.set_motor_position(JointAxis::AngX, t[0], sp_stiff, sp_damp);
             j.data.set_motor_position(JointAxis::AngY, t[1], 800.0, 62.0);
-            j.data.set_motor_position(JointAxis::AngZ, t[2], 950.0, 68.0);
+            j.data.set_motor_position(JointAxis::AngZ, t[2], sp_stiff, sp_damp);
         }
 
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.neck) {
@@ -1310,14 +1322,18 @@ impl ParkourWorld {
             j.data.set_motor_position(JointAxis::AngZ, t[2], neck_stiff, neck_damp);
         }
 
-        let (sh_stiff, sh_damp, el_stiff, el_damp) = if input.arm_tuck {
-            // Snappy athletic wrap so both arms pull rapidly & symmetrically across the chest against spin!
+        let (sh_stiff, sh_damp, el_stiff, el_damp) = if input.arm_tuck || self.parkour_roll_timer > 0.0 {
+            // Snappy athletic wrap so both arms hold tight across chest against spin/roll inertia!
             (7200.0, 130.0, 6400.0, 120.0)
-        } else if jump_prep > 0.05 || jump_launch > 0.05 || (airborne_neutral && pelvis_linvel.y > 0.8) {
-            // Crisp athletic arm backswing -> overhead launch drive during counter-movement jump
+        } else if jump_prep > 0.05
+            || jump_launch > 0.05
+            || self.speed_vault_timer > 0.0
+            || (airborne_neutral && pelvis_linvel.y > 0.8)
+        {
+            // Crisp athletic arm backswing -> overhead launch / vault push drive
             (4200.0, 96.0, 2800.0, 90.0)
         } else {
-            (1800.0, 92.0, 1650.0, 86.0)
+            (2200.0, 92.0, 1950.0, 86.0)
         };
 
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.l_shoulder) {
@@ -1340,9 +1356,21 @@ impl ParkourWorld {
         }
 
         let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) =
-            if input.arm_tuck && !telem.feet_grounded && !telem.hands_grounded {
-                // Firm leg pinch during airborne Corkscrew / Full wrap so legs stay sleekly together against spin!
-                (5200.0, 122.0, 4800.0, 4200.0, 108.0)
+            if self.parkour_roll_timer > 0.0 {
+                // Strong compact ball tuck during Parkour Safety Roll (prevents centrifugal leg flop!)
+                (6400.0, 132.0, 4800.0, 6200.0, 128.0)
+            } else if input.arm_tuck && !telem.feet_grounded && !telem.hands_grounded {
+                // Firm leg tuck during airborne Corkscrew / Full wrap so legs stay sleekly together against spin!
+                (5200.0, 122.0, 4800.0, 4400.0, 110.0)
+            } else if self.speed_vault_timer > 0.0 {
+                // Crisp tucked sideways Speed Vault knee clearance
+                (3800.0, 108.0, 3600.0, 3800.0, 106.0)
+            } else if in_cartwheel_motor {
+                // Smooth gymnastic V-split hip abduction during Cartwheel handstand
+                (2100.0, 96.0, 2800.0, 1800.0, 90.0)
+            } else if self.run_blend > 0.35 && telem.feet_grounded && self.landing_crouch < 0.15 {
+                // Responsive sprint stride & heel-kick recovery with zero lag
+                (2600.0, 96.0, 1800.0, 2600.0, 94.0)
             } else {
                 (1900.0, 96.0, 1500.0, 1600.0, 86.0)
             };
@@ -1600,9 +1628,9 @@ impl ParkourWorld {
                 } else {
                     roll_sign * 5.2
                 };
-                let launch_angvel = heading_right * 2.9
+                let launch_angvel = heading_right * 1.9
                     + Vector::y() * twist_cmd
-                    + (-heading_fwd) * (roll_sign * 7.0);
+                    + (-heading_fwd) * (roll_sign * 4.1);
                 let side_v = pelvis_linvel.dot(&heading_right) * 0.35;
                 let target_v =
                     heading_fwd * fwd_launch + heading_right * side_v + Vector::y() * launch_vy;
@@ -1628,13 +1656,15 @@ impl ParkourWorld {
             && self.foot_push_cooldown <= 0.0
         {
             let obs_rel_h = (telem.obstacle_top_y - telem.ground_y).clamp(0.35, 1.55);
-            let rise = (obs_rel_h + 0.34).clamp(0.68, 1.65);
-            let vault_vy = (2.0 * 14.5 * rise).sqrt().clamp(4.45, 6.75);
+            // Pelvis starts ~0.88m above ground; aim apex ~1.02m above obstacle top so tucked knees clear cleanly!
+            let rise = (obs_rel_h + 1.02 - 0.88).clamp(0.70, 1.62);
+            let vault_vy = (2.0 * 14.5 * rise).sqrt().clamp(4.50, 6.85);
             let vault_fwd = if obs_rel_h < 0.72 {
-                // Sleek low-arc Rooftops & Alleys speed-vault over waist-high steel rails!
-                4.5 + (telem.speed_horiz * 0.20).min(1.1)
+                // Sleek low-arc speed-vault over waist-high steel rails!
+                4.95 + (telem.speed_horiz * 0.22).min(1.1)
             } else {
-                3.6 + (telem.speed_horiz * 0.22).min(1.1)
+                // Clean upright-sideways Speed Vault clearing the crate without clipping the front rim!
+                4.55 + (telem.speed_horiz * 0.22).min(1.1)
             };
             let target_v = heading_fwd * vault_fwd + Vector::y() * vault_vy;
             self.takeoff_drive = TakeoffDrive {
@@ -1644,9 +1674,25 @@ impl ParkourWorld {
                 drive_angvel: false,
             };
             self.step_vaulted = true;
-            self.speed_vault_timer = 0.38;
+            self.speed_vault_timer = 0.76;
             self.vault_cooldown = 0.55;
             self.foot_push_cooldown = 0.50;
+        }
+
+        // Maintain crisp upright-sideways Speed Vault posture (hand pushing off obstacle, hips swept sideways,
+        // never face-planting horizontally over the crate!)
+        if self.speed_vault_timer > 0.0 && self.takeoff_drive.remaining <= 0.0 && self.parkour_roll_timer <= 0.0 {
+            let sv = ((self.speed_vault_timer / 0.76) * std::f32::consts::PI)
+                .sin()
+                .clamp(0.0, 1.0);
+            let vault_up = (Vector::y() - heading_right * (0.34 * sv) + heading_fwd * (0.14 * sv))
+                .normalize();
+            let local_up = pelvis_iso.rotation * Vector::y();
+            let p_tq = local_up.cross(&vault_up) * 260.0 - pelvis_angvel * 24.0;
+            let torso_angvel = *self.rigid_body_set[torso_h].angvel();
+            let t_tq = torso_up_w.cross(&vault_up) * 220.0 - torso_angvel * 22.0;
+            self.rigid_body_set[pelvis_h].add_torque(p_tq, true);
+            self.rigid_body_set[torso_h].add_torque(t_tq, true);
         }
 
         // 4c. Parkour Safety Shoulder Roll Momentum Flow (wall-safe 360-deg diagonal roll -> upright sprint!)
@@ -2739,6 +2785,7 @@ impl ParkourWorld {
             just_landed_speed: self.step_landed_speed,
             on_ramp,
             in_speed_vault: self.speed_vault_timer > 0.0,
+            in_parkour_roll: self.parkour_roll_timer > 0.0,
             total_angular_momentum: [l_com.x, l_com.y, l_com.z],
         }
     }

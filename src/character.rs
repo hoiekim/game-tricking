@@ -551,17 +551,21 @@ pub fn sync_character_visuals(
             return (fq, tq);
         }
 
-        // Grounded: real 3-phase human gait (Heel-strike dorsiflexion -> Flat stance -> Explosive toe-off!)
-        let s = phase.sin(); // +1 = forward swing / heel strike, -1 = trailing push-off
-        let c = phase.cos();
-        // Heel-strike lift (+0.26 rad toes up) vs trailing explosive toe-off (-0.42 rad plantarflexion)
-        let gait_ankle = if s >= 0.0 {
-            s * (0.22 * walk_f + 0.08 * sprint_f) + c.max(0.0) * 0.08 * walk_f
+        // Grounded: true 4-phase human gait (Swing recovery -> Heel-strike -> Flat mid-stance -> Toe-off!)
+        let s = phase.sin(); // +1 = front foot strike, -1 = trailing toe-off
+        let c = phase.cos(); // +1 = forward swing recovery (heel high), -1 = mid-stance weight bearing
+        let gait_ankle = if c > 0.25 {
+            // Forward swing recovery: relaxed athletic ankle clearing floor cleanly
+            -0.14 * walk_f * c
+        } else if s >= 0.0 {
+            // Approaching heel/midfoot strike: crisp dorsiflexion (+0.20 rad)
+            s * (0.20 * walk_f + 0.08 * sprint_f)
         } else {
+            // Stance push-off into explosive toe-off plantarflexion (-0.44 rad)
             s * (0.34 * walk_f + 0.16 * sprint_f)
         };
-        // Toe peels cleanly against concrete during trailing push-off (counter-bends upward +0.40 rad!)
-        let gait_toe = (-s).max(0.0) * (0.32 * walk_f + 0.18 * sprint_f);
+        // Toe peels cleanly against concrete during trailing push-off (counter-bends upward +0.46 rad!)
+        let gait_toe = (-s).max(0.0) * (0.30 * walk_f + 0.18 * sprint_f);
 
         // Landing shock absorption, counter-movement & grounded tuck: dorsiflex ankles so sneakers stay flat!
         let crouch_eff = crouch.max(world.ground_tuck.clamp(0.0, 1.0));
@@ -779,10 +783,10 @@ pub fn update_motion_trails(
     let lf = Vec3::from_array(telem.left_foot_pos);
     let rf = Vec3::from_array(telem.right_foot_pos);
 
-    let fast_flow = detector.is_mid_trick() || telem.speed_horiz > 4.4 || !telem.feet_grounded;
+    let fast_flow = detector.is_mid_trick() || telem.speed_horiz > 4.6 || !telem.feet_grounded;
     if fast_flow {
         assets.timer += dt;
-        let interval = if detector.is_mid_trick() { 0.011 } else { 0.022 };
+        let interval = if detector.is_mid_trick() { 0.014 } else { 0.028 };
         if assets.timer >= interval {
             assets.timer = 0.0;
             let (hand_mat, foot_mat, thickness, life) = if detector.is_mid_trick() {
@@ -791,10 +795,10 @@ pub fn update_motion_trails(
                 } else {
                     assets.warm_mat.clone()
                 };
-                (hm, assets.coral_mat.clone(), 0.92_f32, 0.42_f32)
+                (hm, assets.coral_mat.clone(), 0.52_f32, 0.28_f32)
             } else {
-                // Sleek crisp white-mist wind ribbons trailing feet & wrists on fast sprints & vaults!
-                (assets.dust_mat.clone(), assets.dust_mat.clone(), 0.58_f32, 0.24_f32)
+                // Sleek thin mist wind ribbons trailing wrists & sneakers during sprints & vaults
+                (assets.dust_mat.clone(), assets.dust_mat.clone(), 0.34_f32, 0.16_f32)
             };
             let pairs = [
                 (lh, assets.prev_l_hand, hand_mat.clone(), life),

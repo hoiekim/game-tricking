@@ -275,31 +275,43 @@ impl TrickDetector {
 
         // Motion-based detection:
         // 1. Weight-bearing hand-plant on floor or obstacle top (cartwheel / cart-full entry).
-        //    Excludes upright wall-bracing so running into a wall doesn't falsely trigger slow-mo.
+        //    Excludes upright wall-bracing, Speed Vaults, and Parkour Safety Rolls so fluid traversal stays 1.0x!
         let hand_plant_motion = telem.hands_grounded
             && !telem.wall_contact
+            && !telem.in_speed_vault
+            && !telem.in_parkour_roll
+            && !self.had_vault
             && telem.torso_up_dot < 0.72;
 
         // 2. Airborne acrobatic state (off feet + inverted/tilted or genuine airborne rotational momentum or already in trick).
-        //    Plain Speed Vaults stay 100% full-speed so obstacle traversal feels snappy & explosive!
+        //    Plain Speed Vaults & Parkour Safety Rolls stay 100% full-speed so obstacle traversal feels snappy & explosive!
         let l_com = telem.total_angular_momentum;
         let l_com_mag = (l_com[0] * l_com[0] + l_com[1] * l_com[1] + l_com[2] * l_com[2]).sqrt();
         let airborne = !telem.feet_grounded && !telem.hands_grounded;
         let in_plain_vault =
-            telem.in_speed_vault || (self.had_vault && l_com_mag < 12.0 && telem.torso_up_dot > 0.15);
+            telem.in_speed_vault || (self.had_vault && l_com_mag < 14.0 && telem.torso_up_dot > 0.20);
+        // Holding Bend (I) without hands-down while descending from a plain jump to prepare a Safety Roll
+        // should NOT trigger false slow-mo before touchdown!
+        let preparing_roll = input.torso_pitch > 0.35
+            && input.arm_raise >= -0.25
+            && l_com_mag < 7.5
+            && telem.torso_up_dot > 0.30
+            && self.flip_deg < 45.0;
         let acrobatic_air = airborne
             && !in_plain_vault
-            && (telem.torso_up_dot < 0.60
-                || (telem.angular_speed > 2.6 && l_com_mag > 5.5)
-                || self.flip_deg > 40.0
-                || self.twist_deg > 45.0
+            && !telem.in_parkour_roll
+            && !preparing_roll
+            && (telem.torso_up_dot < 0.52
+                || (telem.angular_speed > 3.4 && l_com_mag > 8.0)
+                || self.flip_deg > 48.0
+                || self.twist_deg > 48.0
                 || self.had_hand_plant);
 
         // 3. Running / standing normally: upright, feet on ground, no hands on ground, low spin
         let upright_grounded = telem.feet_grounded
             && !telem.hands_grounded
-            && telem.torso_up_dot > 0.62
-            && telem.angular_speed < 3.0;
+            && telem.torso_up_dot > 0.58
+            && telem.angular_speed < 3.4;
 
         match self.phase {
             TrickPhase::Normal => {
@@ -343,8 +355,8 @@ impl TrickDetector {
 
                 if upright_grounded {
                     self.grounded_settle_time += sim_dt;
-                    // Snappy landing exit (0.04s) so sneakers hit concrete at full explosive momentum!
-                    if self.grounded_settle_time >= 0.04 {
+                    // Instant crisp touchdown snap-back so sneakers hit concrete at explosive 1.0x speed!
+                    if self.grounded_settle_time >= 0.015 {
                         self.finish_trick(telem);
                     }
                 } else {
@@ -363,7 +375,7 @@ impl TrickDetector {
         } else {
             1.0
         };
-        let blend_rate = if self.is_mid_trick() { 13.0 } else { 24.0 };
+        let blend_rate = if self.is_mid_trick() { 13.0 } else { 34.0 };
         let blend = (real_dt * blend_rate).clamp(0.0, 1.0);
         self.time_scale += (target_scale - self.time_scale) * blend;
     }
