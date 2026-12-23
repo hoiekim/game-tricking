@@ -398,7 +398,13 @@ pub struct ParkourWorld {
     /// Total external support force (x, y, z in N) applied to pelvis + torso by grounded
     /// locomotion support during the last substep. Zero when no support was applied.
     pub ground_assist_force: [f32; 3],
+    /// Mocap reference gait cycle the legs and arms track while running (issue #1). `None` keeps
+    /// the procedural sine gait.
+    pub run_reference: Option<crate::mocap_reference::RunCycle>,
 }
+
+/// Hip-joint-to-foot length of the ragdoll leg (m), used to scale mocap stride length.
+pub const RAGDOLL_LEG_LENGTH: f32 = 0.87;
 
 impl ParkourWorld {
     pub fn new() -> Self {
@@ -499,6 +505,8 @@ impl ParkourWorld {
             air_conserved_omega_mag: 0.0,
             air_inertia_factor: 1.0,
             ground_assist_force: [0.0; 3],
+            run_reference: crate::mocap_reference::NEUTRAL_RUN_CSV
+                .and_then(|csv| crate::mocap_reference::RunCycle::parse(csv).ok()),
         }
     }
 
@@ -1142,7 +1150,14 @@ impl ParkourWorld {
         };
         if wants_run && effective_run_mag > 0.08 {
             self.run_blend = (self.run_blend + dt * 5.0 * effective_run_mag).min(effective_run_mag);
-            let cadence = (3.0 + telem.speed_horiz * 1.32).clamp(3.2, 11.2);
+            let cadence = match &self.run_reference {
+                // Advance the reference cycle by distance travelled, so steps match the ground.
+                Some(r) => {
+                    let v = telem.speed_horiz.max(1.2 * effective_run_mag);
+                    std::f32::consts::TAU * v / r.stride_length_at(v, RAGDOLL_LEG_LENGTH)
+                }
+                None => (3.0 + telem.speed_horiz * 1.32).clamp(3.2, 11.2),
+            };
             self.gait_phase = (self.gait_phase + dt * cadence) % (std::f32::consts::TAU);
         } else {
             self.run_blend = (self.run_blend - dt * 6.5).max(0.0);
@@ -1248,6 +1263,9 @@ impl ParkourWorld {
             speed_vault,
             parkour_roll,
             ground_tuck: self.ground_tuck,
+            reference: self.run_reference.as_ref().map(|r| {
+                r.sample(crate::mocap_reference::cycle_phase_from_gait(self.gait_phase))
+            }),
         };
 
         // Compute Subconscious + Conscious blended joint targets (all clamped to AnatomicalJointLimits)

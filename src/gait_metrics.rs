@@ -267,10 +267,22 @@ pub struct SimRecording {
 /// Runs the ragdoll straight ahead on an empty floor with `move_dir = [0, move_mag]` and records
 /// every 1/60 s frame after `warmup_s` seconds, for `seconds` seconds.
 pub fn record_steady_run(move_mag: f32, warmup_s: f32, seconds: f32) -> SimRecording {
-    use crate::physics::{LimbInput, ParkourWorld};
+    let world =
+        crate::physics::ParkourWorld::new_runway_at(rapier3d::na::Vector3::new(0.0, 0.94, 0.0));
+    record_steady_run_in(world, move_mag, warmup_s, seconds)
+}
+
+/// Same as [`record_steady_run`] but in a world you set up (for example with a different
+/// `run_reference`). The world should be a runway (`ParkourWorld::new_runway_at`).
+pub fn record_steady_run_in(
+    mut world: crate::physics::ParkourWorld,
+    move_mag: f32,
+    warmup_s: f32,
+    seconds: f32,
+) -> SimRecording {
+    use crate::physics::LimbInput;
 
     const DT: f32 = 1.0 / 60.0;
-    let mut world = ParkourWorld::new_runway_at(rapier3d::na::Vector3::new(0.0, 0.94, 0.0));
     let body_weight = world.rig_mass() * world.gravity.norm();
     let input = LimbInput {
         move_dir: [0.0, move_mag],
@@ -345,6 +357,34 @@ impl SimRecording {
             .sum::<f32>()
             / (2.0 * n)
     }
+}
+
+/// Reads a `*_track.csv` written by `scripts/bake_mocap_run.py` (foot heights already relative
+/// to the floor) into gait frames, so a mocap clip can be scored with [`analyze`].
+pub fn parse_track_csv(csv: &str) -> Result<Vec<GaitFrame>, String> {
+    let mut frames = Vec::new();
+    for (n, line) in csv.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('t') {
+            continue;
+        }
+        let v: Vec<f32> = line
+            .split(',')
+            .map(|x| x.trim().parse::<f32>())
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("line {}: {e}", n + 1))?;
+        if v.len() < 10 {
+            return Err(format!("line {}: expected at least 10 fields", n + 1));
+        }
+        frames.push(GaitFrame {
+            t: v[0],
+            foot_pos: [[v[1], v[2], v[3]], [v[4], v[5], v[6]]],
+            ground_y: [0.0; 2],
+            pelvis_pos: [v[7], v[8], v[9]],
+            assist_force: [0.0; 3],
+        });
+    }
+    Ok(frames)
 }
 
 #[cfg(test)]

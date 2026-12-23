@@ -232,6 +232,9 @@ pub struct PoseContext {
     pub parkour_roll: f32,
     /// Smoothly blended grounded tuck / crouch intensity `[0.0, 1.0]` when holding Shift on the ground
     pub ground_tuck: f32,
+    /// Mocap reference joint targets at the current gait phase (issue #1). When present, the
+    /// locomotion part of the leg and arm targets follows it instead of the sine gait.
+    pub reference: Option<crate::mocap_reference::RefPose>,
 }
 
 impl Default for PoseContext {
@@ -255,6 +258,7 @@ impl Default for PoseContext {
             speed_vault: 0.0,
             parkour_roll: 0.0,
             ground_tuck: 0.0,
+            reference: None,
         }
     }
 }
@@ -414,6 +418,20 @@ pub fn compute_coordinated_pose(
         0.24 * idle_w + (0.36 * walk_f + 0.88 * sprint_f + 0.34 * sprint_f * l_arm_s.max(0.0));
     let mut sub_r_el_x =
         0.20 * idle_w + (0.36 * walk_f + 0.88 * sprint_f + 0.34 * sprint_f * r_arm_s.max(0.0));
+
+    // Mocap reference: arms follow the recorded run in proportion to locomotion intensity.
+    if let Some(r) = ctx.reference {
+        let w = walk_f;
+        let mix = |a: f32, b: f32| a * (1.0 - w) + b * w;
+        sub_l_sh_x = mix(sub_l_sh_x, r.l_shoulder[0]);
+        sub_l_sh_y = mix(sub_l_sh_y, r.l_shoulder[1]);
+        sub_l_sh_z = mix(sub_l_sh_z, r.l_shoulder[2]);
+        sub_r_sh_x = mix(sub_r_sh_x, r.r_shoulder[0]);
+        sub_r_sh_y = mix(sub_r_sh_y, r.r_shoulder[1]);
+        sub_r_sh_z = mix(sub_r_sh_z, r.r_shoulder[2]);
+        sub_l_el_x = mix(sub_l_el_x, r.l_elbow_x);
+        sub_r_el_x = mix(sub_r_el_x, r.r_elbow_x);
+    }
 
     // Landing cushion & braking: spread arms forward/outward for athletic balance
     if crouch > 0.02 || brake > 0.05 {
@@ -618,6 +636,20 @@ pub fn compute_coordinated_pose(
     let (mut sub_r_hip_x, mut sub_r_knee_x) = leg_stride(r_leg_phase, 0.02, -0.07);
     let mut sub_l_hip_z = -0.05 + stride_sin * 0.03 * walk_f;
     let mut sub_r_hip_z = 0.05 + stride_sin * 0.03 * walk_f;
+    let (mut sub_l_hip_y, mut sub_r_hip_y) = (0.0_f32, 0.0_f32);
+    // Mocap reference: legs follow the recorded run in proportion to locomotion intensity.
+    if let Some(r) = ctx.reference {
+        let w = walk_f;
+        let mix = |a: f32, b: f32| a * (1.0 - w) + b * w;
+        sub_l_hip_x = mix(sub_l_hip_x, r.l_hip[0]);
+        sub_l_hip_y = r.l_hip[1] * w;
+        sub_l_hip_z = mix(sub_l_hip_z, r.l_hip[2]);
+        sub_l_knee_x = mix(sub_l_knee_x, r.l_knee_x);
+        sub_r_hip_x = mix(sub_r_hip_x, r.r_hip[0]);
+        sub_r_hip_y = r.r_hip[1] * w;
+        sub_r_hip_z = mix(sub_r_hip_z, r.r_hip[2]);
+        sub_r_knee_x = mix(sub_r_knee_x, r.r_knee_x);
+    }
 
     // Wall-bracing staggered stance when planted against a wall (stops running in place!)
     if brace > 0.25 && rb < 0.25 {
@@ -750,6 +782,11 @@ pub fn compute_coordinated_pose(
         (sub_r_hip_x, sub_r_hip_z, sub_r_knee_x)
     };
 
+    // Hip twist (about the thigh) only comes from the mocap reference during plain locomotion.
+    let plain_gait =
+        (1.0 - crouch) * (1.0 - jprep) * (1.0 - svault) * (1.0 - proll) * (1.0 - gtuck);
+    let l_hip_y = clamp_limit(sub_l_hip_y * plain_gait * (1.0 - l_leg_demand), limits.l_hip_y);
+    let r_hip_y = clamp_limit(sub_r_hip_y * plain_gait * (1.0 - r_leg_demand), limits.r_hip_y);
     let l_hip_x = clamp_limit(
         SubconsciousWeights::blend_angle(weights.legs, sub_l_hip_x, con_l_hip_x, l_leg_demand, 0.96),
         limits.l_hip_x,
@@ -815,9 +852,9 @@ pub fn compute_coordinated_pose(
         l_elbow_x: l_el_x,
         r_shoulder: [r_sh_x, r_sh_y, r_sh_z],
         r_elbow_x: r_el_x,
-        l_hip: [l_hip_x, 0.0, l_hip_z],
+        l_hip: [l_hip_x, l_hip_y, l_hip_z],
         l_knee_x,
-        r_hip: [r_hip_x, 0.0, r_hip_z],
+        r_hip: [r_hip_x, r_hip_y, r_hip_z],
         r_knee_x,
         target_pelvis_height,
         target_torso_up,
