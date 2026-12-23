@@ -411,6 +411,16 @@ pub struct ParkourWorld {
     pub foot_lock: crate::foot_lock::FootLockSolver,
     /// Turns visual foot locking on or off.
     pub foot_lock_enabled: bool,
+    /// How strongly the subconscious holds each body part to its pose targets over physics
+    /// (`crate::posture`). Updated every `step`.
+    pub posture_authority: crate::posture::PostureAuthority,
+    /// Upper bound `[0, 1]` on how familiar the current motion counts as. Systems that hand the
+    /// body to physics (a stumble or a fall) lower it each step they need; it resets to 1 after
+    /// every `step`.
+    pub familiar_motion_cap: f32,
+    /// Seconds the visual foot planner keeps running after the body last counted as settled
+    /// running.
+    pub foot_lock_grace: f32,
 }
 
 /// Knobs for how much of grounded running the legs do versus external support forces (issue #1).
@@ -549,6 +559,9 @@ impl ParkourWorld {
             steady_run_time: 0.0,
             foot_lock: crate::foot_lock::FootLockSolver::default(),
             foot_lock_enabled: true,
+            posture_authority: crate::posture::PostureAuthority::default(),
+            familiar_motion_cap: 1.0,
+            foot_lock_grace: 0.0,
         }
     }
 
@@ -1080,6 +1093,7 @@ impl ParkourWorld {
         }
 
         self.update_foot_lock(clamped_dt, prev_gait_phase);
+        self.familiar_motion_cap = 1.0;
         self.compute_telemetry()
     }
 
@@ -1382,6 +1396,42 @@ impl ParkourWorld {
         };
         self.prev_pose = Some(pose);
 
+        // Familiar motion (standing, walking, jogging on the ground with no trick, vault, roll,
+        // jump or landing under way) is placed by the subconscious rather than left to physics.
+        // The flight phase of a settled run is as familiar as its stance.
+        let run_flight = !telem.feet_grounded && self.foot_lock_grace > 0.0 && self.run_blend > 0.15;
+        let familiar = if (telem.feet_grounded || run_flight)
+            && !telem.hands_grounded
+            && (!airborne_neutral || run_flight)
+            && !in_trick_pose
+            && !input.arm_tuck
+            && !input.kick_left
+            && !input.kick_right
+            && !input.push_off
+        {
+            (1.0 - jump_prep)
+                * (1.0 - jump_launch)
+                * (1.0 - speed_vault)
+                * (1.0 - parkour_roll)
+                * (1.0 - self.ground_tuck.clamp(0.0, 1.0))
+                * (1.0 - 0.6 * self.landing_crouch.clamp(0.0, 1.0))
+                * (1.0 - input.torso_pitch.abs().min(1.0))
+                * (1.0 - input.torso_roll.abs().min(1.0))
+                * (1.0 - input.arm_raise.abs().min(1.0))
+        } else {
+            0.0
+        };
+        let familiar = familiar.min(self.familiar_motion_cap.clamp(0.0, 1.0));
+        let arm_yield = (pose.active_subconscious_arms / self.subconscious.arms.max(1e-3)).clamp(0.0, 1.0);
+        self.posture_authority.step(dt, familiar, [arm_yield, arm_yield]);
+        let auth = self.posture_authority;
+        // Stiffer motors only at walking and jogging speeds for now: at a run or sprint the
+        // stiffer arms and spine bounce the supported body off the floor. The rendered body
+        // follows the targets at every speed.
+        let motor_fade =
+            ((4.0 - telem.speed_horiz) / 1.5).clamp(0.0, 1.0) * auth.motor_share();
+        let gain = |a: f32| crate::posture::PostureAuthority::motor_gain(a * motor_fade);
+
         // 1. Apply critically-damped implicit PD joint motors.
         // Rapier 0.22 SphericalJoint angular motors compare `2.0 * asin(q_rel.imag()[axis])` against
         // `target_pos`. Converting our Euler pose target through `q_target = from_euler_angles(...)`
@@ -1408,8 +1458,9 @@ impl ParkourWorld {
 
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.spine) {
             let t = sph_targets(pose.spine);
-            let sp_stiff = if self.parkour_roll_timer > 0.0 { 2600.0 } else { 1450.0 };
-            let sp_damp = if self.parkour_roll_timer > 0.0 { 95.0 } else { 78.0 };
+            let g = gain(auth.torso);
+            let sp_stiff = if self.parkour_roll_timer > 0.0 { 2600.0 } else { 1450.0 * g };
+            let sp_damp = if self.parkour_roll_timer > 0.0 { 95.0 } else { 78.0 * g.sqrt() };
             j.data.set_motor_position(JointAxis::AngX, t[0], sp_stiff, sp_damp);
             j.data.set_motor_position(JointAxis::AngY, t[1], 800.0, 62.0);
             j.data.set_motor_position(JointAxis::AngZ, t[2], sp_stiff, sp_damp);
@@ -1417,8 +1468,9 @@ impl ParkourWorld {
 
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.neck) {
             let t = sph_targets(pose.neck);
-            let neck_stiff = 260.0 + 520.0 * self.subconscious.head;
-            let neck_damp = 36.0 + 30.0 * self.subconscious.head;
+            let g = gain(auth.head);
+            let neck_stiff = (260.0 + 520.0 * self.subconscious.head) * g;
+            let neck_damp = (36.0 + 30.0 * self.subconscious.head) * g.sqrt();
             j.data.set_motor_position(JointAxis::AngX, t[0], neck_stiff, neck_damp);
             j.data.set_motor_position(JointAxis::AngY, t[1], 750.0, 58.0);
             j.data.set_motor_position(JointAxis::AngZ, t[2], neck_stiff, neck_damp);
@@ -1438,6 +1490,11 @@ impl ParkourWorld {
             (2200.0, 92.0, 1950.0, 86.0)
         };
 
+        // Familiar motion stiffens the arm motors (both arms share one conscious yield).
+        let (sh_stiff, sh_damp, el_stiff, el_damp) = {
+            let g = gain(auth.arms[0].min(auth.arms[1]));
+            (sh_stiff * g, sh_damp * g.sqrt(), el_stiff * g, el_damp * g.sqrt())
+        };
         let torso_rot_inv = self.rigid_body_set[torso_h].rotation().inverse();
         let apply_shoulder = |joint_h: ImpulseJointHandle,
                               uarm_h: RigidBodyHandle,
@@ -1516,6 +1573,9 @@ impl ParkourWorld {
                 (1900.0, 96.0, 1500.0, 1600.0, 86.0)
             };
 
+        // Leg motors keep their own gains: stiffer legs make the supported body bounce off the
+        // floor at speed. The rendered legs follow the targets instead (posture authority and
+        // visual foot planting in `character.rs`).
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.l_hip) {
             let t = sph_targets(pose.l_hip);
             j.data.set_motor_position(JointAxis::AngX, t[0], hip_stiff, hip_damp);
@@ -2891,9 +2951,26 @@ impl ParkourWorld {
         }
         let telem = self.compute_telemetry();
         let dphi = (self.gait_phase - prev_gait_phase).rem_euclid(std::f32::consts::TAU);
+        // A settled run keeps its planted feet through brief bounces of the supported body off
+        // the floor (up to `FOOT_LOCK_GRACE` s), but not through jumps, rolls or vaults.
+        const FOOT_LOCK_GRACE: f32 = 0.3;
+        let settled = self.steady_run_time > 0.15 && self.run_blend > 0.15 && telem.feet_grounded;
+        let interrupted = self.takeoff_drive.remaining > 0.0
+            || self.jump_prep_timer > 0.0
+            || self.parkour_roll_timer > 0.0
+            || self.speed_vault_timer > 0.0
+            || self.run_blend <= 0.15;
+        self.foot_lock_grace = if settled {
+            FOOT_LOCK_GRACE
+        } else if interrupted {
+            0.0
+        } else {
+            (self.foot_lock_grace - dt).max(0.0)
+        };
+        let running = settled || self.foot_lock_grace > 0.0;
         let cycle_rate = if dt > 0.0 { dphi / std::f32::consts::TAU / dt } else { 0.0 };
         let body = crate::foot_lock::BodyInput {
-            running: self.steady_run_time > 0.15 && self.run_blend > 0.15 && telem.feet_grounded,
+            running,
             cycle_phase: crate::mocap_reference::cycle_phase_from_gait(self.gait_phase),
             cycle_rate,
             velocity: [telem.pelvis_vel[0], 0.0, telem.pelvis_vel[2]],

@@ -459,16 +459,52 @@ pub fn sync_character_visuals(
     let pelvis_phys_pos = Vec3::from_array(pelvis_pose.translation);
 
     let q_pelvis = phys_quat(world, BodyPart::Pelvis);
-    let q_torso = phys_quat(world, BodyPart::Torso);
-    let q_head = phys_quat(world, BodyPart::Head);
-    let q_luarm = phys_quat(world, BodyPart::LeftUpperArm);
-    let q_lfarm = phys_quat(world, BodyPart::LeftForearm);
-    let q_ruarm = phys_quat(world, BodyPart::RightUpperArm);
-    let q_rfarm = phys_quat(world, BodyPart::RightForearm);
-    let mut q_lthigh = phys_quat(world, BodyPart::LeftThigh);
-    let mut q_lshin = phys_quat(world, BodyPart::LeftShin);
-    let mut q_rthigh = phys_quat(world, BodyPart::RightThigh);
-    let mut q_rshin = phys_quat(world, BodyPart::RightShin);
+    let p_torso = phys_quat(world, BodyPart::Torso);
+    let p_head = phys_quat(world, BodyPart::Head);
+    let p_luarm = phys_quat(world, BodyPart::LeftUpperArm);
+    let p_lfarm = phys_quat(world, BodyPart::LeftForearm);
+    let p_ruarm = phys_quat(world, BodyPart::RightUpperArm);
+    let p_rfarm = phys_quat(world, BodyPart::RightForearm);
+    let p_lthigh = phys_quat(world, BodyPart::LeftThigh);
+    let p_lshin = phys_quat(world, BodyPart::LeftShin);
+    let p_rthigh = phys_quat(world, BodyPart::RightThigh);
+    let p_rshin = phys_quat(world, BodyPart::RightShin);
+
+    // Subconscious posture authority (`crate::posture`): during familiar motion each bone moves
+    // from its simulated orientation toward its pose target relative to its (already blended)
+    // parent, so the subconscious places the limbs instead of physics swinging them.
+    let auth = world.posture_authority;
+    let (q_torso, q_head, q_luarm, q_lfarm, q_ruarm, q_rfarm, mut q_lthigh, mut q_lshin, mut q_rthigh, mut q_rshin) =
+        match world.prev_pose {
+            Some(pose) => {
+                let jq = |e: [f32; 3]| {
+                    let r = crate::posture::joint_rotation(e);
+                    Quat::from_xyzw(r[0], r[1], r[2], r[3])
+                };
+                let follow = |parent_phys: Quat, parent: Quat, child_phys: Quat, target: Quat, a: f32| {
+                    let rel = (parent_phys.inverse() * child_phys).normalize();
+                    (parent * rel.slerp(target, a.clamp(0.0, 1.0))).normalize()
+                };
+                let torso = follow(q_pelvis, q_pelvis, p_torso, jq(pose.spine), auth.torso);
+                let head = follow(p_torso, torso, p_head, jq(pose.neck), auth.head);
+                let luarm = follow(p_torso, torso, p_luarm, jq(pose.l_shoulder), auth.arms[0]);
+                let lfarm =
+                    follow(p_luarm, luarm, p_lfarm, Quat::from_rotation_x(pose.l_elbow_x), auth.arms[0]);
+                let ruarm = follow(p_torso, torso, p_ruarm, jq(pose.r_shoulder), auth.arms[1]);
+                let rfarm =
+                    follow(p_ruarm, ruarm, p_rfarm, Quat::from_rotation_x(pose.r_elbow_x), auth.arms[1]);
+                let lthigh = follow(q_pelvis, q_pelvis, p_lthigh, jq(pose.l_hip), auth.legs[0]);
+                let lshin =
+                    follow(p_lthigh, lthigh, p_lshin, Quat::from_rotation_x(pose.l_knee_x), auth.legs[0]);
+                let rthigh = follow(q_pelvis, q_pelvis, p_rthigh, jq(pose.r_hip), auth.legs[1]);
+                let rshin =
+                    follow(p_rthigh, rthigh, p_rshin, Quat::from_rotation_x(pose.r_knee_x), auth.legs[1]);
+                (torso, head, luarm, lfarm, ruarm, rfarm, lthigh, lshin, rthigh, rshin)
+            }
+            None => (
+                p_torso, p_head, p_luarm, p_lfarm, p_ruarm, p_rfarm, p_lthigh, p_lshin, p_rthigh, p_rshin,
+            ),
+        };
 
     // Visual foot planting (issue #1): bend the rendered legs so planted feet stay put on the
     // floor while running, from the plan the simulation step computed. Rotate each leg bone by
@@ -487,8 +523,20 @@ pub fn sync_character_visuals(
         if sv.weight <= 0.0 && world.foot_lock.pelvis_drop <= 0.0 {
             continue;
         }
-        let thigh_fix = arc(sub3(sv.phys_knee, sv.phys_hip), sub3(sv.knee, sv.hip));
-        let shin_fix = arc(sub3(sv.phys_ankle, sv.phys_knee), sub3(sv.ankle, sv.knee));
+        // Bone directions as rendered so far: the simulated directions carried through the
+        // posture blend above.
+        let (pt, ps, rt, rs) = if k == 0 {
+            (p_lthigh, p_lshin, q_lthigh, q_lshin)
+        } else {
+            (p_rthigh, p_rshin, q_rthigh, q_rshin)
+        };
+        let carry = |phys: Quat, rendered: Quat, d: [f32; 3]| {
+            (rendered * (phys.inverse() * Vec3::from_array(d))).to_array()
+        };
+        let thigh_dir = carry(pt, rt, sub3(sv.phys_knee, sv.phys_hip));
+        let shin_dir = carry(ps, rs, sub3(sv.phys_ankle, sv.phys_knee));
+        let thigh_fix = arc(thigh_dir, sub3(sv.knee, sv.hip));
+        let shin_fix = arc(shin_dir, sub3(sv.ankle, sv.knee));
         if k == 0 {
             q_lthigh = (thigh_fix * q_lthigh).normalize();
             q_lshin = (shin_fix * q_lshin).normalize();
