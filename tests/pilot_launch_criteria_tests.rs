@@ -443,7 +443,8 @@ fn pilot_p11_and_p13_organic_xp_progression_combo_chain_and_style_grading() {
 #[test]
 fn pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault() {
     // Parkour Safety Shoulder Roll: sprint forward (W), jump (Space), and hold Bend (I) into landing!
-    let mut world = ParkourWorld::new();
+    // Spawn on the open center lane (z = +4.5 -> 16.8m clear runway before the back plinth at z = -12.3).
+    let mut world = ParkourWorld::new_at(vector![0.0, 0.94, 4.5]);
     let mut detector = TrickDetector::with_progression(50.0);
     let mut rolled = false;
     let mut roll_max_fwd = 0.0_f32;
@@ -463,10 +464,10 @@ fn pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault() {
                 push_off: true,
                 ..Default::default()
             }
-        } else if (!pre.feet_grounded && pre.pelvis_vel[1] < -0.5)
+        } else if (!rolled && !pre.feet_grounded && pre.pelvis_vel[1] < -0.5)
             || (rolled && world.parkour_roll_timer > 0.0)
         {
-            // Hold Bend Forward (I) during descent & landing to flow smoothly into Parkour Safety Roll!
+            // Hold Bend Forward (I) during descent & roll to flow smoothly into Parkour Safety Roll, then release to sprint out!
             LimbInput {
                 move_dir: [0.0, 1.0],
                 torso_pitch: 0.9,

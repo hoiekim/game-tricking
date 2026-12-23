@@ -379,6 +379,8 @@ pub struct ParkourWorld {
     pub step_landed_speed: f32,
     /// Active Parkour Safety Shoulder Roll timer (seconds remaining)
     pub parkour_roll_timer: f32,
+    /// Cooldown preventing involuntary back-to-back safety rolls from brief post-roll stride hops
+    pub parkour_roll_cooldown: f32,
     /// Active Side-Sweep Speed Vault shaping timer (seconds remaining)
     pub speed_vault_timer: f32,
     /// Smoothly blended grounded tuck / crouch intensity `[0..1]` when holding Shift on the ground
@@ -464,6 +466,7 @@ impl ParkourWorld {
             step_wall_kicked: false,
             step_landed_speed: 0.0,
             parkour_roll_timer: 0.0,
+            parkour_roll_cooldown: 0.0,
             speed_vault_timer: 0.0,
             ground_tuck: 0.0,
             air_momentum_latched: false,
@@ -1034,8 +1037,10 @@ impl ParkourWorld {
                 && !wants_hand_plant
                 && telem.torso_up_dot > 0.10
                 && self.parkour_roll_timer <= 0.0
+                && self.parkour_roll_cooldown <= 0.0
             {
                 self.parkour_roll_timer = 0.52;
+                self.parkour_roll_cooldown = 0.95;
                 self.landing_crouch = 0.0;
                 self.momentum.bend_fwd_energy = 0.0;
                 self.step_rolled = true;
@@ -1047,14 +1052,17 @@ impl ParkourWorld {
             && telem.speed_horiz > 2.5
             && telem.torso_up_dot > 0.15
             && self.parkour_roll_timer <= 0.0
+            && self.parkour_roll_cooldown <= 0.0
         {
             self.parkour_roll_timer = 0.52;
+            self.parkour_roll_cooldown = 0.95;
             self.landing_crouch = 0.0;
             self.momentum.bend_fwd_energy = 0.0;
             self.step_rolled = true;
         }
         self.landing_crouch = (self.landing_crouch - dt * 3.1).max(0.0);
         self.parkour_roll_timer = (self.parkour_roll_timer - dt).max(0.0);
+        self.parkour_roll_cooldown = (self.parkour_roll_cooldown - dt).max(0.0);
         self.speed_vault_timer = (self.speed_vault_timer - dt).max(0.0);
 
         let move_mag = (input.move_dir[0].powi(2) + input.move_dir[1].powi(2))
@@ -1378,7 +1386,7 @@ impl ParkourWorld {
         if telem.feet_grounded
             && !wants_bend_down
             && self.takeoff_drive.remaining <= 0.0
-            && self.parkour_roll_timer <= 0.14
+            && self.parkour_roll_timer <= 0.0
         {
             // Surface-aware target height: stands & runs identically on floor (0.0), plinth (0.70),
             // vault crate (1.10), or shipping container (1.50)!
@@ -1671,27 +1679,39 @@ impl ParkourWorld {
             ];
             let pelvis_h_above = pelvis_iso.translation.vector.y - telem.ground_y;
             let avg_vy = pelvis_linvel.y * 0.6 + torso_linvel.y * 0.4;
+            let roll_axis = (heading_right * (-1.0) + (-heading_fwd) * 0.25).normalize();
+            let local_up = pelvis_iso.rotation * Vector::y();
+            let cur_w = pelvis_angvel.dot(&roll_axis);
+            // Prevent 180-deg dead-spot stall if roll is still in its first/bottom half when entering spring-out
+            let needs_roll_completion =
+                !roll_blocked && local_up.y < 0.35 && local_up.dot(&heading_fwd) > -0.15;
 
-            if self.parkour_roll_timer > 0.14 {
-                // Closed-loop diagonal forward shoulder roll (~15.5 rad/s completes full 360 deg in ~0.38s!)
-                let roll_axis = (heading_right * (-1.0) + (-heading_fwd) * 0.25).normalize();
-                let desired_w = 15.5_f32;
-                let cur_w = pelvis_angvel.dot(&roll_axis);
-                let roll_tq = roll_axis * ((desired_w - cur_w) * 145.0).clamp(-380.0, 380.0);
-                let target_h = 0.62_f32;
-                let roll_sup = (880.0 + (target_h - pelvis_h_above) * 2200.0 - avg_vy * 480.0).clamp(0.0, 2200.0);
+            if self.parkour_roll_timer > 0.15 || needs_roll_completion {
+                // Closed-loop diagonal forward shoulder roll (~17.5 rad/s completes full 360 deg cleanly!)
+                let desired_w = if self.parkour_roll_timer > 0.15 {
+                    17.5_f32
+                } else {
+                    13.5_f32
+                };
+                let roll_tq = roll_axis * ((desired_w - cur_w) * 185.0).clamp(-560.0, 560.0);
+                let target_h = if self.parkour_roll_timer > 0.15 {
+                    0.60_f32
+                } else {
+                    0.78_f32
+                };
+                let roll_sup =
+                    (875.0 + (target_h - pelvis_h_above) * 2000.0 - avg_vy * 540.0).clamp(0.0, 1950.0);
                 self.rigid_body_set[pelvis_h].add_force(vector![fwd_push.x * 0.6, roll_sup * 0.6, fwd_push.z * 0.6], true);
                 self.rigid_body_set[torso_h].add_force(vector![fwd_push.x * 0.4, roll_sup * 0.4, fwd_push.z * 0.4], true);
                 self.rigid_body_set[pelvis_h].add_torque(roll_tq * 0.65, true);
                 self.rigid_body_set[torso_h].add_torque(roll_tq * 0.35, true);
             } else {
-                // Elastic Rooftops & Alleys spring-out: pop cleanly back upright onto feet into sprint stride!
-                let target_h = 0.92_f32;
-                let lift = (920.0 + (target_h - pelvis_h_above) * 2600.0 - avg_vy * 540.0).clamp(0.0, 2600.0);
-                let local_up = pelvis_iso.rotation * Vector::y();
-                let righting_p = local_up.cross(&Vector::y()) * 420.0 - pelvis_angvel * 32.0;
+                // Elastic Rooftops & Alleys spring-out: critically damped rise cleanly back onto feet!
+                let target_h = 0.91_f32;
+                let lift = (875.0 + (target_h - pelvis_h_above) * 2000.0 - avg_vy * 620.0).clamp(0.0, 1950.0);
+                let righting_p = local_up.cross(&Vector::y()) * 460.0 - pelvis_angvel * 36.0;
                 let torso_angvel = *self.rigid_body_set[torso_h].angvel();
-                let righting_t = torso_up_w.cross(&Vector::y()) * 360.0 - torso_angvel * 28.0;
+                let righting_t = torso_up_w.cross(&Vector::y()) * 390.0 - torso_angvel * 30.0;
                 self.rigid_body_set[pelvis_h].add_force(vector![fwd_push.x * 0.6, lift * 0.6, fwd_push.z * 0.6], true);
                 self.rigid_body_set[torso_h].add_force(vector![fwd_push.x * 0.4, lift * 0.4, fwd_push.z * 0.4], true);
                 self.rigid_body_set[pelvis_h].add_torque(righting_p, true);
