@@ -1,0 +1,120 @@
+# Testing, Visual Verification & CI Reference
+
+**STRIDE** enforces physics accuracy, biomechanical naturalness, and gameplay feel through **50 automated integration tests** across 8 suites plus 6 deterministic headless visual-capture modes.
+
+---
+
+## 1. Running the Automated Test Suite
+
+```bash
+# Run all 50 tests
+cargo test
+
+# Run with detailed biomechanical telemetry printouts
+cargo test -- --nocapture
+
+# Run a single suite
+cargo test --test user_feedback_tests -- --nocapture
+cargo test --test physical_fidelity_tests -- --nocapture
+cargo test --test motion_naturalness_audit -- --nocapture
+```
+
+---
+
+## 2. Complete Inventory of All 50 Automated Tests
+
+### `tests/motion_quality_criteria_tests.rs` (10 tests)
+1. `criterion_01_no_body_self_collision_across_all_motions` — Checks exact 3D capsule-segment clearances across 12 non-adjacent limb pairs through idle, walk, sprint, jump, crouch, vault, roll, Corkscrew, and Cart-Full.
+2. `criterion_02_anatomical_joint_rom_and_angular_smoothness` — Verifies all 10 joints stay strictly inside `AnatomicalJointLimits` with smooth frame-to-frame joint steps.
+3. `criterion_03_stylish_natural_walking_motion` — Verifies relaxed upright walk posture, contralateral rhythm, and smooth grounded cadence.
+4. `criterion_04_stylish_athletic_running_motion` — Verifies high-knee drive, heel-fold recovery, contralateral arm-leg correlation, spine counter-twist, and athletic sprint lean.
+5. `criterion_05_smooth_jump_with_anticipation_extension_and_landing` — Verifies counter-movement coil dip, arm backswing -> overhead launch extension, apex, airborne knee tuck, and cushioned landing recovery.
+6. `criterion_06_natural_acceleration_turns_and_braking` — Verifies smooth start acceleration, `>= 5°` inward turn banking + `>= 10°` head lead on 90° sprint turns, and upright braking settle.
+7. `criterion_07_alive_idle_stability_and_foot_grounding` — Verifies sub-millimeter idle stability with subtle breathing and flush floor contact.
+8. `criterion_08_authentic_environment_contacts` — Verifies wall hand-bracing without clipping and clean crate vault contact.
+9. `criterion_09_smooth_subconscious_to_conscious_transitions` — Verifies smooth slew-limited blending when abruptly pressing/releasing conscious limb controls.
+10. `criterion_10_continuous_full_body_trick_flow` — Verifies end-to-end Corkscrew and Cart-Full flow, clearances, and clean upright recovery.
+
+### `tests/goals_scenario_tests.rs` (9 tests)
+1. `test_goal1_directional_turns_persistent_facing_and_walk_vs_sprint` — Persistent heading after stopping, East/West turns, and walk vs. sprint stride differentiation.
+2. `test_goal1_plain_jump_cushioned_landing_and_knockdown_recovery` — Neutral jump, soft landing dip, and knockdown self-righting.
+3. `test_goal2_human_sequential_corkscrew_both_sides_and_headings` — Sequential human-timed Corkscrews on both left/right sides and off-axis headings.
+4. `test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button` — Off-axis Cart-Fulls + verification that single-button pressing cannot trigger tricks.
+5. `test_goal3_warehouse_wall_containment_and_bracing` — Containment and hand-bracing against all 4 perimeter warehouse walls.
+6. `test_goal3_elevated_obstacles_jump_stand_run_and_drop` — Jumping onto, standing steadily on, and dropping cleanly off the 0.70 m plinth and 1.50 m shipping container.
+7. `test_goal3_obstacle_hand_vault_and_airborne_wall_kick` — Vaulting the teal crate and airborne wall-kick rebounds.
+8. `test_goal2_and_3_mobile_single_thumb_cork_and_container_drop_trick` — Mobile 1-limb-at-a-time Corkscrew timing and container-drop Corkscrew.
+9. `test_biomechanical_realism_corkscrew_and_cartfull` — Strict quantitative audit of head clearance (`>= 0.36 m`), apex height (`1.75..2.45 m`), takeoff smoothness, tight wrap hand distance (`<= 0.36 m`), pinched feet (`<= 0.42 m`), and athletic landing height (`>= 0.68 m`).
+
+### `tests/physical_fidelity_tests.rs` (8 tests)
+1. `fidelity_f1_conservation_of_angular_momentum_in_free_fall` — Verifies `Q`, `E`, and `Shift + Q` in a neutral jump create zero phantom helicopter spin (`dL/dt ≈ 0`).
+2. `fidelity_f2_mid_air_tuck_plus_head_turn_never_untucks` — Verifies pressing `Q/E` while holding `Shift` in mid-air keeps knees tucked and arms wrapped.
+3. `fidelity_f3_grounded_tuck_bends_legs_crouches_and_recovers` — Verifies holding `Shift` on ground bends both knees (~90°), lowers pelvis rock-steady (`~0.66 m`), and stands back up cleanly.
+4. `fidelity_f4_inertia_conservation_accelerates_existing_spin_only` — Verifies tucking speeds up active flip spin (`L = I * omega`) without creating spin from zero.
+5. `fidelity_f5_frohlich_tilt_twist_requires_existing_flip_momentum` — Verifies head turn + wrap converts active backflip momentum into a full twist (`>= 180°`).
+6. `fidelity_f6_ballistic_horizontal_trajectory_no_air_steering` — Verifies `WASD` produces zero horizontal CoM deflection in free fall.
+7. `fidelity_f7_no_magic_upside_down_midair_righting` — Verifies upside-down free-fall bodies follow ballistic rotation without magical mid-air flipping upright.
+8. `fidelity_f8_single_limb_honesty_matrix_ground_and_air` — Exhaustive matrix checking every single conscious input in isolation on ground and in air.
+
+### `tests/player_behavior_tests.rs` (6 tests)
+1. `test_idle_standing_no_bounce` — Zero vertical pelvis bounce over extended idle standing.
+2. `test_subconscious_coordinated_forward_run` — Holding `W` alone coordinates legs, arms, spine, and head cleanly.
+3. `test_subconscious_dominance_hierarchy` — Verifies `head (0.92)` levels strongly while `arms (0.42)` yield immediately to `U + Q`.
+4. `test_realistic_joint_range_of_motion_limits` — Adversarial extreme key-mashing ROM enforcement across all 10 joints.
+5. `test_full_player_session_sequence` — Multi-phase simulated play session (idle -> run -> jump -> raise arms -> turn -> trick -> land).
+6. `test_touch_joystick_and_input_merging` — Deadzone, radial clamping, and keyboard + touch input merging.
+
+### `tests/pilot_launch_criteria_tests.rs` (5 tests)
+1. `pilot_p8_kicker_ramp_climb_and_big_air_launch` — Running up the 18.5° kicker ramp and launching into a high-altitude flip.
+2. `pilot_p8_steel_rail_speed_vault_and_container_step_climb` — Vaulting the 0.96 m steel rail and climbing the 0.72 m step block onto the 1.50 m shipping container.
+3. `pilot_p12_expanded_pure_physics_trick_repertoire` — Verifies Backflip, Frontflip, Sideflip, Butterfly Twist, and Wall-Kick Flip recognition.
+4. `pilot_p11_and_p13_organic_xp_progression_combo_chain_and_style_grading` — Chaining Corkscrew -> Cart-Full within 4 s for x2 combo, S-Rank grading, XP gain, and deeper slow-mo.
+5. `pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault` — Full-speed Parkour Safety Roll and side-sweep Speed Vault traversal.
+
+### `tests/motion_naturalness_audit.rs` (4 tests)
+1. `natural_01_sprint_gait_phase_knee_fold_arm_swing_and_smoothness` — 60 Hz audit of sprint knee-fold phase (swing recovery vs. stance), hip/arm arc, and Log Dimensionless Jerk (LDJ) smoothness.
+2. `natural_02_speed_vault_full_speed_upright_sweep_no_faceplant` — Verifies 1.0x full-speed Speed Vault with upright sideways leg sweep and smooth LDJ.
+3. `natural_03_parkour_safety_roll_full_speed_compact_360_clean_exit` — Verifies 1.0x full-speed compact 360° diagonal shoulder roll cleanly springing back into sprint.
+4. `natural_04_corkscrew_and_cartfull_silhouette_and_landing_quality` — Audits full-body silhouettes, V-split handstand, wrap tightness, and non-over-rotated landings.
+
+### `tests/trick_playtests.rs` (4 tests)
+1. `test_running_is_not_mid_trick` — Confirms running stays `1.00x` (`TrickPhase::Normal`).
+2. `test_experience_scales_slow_motion` — Confirms higher Experience produces stronger slow-motion time dilation.
+3. `test_corkscrew_playtest` — End-to-end Corkscrew playtest.
+4. `test_cart_full_playtest` — End-to-end Cart-Full playtest with Hand-Plant Slow-Mo entry.
+
+### `tests/user_feedback_tests.rs` (4 tests)
+1. `test_arms_up_hold_stable_no_jumping_no_self_collision` — 3-second (180-frame) continuous `ARMS UP` hold verifying `>115°` elevation, `<2.5°/frame` settled step, `<5°` peak-to-peak drift, and strictly positive self-collision clearance.
+2. `test_camera_relative_movement_all_headings` — Unit + end-to-end physics verification of `camera_relative_move_dir` across `-Z`, `+X`, `-X`, `+Z`, and pitched camera directions.
+3. `test_head_turn_pan_and_inversion_orientation` — Verifies `Q/E` head turn yaw (`±61°`) and inverted `BodyPart::Head` orientation (`head_up.y < -0.55`) during Cart-Full.
+4. `test_natural_limb_driven_walk_and_run_no_chest_pull` — Verifies upright relaxed walking chest (`<10.5°`, measured ~`5.7°`) with strong subconscious hip and arm swing.
+
+---
+
+## 3. Headless Visual & Video Capture Modes (`src/main.rs`)
+
+All capture modes run deterministically and exit automatically after saving PNGs. On headless Linux servers, use software Vulkan (`llvmpipe`) with `xvfb-run` and `CARGO_MANIFEST_DIR`:
+
+```bash
+WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=/path/to/game-tricking \
+  xvfb-run -a -s "-screen 0 1280x720x24" \
+  cargo run --release -- <FLAG> <OUTPUT_DIR>
+```
+
+> **Note**: Avoid `WGPU_BACKEND=gl` on native Linux (the Bloom `Rg11b10Ufloat` render target requires Vulkan/Metal/DX12).
+
+| CLI Flag | Output | Purpose |
+| :--- | :--- | :--- |
+| `--capture-demo <dir>` | 6 hero PNGs | Character front, closeup, warehouse establishing, Cart-Full hand-plant, Cart-Full twist apex, Corkscrew apex |
+| `--capture-scenarios <dir>` | 6 scenario PNGs | Sprint stride, jump cushion, plinth stand, wall-brace, vault, container drop |
+| `--capture-filmstrips <dir>` | Multi-angle trick strips | 3/4 + side-view biomechanics frames for Corkscrew and Cart-Full |
+| `--capture-motion-audit <dir>` | 60-frame audit sets | Walk, sprint, jump, turn/wall, Corkscrew, and Cart-Full strips |
+| `--capture-physics-audit <dir>` | 30-frame physics audit | Grounded tuck, mid-air tuck+head, mid-air head-only (`L = 0`), Corkscrew, Cart-Full |
+| `--capture-demo-video <dir>` | 24 fps sequence frames | Full gameplay montage frames ready for `ffmpeg` MP4 encoding |
+
+---
+
+## 4. CI & Deployment Workflows (`.github/workflows/`)
+
+- **[`ci.yml`](../.github/workflows/ci.yml)**: Runs on every push and PR to `main` on `ubuntu-latest`, installing X11 build headers and executing `cargo test -- --nocapture` across all 50 tests.
+- **[`deploy-web.yml`](../.github/workflows/deploy-web.yml)**: Runs on every push to `main` (and `workflow_dispatch`), compiling the `wasm32-unknown-unknown` release bundle via `trunk build --release --public-url /game-tricking/` and publishing `dist/` directly to GitHub Pages.

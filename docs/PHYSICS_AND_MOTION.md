@@ -1,0 +1,117 @@
+# Physics, Subconscious Motion & Camera Design
+
+This document details the biomechanical control model, physical conservation laws, joint actuation, and camera math powering **STRIDE**.
+
+---
+
+## 1. Three-Component Motion Architecture
+
+Character motion is strictly decomposed into three interacting components:
+
+1. **Conscious (`LimbInput`)** — Raw player intent (`move_dir`, `head_turn`, `torso_pitch`, `torso_roll`, `arm_raise`, `arm_tuck`, `kick_left`, `kick_right`, `push_off`).
+2. **Subconscious (`src/subconscious.rs`)** — Procedural posture & coordination layer that computes target joint angles (`CoordinatedPoseTargets`), upright support height, and vestibular head-leveling.
+3. **Physics (`src/physics.rs`)** — Gravity, rigid-body inertia, impulse-joint motors, ground/wall contacts, and free-fall angular momentum conservation.
+
+### Subconscious Dominance Hierarchy (`SubconsciousWeights`)
+
+Not all body parts surrender equally to conscious overrides—mirroring real human motor control (you don't consciously think about keeping your head level, whereas your arms respond immediately):
+
+| Body Region | Default Subconscious Weight | Behavior |
+| :--- | :---: | :--- |
+| **Head / Neck** | `0.92` | Strongest vestibular head-leveling reflex on ground; `Q/E` consciously turns yaw while pitch/roll stay level |
+| **Pelvis / Core** | `0.85` | Maintains upright stance height (`~0.935 m`), sub-millimeter idle stability, and persistent heading alignment |
+| **Torso / Spine** | `0.72` | Coordinates athletic sprint lean, turn banking, braking counter-lean, and yields to `I/K/J/L` |
+| **Legs** | `0.65` | Drives walking/running stride, jump coil, landing crouch, grounded tuck, and yields to `1/2` kicks & airborne wraps |
+| **Arms** | `0.42` | Lowest dominance—swings naturally during gait but yields almost immediately (`max_override = 0.98`) to `U/O/Shift` |
+
+Blending uses `SubconsciousWeights::blend_angle(weight, sub_angle, con_angle, demand, max_override)`: when `demand == 0`, the subconscious owns 100% of the joint; as `demand -> 1`, conscious control dominates inversely proportional to `weight`.
+
+---
+
+## 2. Human Anatomical Range of Motion (`AnatomicalJointLimits`)
+
+Every joint target is clamped in `subconscious.rs` and strictly projected top-down after every physics substep in `ParkourWorld::enforce_anatomical_joint_limits` (preserving welded anchors and damping outward velocity at stops):
+
+| Joint | X (Pitch / Flexion) | Y (Yaw / Twist) | Z (Roll / Abduction) |
+| :--- | :---: | :---: | :---: |
+| **Spine** | `-72° .. +35°` | `-45° .. +45°` | `-35° .. +35°` |
+| **Neck** | `-38° .. +42°` | `-68° .. +68°` | `-30° .. +30°` |
+| **Left Shoulder** | `-50° .. +165°` | `-60° .. +60°` | `-150° .. +35°` |
+| **Right Shoulder** | `-50° .. +165°` | `-60° .. +60°` | `-35° .. +150°` |
+| **Elbows (1-DOF Hinge)** | `0° .. +135°` (no hyperextension) | `0°` | `0°` |
+| **Left Hip** | `-35° .. +120°` | `-35° .. +35°` | `-60° .. +18°` |
+| **Right Hip** | `-35° .. +120°` | `-35° .. +35°` | `-18° .. +60°` |
+| **Knees (1-DOF Hinge)** | `-138° .. 0°` (no forward bend) | `0°` | `0°` |
+
+---
+
+## 3. Overhead `ARMS UP` Stability & Self-Collision Fix
+
+### Root Cause of Overhead Arm Oscillation
+Rapier 0.22's `SphericalJoint` angular position motors evaluate `2 * asin(q_rel.imag()[axis])` independently per axis. For large pitch elevation `rx > 90°` (`sin(rx/2) > cos(rx/2)`), the quaternion derivative couples `AngY` and `AngZ` with a 90°-rotated skew-symmetric Jacobian:
+- At `rx = 142°`, `cos(71°) = 0.325` while `sin(71°) = 0.946` (3x stronger off-diagonal coupling).
+- Any slight disturbance caused `AngY` and `AngZ` position motors to push sideways into a limit-cycle spiral, making held `ARMS UP` jump violently and collide with the head.
+- In addition, using a fixed negative Z splay (`-0.24 rad`) above `90°` tilted raised arms **inward** toward the head instead of outward.
+
+### Solution (`src/subconscious.rs`, `src/physics.rs`)
+1. **Continuous Outward Splay**: `outward_z = -0.26 * lift.cos()` produces negative Z abduction when arms hang downward (`cos > 0`) and flips smoothly to positive Z outward splay when arms point overhead (`cos < 0`), keeping raised arms cleanly clear of the head at every angle.
+2. **Critically-Damped Implicit 3D Quaternion-Error Velocity Motor**: When holding `ARMS UP` above `1.65 rad` (`95°`), `apply_shoulder` computes the exact shortest-arc error in the torso (`body1`) frame:
+   - `q_cur_rel = torso_rot.inverse() * uarm_rot`
+   - `q_err_local = q_des_rel * q_cur_rel.inverse()`
+   - `w_target = clamp_norm(q_err_local.scaled_axis() * 42.0, 18.0)`
+   - Drives all 3 axes via Rapier's 5-argument implicit `set_motor(axis, 0.0, w_target, 0.0, 480.0)`—explicitly zeroing residual spring stiffness (`0.0`) so `sh_kp * dt = 42/60 = 0.70 < 1.0` converges monotonically with zero overshoot, zero gravity sag, zero self-collision, and exact conservation of internal angular momentum.
+   - Below `1.65 rad` (normal gait, tuck wraps, cartwheel), 5-argument `set_motor(axis, t[i], 0.0, sh_stiff, sh_damp)` resets `target_vel = 0.0` cleanly on every transition.
+
+---
+
+## 4. Natural Hip & Limb-Driven Locomotion
+
+To avoid the "chest being pulled by an invisible rope" feel:
+- **Hip-Driven Propulsion (`src/physics.rs`)**: Ground horizontal drive force is applied **84% to `Pelvis` / 16% to `Torso`** while moving (switching to 60% / 40% during hard braking so emergency stops lean back naturally), with a smooth `horiz_gain = 175 + 55 * run_blend` ramp.
+- **Speed-Matched Gait Cadence**: `cadence = (3.0 + telem.speed_horiz * 1.32).clamp(3.2, 11.2)` gives unhurried, grounded steps when starting to walk and ramps smoothly to ~3.5 steps/s at full `6.2 m/s` sprint.
+- **Relaxed Walk vs. Athletic Sprint (`src/subconscious.rs`)**:
+  - Walking holds an upright relaxed chest (`~5.7°` lean, zero sudden acceleration chest-yank), natural stance-leg hip adduction (`±0.03 * stride_sin`), and crisp contralateral arm/leg swing.
+  - Sprinting opens organically into a ~13°–15° forward lean, `~100°+` swing-phase heel recovery fold (`c > 0`), and dynamic arm pumping.
+- **Deep-Knee Landing Quad Cushion**: A downward-only quad cushion activates when `avg_vy < 0.0` and `0.35 < rel_h < 0.76` (disabled during intentional grounded tuck and never triggered by forward obstacle raycast steps) so high-apex trick landings absorb athletically around `0.70–0.86 m` without knee collapse.
+
+---
+
+## 5. Free-Fall Physical Fidelity (`F1–F8`)
+
+Once feet and hands leave support (and `takeoff_drive.remaining <= 0`):
+- **Strict Conservation of Angular Momentum (`dL/dt = 0`)**: External vestibular head-righting and upright stabilization torques turn off (`0.0`). Turning the head (`Q/E`) in mid-air from a plain jump produces internal neck/hip counter-rotation only—never phantom helicopter spin.
+- **Orthogonal Grounded & Mid-Air Tuck (`Shift`)**:
+  - On the ground, holding `Shift` bends both knees (~90°) and hips into a rock-steady athletic crouch (`~0.66 m`) without bouncing.
+  - In mid-air, holding `Shift + Q/E` keeps both arms wrapped and knees tucked while turning the head cleanly (head turn never untucks the body).
+- **Inertia-Change Spin Acceleration (`L = I * omega`)**: Tucking lowers `air_inertia_factor` (`1.0 -> 0.62`), scaling **existing** takeoff angular velocity proportionally (`0 * ratio == 0` on plain jumps).
+- **Fröhlich Tilt-Twist Coupling**: Only when real takeoff angular momentum exists (`has_real_spin == true`), turning the head + wrapping tilts the longitudinal axis into `L`, converting flip momentum into longitudinal twist.
+- **Ballistic Trajectory**: Zero mid-air horizontal steering (`WASD` does not push the CoM in free fall) and zero magic upside-down righting.
+
+---
+
+## 6. Head-Centered Camera, Inversion Toggle & Camera-Relative Steering
+
+### Head-Centered Pivot & Head-Turn Pan (`src/main.rs`)
+- **Pivot**: `head_pivot = Vec3::new(head_pos.x, head_pos.y.max(0.42), head_pos.z)` (floor-clamped during handstands/rolls).
+- **Head-Turn Pan**: Relative neck yaw (`measure_joint_angles().neck[1]`) is exponentially smoothed into `rig.smoothed_neck_yaw` and added to the player's mouse-orbit angle:
+  `effective_yaw = rig.orbit_yaw + rig.smoothed_neck_yaw * 1.15`
+  Using relative neck yaw (rather than world head yaw) ensures pressing `Q`/`E` pans the camera smoothly around the head without creating any feedback-loop spinning when steering with camera-relative `WASD`.
+
+### Singularity-Free Inversion-Following Camera Toggle (`[V]` / `INV CAM`)
+- When `rig.follow_inversion == false` (default), target camera up is `Vec3::Y`.
+- When `rig.follow_inversion == true`, target camera up is `head_rot * Vec3::Y`.
+- To avoid gimbal lock or NaN snaps when `head_up` passes near `±view_dir` (e.g., straight-behind backflips), both current and desired up vectors are projected onto the camera's image plane perpendicular to `view_dir = normalize(current_look - cam_pos)`, and `rig.current_up` rotates smoothly around `view_dir` by the signed in-plane angle `atan2((cur x des) . view_dir, cur . des)` whenever `|des_proj| > 0.18`.
+
+### Camera-Relative Movement (`camera_relative_move_dir` in `src/touch_controls.rs`)
+- Projects `cam_tf.forward()` onto the horizontal XZ plane: `fwd = normalize(cam_fwd.x, 0, cam_fwd.z)`, `right = (-fwd.z, 0, fwd.x)`.
+- Maps player input `[raw_x, raw_y]` (`A/D`, `S/W` or analog thumbstick) into world vector `world = right * raw_x + fwd * raw_y`, returning `ParkourWorld`'s `[world.x, -world.z]` convention.
+- Interactive sprint auto-follow is disabled during player control (active only during scripted `F1`/`F2` demos and demo video capture) so strafing or running toward the camera never fights your chosen view.
+
+---
+
+## 7. Motion-Based Slow Motion & Trick Classification (`src/tricks.rs`)
+
+- **Slow-Motion Scaling**: `slowmo_scale(exp) = (0.68 - 0.53 * (exp / 100.0)).clamp(0.15, 0.70)` (`0 XP -> 0.68x`, `50 XP -> 0.415x`, `100 XP -> 0.15x`).
+- **Full-Speed Traversal Exemption**: Walking, sprinting, neutral jumps, Speed Vaults (including upright post-vault drop-offs with no trick inputs), and Parkour Safety Rolls stay at `1.00x`.
+- **12 Recognized Tricks**: `CartFull` (1500 pts / +9.0 XP), `Corkscrew` (1400 / +8.5), `WallKickFlip` (1250 / +7.5), `ButterflyTwist` (1150 / +7.0), `Backflip` / `Frontflip` / `Sideflip` (900 / +5.5), `Twist360` (650 / +4.0), `Cartwheel` (550 / +4.0), `ParkourRoll` (500 / +3.5), `SpeedVault` (450 / +3.0), `FreestyleTrick` (400 / +2.5).
+- **Combo & Style Grading**: Landing consecutive tricks within `4.0 s` increments the combo multiplier (`x1..x10`) and awards `S / A / B / C` grades based on clean touchdown, rotation, height, and combo score.

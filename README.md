@@ -1,23 +1,37 @@
 # STRIDE — Physics-Driven 3D Street Parkour & Tricking
 
-A stylized, physics-driven 3D street parkour & tricking game built in **Rust** with **Bevy 0.15** and **Rapier 3D 0.22**, featuring a sculpted cel-shaded rigged character, an overgrown sunlit graffiti warehouse parkour arena, dynamic third-person camera, procedural Web Audio soundscape, organic XP slow-motion progression, and a 33-test automated biomechanics CI suite.
+**STRIDE** is a stylized, physics-driven 3D street parkour and tricking game built in **Rust** with **Bevy 0.15** and **Rapier 3D 0.22**. There are no single-button trick animations: you coordinate individual body parts while physics (gravity, inertia, angular momentum, and ground/obstacle contact) determines every vault, roll, flip, and twist.
+
+- **Live Web & Mobile Demo**: [https://hoiekim.github.io/game-tricking/](https://hoiekim.github.io/game-tricking/)
+- **Documentation**:
+  - [Architecture & Asset Pipeline](docs/ARCHITECTURE.md)
+  - [Physics, Subconscious Motion & Camera Design](docs/PHYSICS_AND_MOTION.md)
+  - [Testing, Capture Modes & CI Verification](docs/TESTING_AND_VERIFICATION.md)
 
 ![Warehouse Establishing Shot](docs/screenshots/01_warehouse_establishing.png)
 
-## Core Gameplay & Systems
+## Three-Layer Motion Model
 
-- **Subconscious Auto-Posturing & Balance (`src/subconscious.rs`)**: Automatic upright balance (sub-millimeter idle stability, zero bounce), distinct stylish walking vs. high-knee athletic sprinting, counter-movement jump preparation (squat + arm backswing into explosive overhead extension), banked turns with head lead, wall hand-bracing, and per-body-part subconscious dominance (`head: 0.92 > pelvis: 0.85 > torso: 0.72 > legs: 0.65 > arms: 0.42`).
-- **Pure-Physics Limb Control (No Single-Button Tricks)**: Coordinate individual body parts (`W/A/S/D` run, `Q/E` head turn, `I/K` torso bend/arch, `J/L` torso roll, `U/O` arms up/plant, `Shift` tuck/wrap, `1/2` kick legs, `Space` push off) within strict human anatomical ROM and real-time 3D self-collision prevention.
-- **Motion-Based Slow Motion & Organic Experience Progression (`src/tricks.rs`)**: Running stays at `1.00x`. Hand-plants and airborne acrobatics trigger smooth time dilation. Landing clean tricks earns **Style Score**, builds a live **4.0 s Combo Multiplier** with **Style Grades (`S / A / B / C`)**, and organically levels up **Experience XP** (`Lv.1 Rookie -> Lv.5 Flow Master`), deepening slow-motion from `0.68x` down to `0.15x`.
-- **8+ Pure-Physics Recognizable Tricks**: Corkscrew, Cart-Full, Backflip, Frontflip, Sideflip, Butterfly Twist (B-Twist), Wall-Kick Flip, Speed Vault, Cartwheel, and 360 Twist.
-- **Parkour Flow Warehouse Arena (`src/environment.rs`, `src/physics.rs`)**: Central painted tricking court, angled hazard-striped launch kicker ramp, teal vault crate, low gold steel speed-vault rail, climbable concrete step-up block + red shipping container, concrete machinery plinth, volumetric feathered sunbeams with drifting dust motes, tapered curved foliage, ground contact shadow, velocity-aligned kinetic trick streaks, landing dust bursts, and wall-kick impact sparks.
-- **AAA Dynamic Camera & Procedural Web Audio (`src/main.rs`, `index.html`)**: Spring-damped follow camera with mouse-drag orbit, `[C]` angle presets, dynamic sprint/slow-mo FOV, landing impact cushion dip, and zero-dependency Web Audio SFX (gait-synced footsteps, air whooshes, slow-mo bass drop, landing thumps, wall-kick slaps, escalating combo chimes).
+Every character movement emerges from three clearly separated layers:
+
+1. **Conscious (Player Input)** — Direct player controls for camera-relative movement, head turn, torso bend/arch/roll, arms up/plant, leg kicks, tuck/wrap, and push-off (`LimbInput`).
+2. **Subconscious (Procedural Animation & Auto-Posturing)** — Coordinated gait, upright balance, vestibular head-leveling, counter-movement jump preparation, landing shock absorption, wall hand-bracing, and per-body-part dominance blending (`head: 0.92 > pelvis: 0.85 > torso: 0.72 > legs: 0.65 > arms: 0.42`).
+3. **Physics (Gravity, Inertia & Momentum)** — 11-body / 10-joint articulated Rapier 3D ragdoll stepped at 120 Hz substeps with strict free-fall angular momentum conservation (`dL/dt = 0`), inertia-change spin acceleration (`L = I * omega`), Fröhlich tilt-twist coupling, human anatomical ROM limits, and 3D capsule self-collision clearance.
 
 ## Visual Showcase
 
-| Character Front 3/4 | Cart-Full Apex (Slow-Mo) | Corkscrew Apex (Slow-Mo) |
+| Sculpted 76k Character (Dual-PBR) | Cart-Full Hand-Plant (Slow-Mo) | Corkscrew Apex (Slow-Mo) |
 | :---: | :---: | :---: |
-| ![Character](docs/screenshots/00_character_front.png) | ![Cart-Full](docs/screenshots/03_cartfull_twist_apex.png) | ![Corkscrew](docs/screenshots/04_corkscrew_apex.png) |
+| ![Character Front](docs/screenshots/00_character_front.png) | ![Cart-Full Hand-Plant](docs/screenshots/02_cartfull_handplant.png) | ![Corkscrew Apex](docs/screenshots/04_corkscrew_apex.png) |
+
+## Key Features
+
+- **Head-Centered Orbit Camera & Inversion Toggle (`src/main.rs`, `src/hud.rs`)**: Orbits around the character's **head** rather than the torso; turning the head (`Q/E`) smoothly pans the camera around the head. Press `[V]` or click/tap **`INV CAM`** to toggle whether the camera rolls upside-down with the head during flips, rolls, and handstands.
+- **Camera-Relative Movement (`src/touch_controls.rs`, `src/main.rs`)**: `WASD` and the mobile thumbstick always steer relative to where the camera is currently looking, with hip-driven propulsion (84% pelvis / 16% torso) and speed-matched subconscious gait so walking and running feel limb-driven instead of chest-pulled.
+- **Singularity-Free Overhead Arm Control (`src/physics.rs`, `src/subconscious.rs`)**: Holding `U` / `ARMS UP` uses a critically-damped implicit 3D quaternion-error velocity motor with continuous outward shoulder splay—eliminating overhead joint oscillation and head/torso self-collision.
+- **Motion-Based Slow Motion & Organic XP Progression (`src/tricks.rs`)**: Running, Speed Vaults, and Parkour Safety Rolls stay at `1.00x` full speed. Hand-plants and airborne acrobatics trigger smooth time dilation. Landing clean tricks builds a live **4.0 s Combo Multiplier**, awards **Style Grades (`S / A / B / C`)**, and levels up **Experience XP** (`Lv.1 Rookie -> Lv.5 Flow Master`), deepening slow-motion from `0.68x` down to `0.15x`.
+- **12 Recognized Pure-Physics Tricks & Parkour Moves**: Corkscrew, Cart-Full, Wall-Kick Flip, Butterfly Twist (B-Twist), Backflip, Frontflip, Sideflip, Speed Vault, Parkour Safety Roll, Cartwheel, 360 Twist, and Freestyle.
+- **Stylized Sunlit Graffiti Warehouse (`src/environment.rs`, `src/shaders.rs`)**: 76k-triangle dual-PBR sculpted 21-bone character, painterly rim/shadow shader, recessed z-fight-free brick/graffiti walls, central painted tricking court, launch kicker ramp, teal vault crate, low steel speed-vault rail, climbable step-up block + red shipping container, concrete plinth, volumetric sunbeams, dust motes, wind ribbons, and procedural Web Audio SFX.
 
 ## Quick Start
 
@@ -25,21 +39,19 @@ A stylized, physics-driven 3D street parkour & tricking game built in **Rust** w
 
 ```bash
 # Run interactive 3D game
-cargo run
+cargo run --release
 
-# Run all 33 automated CI tests (16 pilot-launch criteria, 10 motion-quality criteria, 9 goal scenarios, 6 behavior & 4 trick tests)
+# Run all 50 automated CI tests across 8 test suites
 cargo test -- --nocapture
 
-# Capture 6 deterministic hero screenshots
-cargo run -- --capture-demo ./docs/screenshots
-
-# Capture 60-frame motion-quality audit filmstrips (walk, sprint, jump, turn/wall, corkscrew, cart-full)
-cargo run -- --capture-motion-audit ./audit_frames
+# Capture 6 deterministic hero screenshots (Linux headless example)
+WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=$PWD xvfb-run -a -s "-screen 0 1280x720x24" \
+  cargo run --release -- --capture-demo ./docs/screenshots
 ```
 
 ### Web & Mobile (WebAssembly + Multi-Touch + Procedural Web Audio)
 
-Play directly in desktop or mobile browsers via **GitHub Pages** (`https://hoiekim.github.io/game-tricking/`), or serve locally on your Wi-Fi:
+Play directly in desktop or mobile browsers via **GitHub Pages** (`https://hoiekim.github.io/game-tricking/`), or run locally on your LAN:
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -54,35 +66,47 @@ trunk build --release
 
 ## Controls & Trick Recipes
 
-| Key | Touch Control | Action |
+| Key | Touch / HUD Control | Action |
 | :--- | :--- | :--- |
-| `W / A / S / D` | `MOVE` Stick | Run / Strafe (Subconscious coordinates gait & persistent heading) |
-| `Q / E` | `HEAD L / R` | Turn Head (initiate longitudinal twist) |
-| `I / K` | `BEND / ARCH` | Bend Forward / Arch Back |
+| `W / A / S / D` | `MOVE` Thumbstick | Camera-relative Walk / Run (subconscious coordinates gait & heading) |
+| `Q / E` | `HEAD L / R` | Turn Head (pans head-orbit camera & initiates twist during flips) |
+| `I / K` | `BEND / ARCH` | Bend Forward (also Parkour Safety Roll on hard landing) / Arch Back |
 | `J / L` | `ROLL L / R` | Roll Torso Left / Right |
-| `U / O` | `ARMS UP / PLANT` | Raise Arms / Plant Hands (Cart-Full entry & Speed Vault) |
-| `Shift` | `TUCK` | Tuck / Wrap (accelerate airborne spin) |
+| `U / O` | `ARMS UP / PLANT` | Raise Arms Overhead / Plant Hands (Cart-Full entry & Speed Vault) |
+| `Shift` | `TUCK` | Grounded Tuck Crouch / Airborne Tight Wrap (accelerates existing spin) |
 | `1 / 2` | `KICK L / R` | Kick Left / Right Leg |
 | `Space` | `PUSH` | Push Off (Jump / Kicker Launch / Speed Vault / Wall-Kick) |
-| `Mouse Drag` / `C` | — | Orbit Camera / Cycle Camera Presets |
-| `H` | `?` | Toggle In-Game Trickbook & Controls Guide |
+| `Mouse Drag` | — | Orbit Camera Around Head |
+| `V` | `INV CAM` Button | Toggle Inversion-Following Camera (`OFF` = stay upright, `ON` = roll with head) |
+| `C` | — | Cycle Camera Distance Presets (Close Chase / Low Hero / Wide Arena) |
+| `H` | `?` | Toggle In-Game Trickbook & Controls Drawer |
 | `M` | `SFX` Button | Mute / Unmute Procedural Web Audio |
 | `F1 / F2` | `CORK / CART-FULL` | Replay Live Physics Corkscrew / Cart-Full Sequences |
-| `[ / ]` | `EXP- / EXP+` | Sandbox Experience Override (0–100) |
-| `F3` / `R` / `T` | `RESET` / `PAD` | Toggle Telemetry / Reset / Toggle Touch Controls |
+| `[ / ]` | `EXP- / EXP+` | Sandbox Experience Override (`0–100`) |
+| `F3` / `R` / `T` | `RESET` / `PAD` | Toggle Telemetry Overlay / Reset / Toggle Touch Controls |
 
-**Trick Recipes (all work from any facing direction):**
-- **Corkscrew**: Run `[W]` -> Swing Kick `[2]` + Arch `[K]`/`[U]` -> `[Space]` -> `[Shift + Q]` -> release to land.
-- **Cart-Full**: Run `[W]` -> Plant `[O + I/J/L]` (triggers Hand-Plant Slow-Mo) -> Push `[Space]` -> `[Shift + Q]` -> release to land.
+### Trick Recipes (Work From Any Facing Direction)
+
+- **Corkscrew**: Run `[W]` -> Swing Kick `[2]` + Arch `[K]` / Arms Up `[U]` -> `[Space]` -> Wrap `[Shift + Q]` -> release `[Shift]` to land.
+- **Cart-Full**: Run `[W]` -> Plant `[O + J/L]` (triggers Hand-Plant Slow-Mo) -> Push `[Space]` -> Wrap `[Shift + Q]` -> release `[Shift]` to land.
 - **Backflip / Frontflip / Sideflip**: Arch `[K]` / Bend `[I]` / Roll `[J/L]` + `[Space]` -> Tuck `[Shift]` -> release to land.
 - **Butterfly Twist (B-Twist)**: Run `[W]` -> Dip `[I]` + Head `[Q/E]` + `[Space]` -> Wrap `[Shift + Q/E]`.
 - **Wall-Kick Flip**: Jump toward any brick wall -> Tap `[Space + K/Q]` on wall contact -> Tuck `[Shift]`.
-- **Speed Vault**: Sprint at the teal crate or gold steel rail -> Hold `[O]` Plant + `[Space]`.
-- **Kicker Ramp Big Air**: Sprint straight up the hazard-striped ramp on the left lane -> Press `[Space]` (+ flip input) at the lip!
+- **Speed Vault (1.0x Full Speed)**: Sprint at the teal crate or gold steel rail -> Hold `[O]` Plant + `[Space]`.
+- **Parkour Safety Roll (1.0x Full Speed)**: Jump or drop at speed -> Hold `[I]` Bend on touchdown to roll 360° smoothly back into a sprint.
+- **Kicker Ramp Big Air**: Sprint up the hazard-striped ramp on the left lane -> Press `[Space]` (+ flip input) at the lip.
 
-## Automated CI Verification Suite (33 Tests)
+## Automated CI Suite (50 Tests)
 
-- `tests/pilot_launch_criteria_tests.rs` — Kicker ramp big-air launch, steel speed-vault rail, container step block, Backflip, Frontflip, Sideflip, B-Twist, Wall-Kick Flip, organic XP progression, combo chaining, and Style Grading.
-- `tests/motion_quality_criteria_tests.rs` — 10-criteria biomechanics gate (3D capsule self-collision clearance across 12 limb pairs, strict anatomical ROM & slew smoothness, walk, sprint, counter-movement jump, turns/braking, idle stability, wall brace/crate vault, conscious override blending, continuous trick flow).
-- `tests/goals_scenario_tests.rs` — Multi-heading sequential human tricks, mobile single-thumb timing, wall containment, elevated obstacle drops & recovery.
-- `tests/player_behavior_tests.rs` & `tests/trick_playtests.rs` — Subconscious dominance hierarchy, touch input merging, slow-motion scaling, and core trick playtests.
+All 50 tests run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
+
+| Test Suite | Tests | Scope |
+| :--- | :---: | :--- |
+| `tests/motion_quality_criteria_tests.rs` | 10 | 3D self-collision clearance, ROM & smoothness, walk, sprint, jump, turns/braking, idle, contacts, transitions, trick flow |
+| `tests/goals_scenario_tests.rs` | 9 | Multi-heading human tricks, mobile single-thumb timing, wall containment, elevated obstacles, biomechanics realism |
+| `tests/physical_fidelity_tests.rs` | 8 | Free-fall `dL/dt = 0`, tuck+head orthogonality, grounded tuck, inertia conservation, Fröhlich tilt-twist, ballistic flight, single-limb honesty |
+| `tests/player_behavior_tests.rs` | 6 | Zero-bounce idle, coordinated run, subconscious dominance hierarchy, ROM adversarial stress, full session, touch merging |
+| `tests/pilot_launch_criteria_tests.rs` | 5 | Ramp big-air, steel rail vault, container climb, expanded tricks, organic XP/combo/grading, safety roll |
+| `tests/motion_naturalness_audit.rs` | 4 | 60 Hz LDJ smoothness, sprint knee-fold phase lag, full-speed Speed Vault, compact 360° Parkour Roll, trick landing silhouettes |
+| `tests/trick_playtests.rs` | 4 | Running non-slow-mo baseline, XP slow-mo scaling, Corkscrew playtest, Cart-Full playtest |
+| `tests/user_feedback_tests.rs` | 4 | 3-second `ARMS UP` stability & clearance, camera-relative `WASD`, head-turn pan & inversion orientation, natural hip-driven walk |
