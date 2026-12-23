@@ -271,6 +271,12 @@ def main():
     ap.add_argument("out", help="output prefix, e.g. assets/mocap/run_neutral")
     ap.add_argument("--frame-cut", nargs=2, type=int, metavar=("START", "END"))
     ap.add_argument("--samples", type=int, default=64)
+    ap.add_argument("--contact-height", type=float, default=0.04, help="planted height above lowest (m)")
+    ap.add_argument("--contact-speed", type=float, default=0.6, help="planted max horizontal speed (m/s)")
+    ap.add_argument("--track", choices=["straight", "all"], default="straight",
+                    help="track CSV: longest straight run of cycles, or everything between first and last cycle")
+    ap.add_argument("--max-turn", type=float, default=0.35, help="max turn rate in a steady cycle (rad/s)")
+    ap.add_argument("--speed-band", type=float, default=0.15, help="allowed relative speed deviation")
     ap.add_argument("--map", action="append", default=[], metavar="SEGMENT=JOINT")
     args = ap.parse_args()
 
@@ -339,7 +345,14 @@ def main():
 
     def seg_rot(f, key):
         m = rot[f, jx[key]]
-        return q_mul(q_mul(q_mul(w_q, m), q_conj(w_q)), align[key])
+        q = q_mul(q_mul(q_mul(w_q, m), q_conj(w_q)), align[key])
+        if key == "pelvis":
+            # The game holds the pelvis upright and controls lean separately, so express hips and
+            # spine relative to the pelvis heading only (yaw), not its captured pitch and roll.
+            f_dir = q_rotate(q, [0.0, 0.0, -1.0])
+            yaw = math.atan2(-f_dir[0], -f_dir[2])
+            q = q_axis_angle([0.0, 1.0, 0.0], yaw)
+        return q
 
     n = len(data)
     pelvis = pos[:, jx["pelvis"]]
@@ -351,8 +364,23 @@ def main():
         ],
         axis=1,
     )
-    contact = np.zeros((n, 2), bool)
-    contact[:-1] = (foot_h[:-1] < CONTACT_HEIGHT) & (foot_h[1:] < CONTACT_HEIGHT)
+    # Contact labels: a foot is planted when its ankle or toe joint is both near its lowest height
+    # and nearly still. Height alone is not enough: in some captures the toe joint stays within a
+    # few centimetres of the floor through swing.
+    def planted(ankle, toe):
+        a_y, t_y = pos[:, jx[ankle], 1], pos[:, jx[toe], 1]
+        a_floor = np.percentile(a_y, 2)
+        a_v = np.linalg.norm(np.gradient(pos[:, jx[ankle], :][:, [0, 2]], frame_time, axis=0), axis=1)
+        t_v = np.linalg.norm(np.gradient(pos[:, jx[toe], :][:, [0, 2]], frame_time, axis=0), axis=1)
+        heel = (a_y - a_floor < args.contact_height) & (a_v < args.contact_speed)
+        ball = (t_y - floor < args.contact_height) & (t_v < args.contact_speed)
+        return heel | ball
+
+    contact = np.stack([planted("l_foot", "l_toe"), planted("r_foot", "r_toe")], axis=1)
+    contact[-1] = False
+    # Sole height for the track CSV: 0 while planted, otherwise the joint height above the floor
+    # (never below CONTACT_HEIGHT), so gait_metrics' height test reproduces these labels.
+    foot_h = np.where(contact, 0.0, np.maximum(foot_h, CONTACT_HEIGHT + 1e-3))
 
     # Steady straight running: horizontal speed near the clip's typical running speed, low turn rate.
     vel = np.gradient(pelvis[:, [0, 2]], frame_time, axis=0)
@@ -362,7 +390,7 @@ def main():
     heading = np.unwrap(np.arctan2(vel[:, 0], vel[:, 1]))
     turn = np.abs(np.convolve(np.gradient(heading, frame_time), kernel, mode="same"))
     run_speed = np.percentile(speed, 75)
-    steady = (np.abs(speed - run_speed) < 0.15 * run_speed) & (turn < 0.35)
+    steady = (np.abs(speed - run_speed) < args.speed_band * run_speed) & (turn < args.max_turn)
 
     strikes = [f for f in range(1, n) if contact[f, 0] and not contact[f - 1, 0]]
     cycles = [(a, b) for a, b in zip(strikes, strikes[1:]) if steady[a:b].all() and 0.4 * fps < b - a < 1.2 * fps]
@@ -437,11 +465,12 @@ def main():
         run = run + [c] if c[0] == run[-1][1] else [c]
         if len(run) > len(best):
             best = run
-    first, last = best[0][0], best[-1][1]
+    first, last = (best[0][0], best[-1][1]) if args.track == "straight" else (cycles[0][0], cycles[-1][1])
     with open(args.out + "_track.csv", "w") as fh:
         fh.write("t,lfoot_x,lfoot_y,lfoot_z,rfoot_x,rfoot_y,rfoot_z,pelvis_x,pelvis_y,pelvis_z,steady\n")
         for f in range(first, last + 1):
-            lf, rf, p = pos[f, jx["l_foot"]], pos[f, jx["r_foot"]], pelvis[f]
+            # Ball of the foot: planted from foot-flat to toe-off in running.
+            lf, rf, p = pos[f, jx["l_toe"]], pos[f, jx["r_toe"]], pelvis[f]
             fh.write(
                 f"{(f - first) / fps:.4f},{lf[0]:.4f},{foot_h[f, 0]:.4f},{lf[2]:.4f},"
                 f"{rf[0]:.4f},{foot_h[f, 1]:.4f},{rf[2]:.4f},{p[0]:.4f},{p[1] - floor:.4f},{p[2]:.4f},{int(steady[f])}\n"
