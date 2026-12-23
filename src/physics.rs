@@ -422,6 +422,14 @@ pub struct LocomotionTuning {
     /// speed by which it has faded out to the procedural gait. The current clip is a jog.
     pub reference_full_speed: f32,
     pub reference_fade_speed: f32,
+    /// When true, running support and propulsion act through the stance leg: every force pushed
+    /// into the pelvis/torso is pushed back into the stance shin at the foot, so the floor contact
+    /// (with normal friction) carries the body, and nothing holds the body up in flight.
+    pub leg_reaction: bool,
+    /// Shin friction for a leg in stance when `leg_reaction` is on.
+    pub stance_friction: f32,
+    /// Scale on hip and knee motor stiffness while running with `leg_reaction`.
+    pub leg_stiffness_scale: f32,
 }
 
 impl Default for LocomotionTuning {
@@ -432,6 +440,9 @@ impl Default for LocomotionTuning {
             run_propulsion_scale: 1.0,
             reference_full_speed: 1.9,
             reference_fade_speed: 2.7,
+            leg_reaction: false,
+            stance_friction: 1.1,
+            leg_stiffness_scale: 1.0,
         }
     }
 }
@@ -1506,6 +1517,14 @@ impl ParkourWorld {
             } else {
                 (1900.0, 96.0, 1500.0, 1600.0, 86.0)
             };
+        let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) =
+            if self.locomotion_tuning.leg_reaction && self.run_blend > 0.08 && telem.feet_grounded {
+                let k = self.locomotion_tuning.leg_stiffness_scale;
+                let d = k.sqrt();
+                (hip_stiff * k, hip_damp * d, hip_z_stiff * k, knee_stiff * k, knee_damp * d)
+            } else {
+                (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp)
+            };
 
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.l_hip) {
             let t = sph_targets(pose.l_hip);
@@ -1596,11 +1615,44 @@ impl ParkourWorld {
             } else {
                 (1.0, 1.0)
             };
-            let vertical_support = vertical_support * support_scale;
+            let mut vertical_support = vertical_support * support_scale;
+            let running = move_mag > 0.05 && self.run_blend > 0.08;
+            let leg_reaction = self.locomotion_tuning.leg_reaction && running;
+            // A leg is in stance when its gait phase says so and the shin touches the floor. The
+            // swing leg never takes the reaction even if it brushes the floor, so it can lift.
+            let touching = self.foot_floor_contacts();
+            let phase_stance = match &self.run_reference {
+                Some(r) if self.reference_weight(telem.speed_horiz) > 0.5 => {
+                    r.sample(crate::mocap_reference::cycle_phase_from_gait(self.gait_phase)).contact
+                }
+                _ => [
+                    self.gait_phase.cos() < 0.15,
+                    (self.gait_phase + std::f32::consts::PI).cos() < 0.15,
+                ],
+            };
+            let stance = [touching[0] && phase_stance[0], touching[1] && phase_stance[1]];
+            let n_stance = stance.iter().filter(|&&c| c).count();
+            if leg_reaction {
+                let run_f = self.locomotion_tuning.run_shin_friction;
+                let st_f = self.locomotion_tuning.stance_friction;
+                for (k, part) in [BodyPart::LeftShin, BodyPart::RightShin].into_iter().enumerate() {
+                    let ch = self.rig.colliders[part as usize];
+                    if let Some(col) = self.collider_set.get_mut(ch) {
+                        col.set_friction(if stance[k] { st_f } else { run_f });
+                    }
+                }
+                if n_stance == 0 {
+                    // Flight phase: nothing to push against.
+                    vertical_support = 0.0;
+                }
+            }
+            let flight = if leg_reaction && n_stance == 0 { 0.0 } else { 1.0 };
             let fx = ((desired_vel.x - pelvis_linvel.x) * horiz_gain).clamp(-560.0, 560.0)
-                * propulsion_scale;
+                * propulsion_scale
+                * flight;
             let fz = ((desired_vel.z - pelvis_linvel.z) * horiz_gain).clamp(-560.0, 560.0)
-                * propulsion_scale;
+                * propulsion_scale
+                * flight;
 
             let target_up = vector![
                 pose.target_torso_up[0],
@@ -1656,6 +1708,20 @@ impl ParkourWorld {
                 true,
             );
             torso_rb.add_torque(torso_tilt, true);
+
+            // Equal and opposite push into the stance foot: the legs, not an invisible hand,
+            // transmit support and propulsion to the floor.
+            if leg_reaction && n_stance > 0 {
+                let share = 1.0 / n_stance as f32;
+                let reaction = -vector![fx, vertical_support, fz] * share;
+                for (k, part) in [BodyPart::LeftShin, BodyPart::RightShin].into_iter().enumerate() {
+                    if stance[k] {
+                        let foot = Point::from(self.distal_point(part, vector![0.0, -0.20, 0.0]));
+                        let h = self.part_handle(part);
+                        self.rigid_body_set[h].add_force_at_point(reaction, foot, true);
+                    }
+                }
+            }
         }
 
         // 2b. Subconscious Knockdown / Wipeout Recovery (if fallen flat on floor & settled)
