@@ -110,3 +110,7 @@ All 50 tests run automatically on every push and pull request via [`.github/work
 | `tests/motion_naturalness_audit.rs` | 4 | 60 Hz LDJ smoothness, sprint knee-fold phase lag, full-speed Speed Vault, compact 360° Parkour Roll, trick landing silhouettes |
 | `tests/trick_playtests.rs` | 4 | Running non-slow-mo baseline, XP slow-mo scaling, Corkscrew playtest, Cart-Full playtest |
 | `tests/user_feedback_tests.rs` | 4 | 3-second `ARMS UP` stability & clearance, camera-relative `WASD`, head-turn pan & inversion orientation, natural hip-driven walk |
+
+## Credits
+
+The slow-running reference motion (`assets/mocap/`) is derived from **The 100STYLE Dataset - Ian Mason** ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), https://www.ianxmason.com/100style/). See [assets/mocap/CREDITS.md](assets/mocap/CREDITS.md).

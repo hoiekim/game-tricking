@@ -398,7 +398,46 @@ pub struct ParkourWorld {
     /// Total external support force (x, y, z in N) applied to pelvis + torso by grounded
     /// locomotion support during the last substep. Zero when no support was applied.
     pub ground_assist_force: [f32; 3],
+    /// Mocap reference gait cycle the legs and arms track while running (issue #1). `None` keeps
+    /// the procedural sine gait.
+    pub run_reference: Option<crate::mocap_reference::RunCycle>,
+    /// Running support / propulsion / friction knobs (issue #1).
+    pub locomotion_tuning: LocomotionTuning,
+    /// Seconds of uninterrupted plain grounded running (no jumps, tricks, landings). The mocap
+    /// reference is a steady-state cycle, so it only fades in once a run has settled.
+    pub steady_run_time: f32,
 }
+
+/// Knobs for how much of grounded running the legs do versus external support forces (issue #1).
+/// Defaults reproduce the original behavior.
+#[derive(Debug, Clone, Copy)]
+pub struct LocomotionTuning {
+    /// Shin friction while running (the original lowers it to avoid shin drag).
+    pub run_shin_friction: f32,
+    /// Scale on the external vertical support force while running.
+    pub run_support_scale: f32,
+    /// Scale on the external horizontal velocity-tracking force while running.
+    pub run_propulsion_scale: f32,
+    /// Horizontal speed (m/s) up to which the mocap reference fully drives the gait, and the
+    /// speed by which it has faded out to the procedural gait. The current clip is a jog.
+    pub reference_full_speed: f32,
+    pub reference_fade_speed: f32,
+}
+
+impl Default for LocomotionTuning {
+    fn default() -> Self {
+        Self {
+            run_shin_friction: 0.03,
+            run_support_scale: 1.0,
+            run_propulsion_scale: 1.0,
+            reference_full_speed: 1.9,
+            reference_fade_speed: 2.7,
+        }
+    }
+}
+
+/// Hip-joint-to-foot length of the ragdoll leg (m), used to scale mocap stride length.
+pub const RAGDOLL_LEG_LENGTH: f32 = 0.87;
 
 impl ParkourWorld {
     pub fn new() -> Self {
@@ -499,6 +538,10 @@ impl ParkourWorld {
             air_conserved_omega_mag: 0.0,
             air_inertia_factor: 1.0,
             ground_assist_force: [0.0; 3],
+            run_reference: crate::mocap_reference::NEUTRAL_RUN_CSV
+                .and_then(|csv| crate::mocap_reference::RunCycle::parse(csv).ok()),
+            locomotion_tuning: LocomotionTuning::default(),
+            steady_run_time: 0.0,
         }
     }
 
@@ -1140,9 +1183,30 @@ impl ParkourWorld {
         } else {
             move_mag
         };
+        let plain_run = wants_run
+            && effective_run_mag > 0.08
+            && self.takeoff_drive.remaining <= 0.0
+            && self.jump_prep_timer <= 0.0
+            && self.parkour_roll_timer <= 0.0
+            && self.speed_vault_timer <= 0.0
+            && self.landing_crouch < 0.05
+            && !input.arm_tuck
+            && !input.push_off;
+        self.steady_run_time = if plain_run { self.steady_run_time + dt } else { 0.0 };
         if wants_run && effective_run_mag > 0.08 {
             self.run_blend = (self.run_blend + dt * 5.0 * effective_run_mag).min(effective_run_mag);
-            let cadence = (3.0 + telem.speed_horiz * 1.32).clamp(3.2, 11.2);
+            let procedural = (3.0 + telem.speed_horiz * 1.32).clamp(3.2, 11.2);
+            let w = self.reference_weight(telem.speed_horiz);
+            let cadence = match &self.run_reference {
+                // Advance the reference cycle by distance travelled, so steps match the ground.
+                Some(r) if w > 0.0 => {
+                    let v = telem.speed_horiz.max(1.2 * effective_run_mag);
+                    let by_distance =
+                        std::f32::consts::TAU * v / r.stride_length_at(v, RAGDOLL_LEG_LENGTH);
+                    procedural * (1.0 - w) + by_distance * w
+                }
+                _ => procedural,
+            };
             self.gait_phase = (self.gait_phase + dt * cadence) % (std::f32::consts::TAU);
         } else {
             self.run_blend = (self.run_blend - dt * 6.5).max(0.0);
@@ -1150,7 +1214,7 @@ impl ParkourWorld {
 
         // Prevent capsule-shin floor drag during running stride while keeping high grip at idle/landing/wall-brace
         let shin_friction = if effective_run_mag > 0.08 || self.run_blend > 0.08 || self.parkour_roll_timer > 0.0 {
-            0.03
+            if self.parkour_roll_timer > 0.0 { 0.03 } else { self.locomotion_tuning.run_shin_friction }
         } else {
             1.1
         };
@@ -1248,6 +1312,10 @@ impl ParkourWorld {
             speed_vault,
             parkour_roll,
             ground_tuck: self.ground_tuck,
+            reference: self.run_reference.as_ref().map(|r| {
+                r.sample(crate::mocap_reference::cycle_phase_from_gait(self.gait_phase))
+            }),
+            reference_weight: self.reference_weight(telem.speed_horiz),
         };
 
         // Compute Subconscious + Conscious blended joint targets (all clamped to AnatomicalJointLimits)
@@ -1520,8 +1588,19 @@ impl ParkourWorld {
             } else {
                 220.0
             };
-            let fx = ((desired_vel.x - pelvis_linvel.x) * horiz_gain).clamp(-560.0, 560.0);
-            let fz = ((desired_vel.z - pelvis_linvel.z) * horiz_gain).clamp(-560.0, 560.0);
+            let (support_scale, propulsion_scale) = if move_mag > 0.05 && self.run_blend > 0.08 {
+                (
+                    self.locomotion_tuning.run_support_scale,
+                    self.locomotion_tuning.run_propulsion_scale,
+                )
+            } else {
+                (1.0, 1.0)
+            };
+            let vertical_support = vertical_support * support_scale;
+            let fx = ((desired_vel.x - pelvis_linvel.x) * horiz_gain).clamp(-560.0, 560.0)
+                * propulsion_scale;
+            let fz = ((desired_vel.z - pelvis_linvel.z) * horiz_gain).clamp(-560.0, 560.0)
+                * propulsion_scale;
 
             let target_up = vector![
                 pose.target_torso_up[0],
@@ -2778,6 +2857,23 @@ impl ParkourWorld {
     /// Total mass of the 11 ragdoll bodies (kg).
     pub fn rig_mass(&self) -> f32 {
         self.rig.bodies.iter().map(|&h| self.rigid_body_set[h].mass()).sum()
+    }
+
+    /// How much the mocap reference drives the gait at this horizontal speed `[0, 1]`
+    /// (0 when there is no reference).
+    pub fn reference_weight(&self, speed_horiz: f32) -> f32 {
+        if self.run_reference.is_none() {
+            return 0.0;
+        }
+        let smooth = |u: f32| {
+            let u = u.clamp(0.0, 1.0);
+            u * u * (3.0 - 2.0 * u)
+        };
+        let t = &self.locomotion_tuning;
+        let span = (t.reference_fade_speed - t.reference_full_speed).max(1e-3);
+        let by_speed = 1.0 - smooth((speed_horiz - t.reference_full_speed) / span);
+        let settled = smooth((self.steady_run_time - 0.4) / 0.5);
+        by_speed * settled
     }
 
     pub fn compute_telemetry(&self) -> PhysicsTelemetry {

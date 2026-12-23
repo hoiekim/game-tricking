@@ -4,6 +4,7 @@ pub mod demo_scripts;
 pub mod environment;
 pub mod gait_metrics;
 pub mod hud;
+pub mod mocap_reference;
 pub mod physics;
 pub mod shaders;
 pub mod subconscious;
