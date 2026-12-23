@@ -395,6 +395,9 @@ pub struct ParkourWorld {
     pub air_conserved_omega_mag: f32,
     /// Effective normalized body rotational inertia factor in free fall (1.0 = open, 0.56 = tucked)
     pub air_inertia_factor: f32,
+    /// Total external support force (x, y, z in N) applied to pelvis + torso by grounded
+    /// locomotion support during the last substep. Zero when no support was applied.
+    pub ground_assist_force: [f32; 3],
 }
 
 impl ParkourWorld {
@@ -404,12 +407,32 @@ impl ParkourWorld {
 
     /// Spawns the warehouse and humanoid rig with Pelvis centered at `origin`.
     pub fn new_at(origin: Vector<Real>) -> Self {
+        Self::new_in(origin, false)
+    }
+
+    /// Spawns the humanoid on an empty 400 m x 400 m floor (no walls or obstacles), for long
+    /// steady-state locomotion measurements such as the gait report.
+    pub fn new_runway_at(origin: Vector<Real>) -> Self {
+        Self::new_in(origin, true)
+    }
+
+    fn new_in(origin: Vector<Real>, runway: bool) -> Self {
         let mut rigid_body_set = RigidBodySet::new();
         let mut collider_set = ColliderSet::new();
         let mut impulse_joint_set = ImpulseJointSet::new();
 
-        // Build static environment colliders (warehouse floor, walls, columns & parkour blocks)
-        Self::build_environment_colliders(&mut collider_set);
+        if runway {
+            let floor = ColliderBuilder::cuboid(200.0, 0.5, 200.0)
+                .translation(vector![0.0, -0.5, 0.0])
+                .friction(1.1)
+                .restitution(0.0)
+                .collision_groups(InteractionGroups::new(Group::GROUP_2, Group::ALL))
+                .build();
+            collider_set.insert(floor);
+        } else {
+            // Build static environment colliders (warehouse floor, walls, columns & parkour blocks)
+            Self::build_environment_colliders(&mut collider_set);
+        }
 
         let joint_limits = AnatomicalJointLimits::default();
 
@@ -475,6 +498,7 @@ impl ParkourWorld {
             air_conserved_l_mag: 0.0,
             air_conserved_omega_mag: 0.0,
             air_inertia_factor: 1.0,
+            ground_assist_force: [0.0; 3],
         }
     }
 
@@ -1008,6 +1032,7 @@ impl ParkourWorld {
     }
 
     fn apply_limb_controls(&mut self, dt: f32, input: LimbInput, telem: &PhysicsTelemetry) {
+        self.ground_assist_force = [0.0; 3];
         // CRITICAL: Rapier's add_force / add_torque persist across steps unless reset!
         for &h in &self.rig.bodies {
             let rb = &mut self.rigid_body_set[h];
@@ -1528,6 +1553,11 @@ impl ParkourWorld {
             } else {
                 (0.60, 0.40)
             };
+            self.ground_assist_force = [
+                fx * (pelvis_h_share + torso_h_share),
+                vertical_support,
+                fz * (pelvis_h_share + torso_h_share),
+            ];
             let pelvis_rb = &mut self.rigid_body_set[pelvis_h];
             pelvis_rb.add_force(
                 vector![fx * pelvis_h_share, vertical_support * 0.58, fz * pelvis_h_share],
@@ -2727,6 +2757,27 @@ impl ParkourWorld {
         }
 
         (wall_contact, closest_normal, obstacle_vault_ready, obstacle_top_y)
+    }
+
+    /// Per-leg physical floor contact `[left, right]`: true when that shin collider has an
+    /// active contact with an upward-facing surface (|normal.y| > 0.55).
+    pub fn foot_floor_contacts(&self) -> [bool; 2] {
+        let has = |part: BodyPart| -> bool {
+            let ch = self.rig.colliders[part as usize];
+            self.narrow_phase.contact_pairs_with(ch).any(|pair| {
+                pair.has_any_active_contact
+                    && pair
+                        .manifolds
+                        .iter()
+                        .any(|m| !m.points.is_empty() && m.data.normal.y.abs() > 0.55)
+            })
+        };
+        [has(BodyPart::LeftShin), has(BodyPart::RightShin)]
+    }
+
+    /// Total mass of the 11 ragdoll bodies (kg).
+    pub fn rig_mass(&self) -> f32 {
+        self.rig.bodies.iter().map(|&h| self.rigid_body_set[h].mass()).sum()
     }
 
     pub fn compute_telemetry(&self) -> PhysicsTelemetry {
