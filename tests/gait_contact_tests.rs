@@ -66,3 +66,24 @@ fn sprint_feet_stay_planted_and_timing_is_human() {
         failures.join("\n  ")
     );
 }
+
+/// Visible feet (issue #1): with visual foot planting, the rendered feet stay put while planted
+/// at every running speed, even though the physics body is still carried by support forces.
+#[test]
+fn visible_feet_stay_planted_while_running() {
+    for mag in [0.25_f32, 0.65, 1.0] {
+        let rec = record_steady_run(mag, 3.0, 6.0);
+        let st = analyze(&rec.visible_frames(), rec.body_weight);
+        println!("visible feet at input {mag}: {st:#?}");
+        assert!(
+            st.skate_ratio <= 0.10,
+            "input {mag}: {:.0}% of visible contact frames skate",
+            st.skate_ratio * 100.0
+        );
+        assert!(
+            st.skate_mean <= 0.30,
+            "input {mag}: visible planted feet move {:.2} m/s",
+            st.skate_mean
+        );
+    }
+}

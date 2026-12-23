@@ -93,6 +93,10 @@ cargo test --test motion_naturalness_audit -- --nocapture
 1. `gait_report_records_contacts_and_steps` — Sanity check that the gait recorder finds foot contacts and alternating strikes on the empty runway floor.
 2. `sprint_feet_stay_planted_and_timing_is_human` (`#[ignore]` until mocap tracking lands, issue #1) — Gait gate: planted-foot skate, step frequency, duty factor and flight time against motion-capture practice and published runner data. Run with `cargo test --release --test gait_contact_tests -- --ignored --nocapture`.
 
+### Visual foot planting (`src/foot_lock.rs`, issue #1)
+
+While running, the rendered feet are planned instead of copied from the physics feet: each foot is planted for the stance part of its gait cycle (duty factor from runner data) where the hip passes over it at mid-stance, swings along an arc in between, and the thigh and shin are solved with two-bone IK; late in stance the heel lifts about the ball of the foot, and the visible pelvis drops up to 10 cm when a leg can't otherwise reach. The simulation is unchanged. `cargo run --release --example gait_report -- --visible` scores the rendered feet, and `visible_feet_stay_planted_while_running` gates them.
+
 ### Gait report (`examples/gait_report.rs`, issue #1)
 
 ```bash
@@ -117,6 +121,7 @@ WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=/path/to/game-tricking \
 
 | CLI Flag | Output | Purpose |
 | :--- | :--- | :--- |
+| `--capture-run-video <dir> [--no-foot-lock]` | 216 frames @ 24 fps | Side-view straight runs at slow jog, run and sprint input (issue #1); `--no-foot-lock` renders without visual foot planting for before/after comparison |
 | `--capture-demo <dir>` | 6 hero PNGs | Character front, closeup, warehouse establishing, Cart-Full hand-plant, Cart-Full twist apex, Corkscrew apex |
 | `--capture-scenarios <dir>` | 6 scenario PNGs | Sprint stride, jump cushion, plinth stand, wall-brace, vault, container drop |
 | `--capture-filmstrips <dir>` | Multi-angle trick strips | 3/4 + side-view biomechanics frames for Corkscrew and Cart-Full |
