@@ -229,7 +229,8 @@ pub fn spawn_parkour_character(
         ..default()
     });
     let dust_mat = std_materials.add(StandardMaterial {
-        base_color: Color::srgba(0.86, 0.82, 0.72, 0.42),
+        base_color: Color::srgba(0.95, 0.96, 0.98, 0.44),
+        emissive: LinearRgba::rgb(0.45, 0.48, 0.52),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
         ..default()
@@ -771,34 +772,46 @@ pub fn update_motion_trails(
         }
     }
 
-    // 7. Spawn sleek velocity-aligned aerodynamic ribbon streaks from hands & feet during mid-trick slow-mo!
+    // 7. Spawn sleek velocity-aligned aerodynamic speed ribbons (Rooftops & Alleys feel!)
+    //    during high-speed sprints, Speed Vaults, AND mid-trick slow-motion!
     let lh = Vec3::from_array(telem.left_hand_pos);
     let rh = Vec3::from_array(telem.right_hand_pos);
     let lf = Vec3::from_array(telem.left_foot_pos);
     let rf = Vec3::from_array(telem.right_foot_pos);
 
-    if detector.is_mid_trick() {
+    let fast_flow = detector.is_mid_trick() || telem.speed_horiz > 4.4 || !telem.feet_grounded;
+    if fast_flow {
         assets.timer += dt;
-        if assets.timer >= 0.012 {
+        let interval = if detector.is_mid_trick() { 0.011 } else { 0.022 };
+        if assets.timer >= interval {
             assets.timer = 0.0;
-            let hand_mat = if detector.combo_count >= 2 {
-                assets.cyan_mat.clone()
+            let (hand_mat, foot_mat, thickness, life) = if detector.is_mid_trick() {
+                let hm = if detector.combo_count >= 2 {
+                    assets.cyan_mat.clone()
+                } else {
+                    assets.warm_mat.clone()
+                };
+                (hm, assets.coral_mat.clone(), 0.92_f32, 0.42_f32)
             } else {
-                assets.warm_mat.clone()
+                // Sleek crisp white-mist wind ribbons trailing feet & wrists on fast sprints & vaults!
+                (assets.dust_mat.clone(), assets.dust_mat.clone(), 0.58_f32, 0.24_f32)
             };
             let pairs = [
-                (lh, assets.prev_l_hand, hand_mat.clone(), 0.42_f32),
-                (rh, assets.prev_r_hand, hand_mat, 0.42_f32),
-                (lf, assets.prev_l_foot, assets.coral_mat.clone(), 0.36_f32),
-                (rf, assets.prev_r_foot, assets.coral_mat.clone(), 0.36_f32),
+                (lh, assets.prev_l_hand, hand_mat.clone(), life),
+                (rh, assets.prev_r_hand, hand_mat, life),
+                (lf, assets.prev_l_foot, foot_mat.clone(), life * 0.90),
+                (rf, assets.prev_r_foot, foot_mat, life * 0.90),
             ];
             for (cur, prev_opt, mat, max_age) in pairs {
                 let delta = prev_opt.map(|p| cur - p).unwrap_or(Vec3::Y * 0.06);
                 let len = delta.length();
+                if !detector.is_mid_trick() && len < 0.06 {
+                    continue;
+                }
                 let dir = if len > 0.008 { delta / len } else { Vec3::Y };
                 let rot = Quat::from_rotation_arc(Vec3::Y, dir);
-                let stretch = (len * 5.2).clamp(0.75, 2.8);
-                let base_scale = Vec3::new(0.85, stretch, 0.85);
+                let stretch = (len * 6.2).clamp(0.85, 3.6);
+                let base_scale = Vec3::new(thickness, stretch, thickness);
                 let mid = prev_opt.map(|p| (p + cur) * 0.5).unwrap_or(cur);
                 commands.spawn((
                     Mesh3d(assets.streak_mesh.clone()),

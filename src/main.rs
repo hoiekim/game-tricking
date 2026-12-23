@@ -65,7 +65,7 @@ struct SimState {
     prev_feet_grounded: bool,
 }
 
-/// AAA dynamic third-person camera state: orbit angles, preset, dynamic FOV & landing impact thump.
+/// AAA dynamic third-person chase camera state: orbit angles, dynamic FOV, Dutch roll & landing thump.
 #[derive(Resource)]
 struct CameraRigState {
     preset: usize,
@@ -73,6 +73,7 @@ struct CameraRigState {
     orbit_pitch: f32,
     current_look: Vec3,
     current_fov_deg: f32,
+    current_roll: f32,
     impact_dip: f32,
 }
 
@@ -80,10 +81,11 @@ impl Default for CameraRigState {
     fn default() -> Self {
         Self {
             preset: 0,
-            orbit_yaw: 0.62,
-            orbit_pitch: 0.24,
-            current_look: Vec3::new(0.0, 1.15, -0.4),
-            current_fov_deg: 52.0,
+            orbit_yaw: 0.16,
+            orbit_pitch: 0.08,
+            current_look: Vec3::new(0.0, 1.10, -0.8),
+            current_fov_deg: 64.0,
+            current_roll: 0.0,
             impact_dip: 0.0,
         }
     }
@@ -98,6 +100,7 @@ enum CaptureMode {
     Filmstrips,
     MotionAudit,
     PhysicsAudit,
+    DemoVideo,
 }
 
 #[derive(Resource, Default)]
@@ -118,6 +121,10 @@ fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     let (capture_dir, capture_mode) = {
         let args: Vec<String> = std::env::args().collect();
+        let demo_vid = args
+            .windows(2)
+            .find(|w| w[0] == "--capture-demo-video")
+            .map(|w| PathBuf::from(&w[1]));
         let phys_audit = args
             .windows(2)
             .find(|w| w[0] == "--capture-physics-audit")
@@ -138,7 +145,9 @@ fn main() {
             .windows(2)
             .find(|w| w[0] == "--capture-demo")
             .map(|w| PathBuf::from(&w[1]));
-        let (dir, mode) = if let Some(d) = phys_audit {
+        let (dir, mode) = if let Some(d) = demo_vid {
+            (Some(d), CaptureMode::DemoVideo)
+        } else if let Some(d) = phys_audit {
             (Some(d), CaptureMode::PhysicsAudit)
         } else if let Some(d) = audit {
             (Some(d), CaptureMode::MotionAudit)
@@ -156,6 +165,12 @@ fn main() {
     };
     #[cfg(target_arch = "wasm32")]
     let (capture_dir, capture_mode): (Option<PathBuf>, CaptureMode) = (None, CaptureMode::Demo);
+
+    let win_res = if capture_mode == CaptureMode::DemoVideo {
+        (854.0_f32, 480.0_f32)
+    } else {
+        (1280.0_f32, 720.0_f32)
+    };
 
     let world = ParkourWorld::new();
     let telemetry = world.compute_telemetry();
@@ -187,7 +202,7 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "STRIDE // Physics Street Parkour & Tricking".into(),
-                        resolution: (1280.0_f32, 720.0_f32).into(),
+                        resolution: win_res.into(),
                         canvas: Some("#game-canvas".into()),
                         fit_canvas_to_parent: true,
                         prevent_default_event_handling: true,
@@ -228,7 +243,7 @@ fn setup_camera(mut commands: Commands) {
         .spawn((
             Camera3d::default(),
             Projection::Perspective(PerspectiveProjection {
-                fov: 52.0_f32.to_radians(),
+                fov: 64.0_f32.to_radians(),
                 ..default()
             }),
             Camera {
@@ -236,10 +251,10 @@ fn setup_camera(mut commands: Commands) {
                 ..default()
             },
             DistanceFog {
-                color: Color::srgb(0.64, 0.72, 0.75),
+                color: Color::srgb(0.68, 0.76, 0.80),
                 falloff: FogFalloff::Linear {
-                    start: 19.0,
-                    end: 66.0,
+                    start: 30.0,
+                    end: 105.0,
                 },
                 ..default()
             },
@@ -497,9 +512,9 @@ fn camera_follow_system(
     };
     let p = Vec3::from_array(sim.telemetry.pelvis_pos);
 
-    if capture.output_dir.is_some() {
+    if capture.output_dir.is_some() && capture.mode != CaptureMode::DemoVideo {
         let (cam_pos, look_target) = match capture.mode {
-            CaptureMode::PhysicsAudit => {
+            CaptureMode::PhysicsAudit | CaptureMode::DemoVideo => {
                 let pass = capture.stage / 6;
                 let cam_y = (p.y * 0.45 + 0.95).clamp(1.05, 2.35);
                 let look_y = (p.y * 0.65 + 0.25).clamp(0.72, 1.95);
@@ -593,7 +608,12 @@ fn camera_follow_system(
     }
 
     // --- Interactive AAA Dynamic Camera ---
-    let dt = time.delta_secs().clamp(0.001, 0.05);
+    let is_demo_video = capture.output_dir.is_some() && capture.mode == CaptureMode::DemoVideo;
+    let dt = if is_demo_video {
+        1.0 / 24.0
+    } else {
+        time.delta_secs().clamp(0.001, 0.05)
+    };
 
     // Mouse-drag orbit (Right/Middle drag anywhere, or Left drag when touch pad is hidden)
     let allow_orbit = mouse_buttons.pressed(MouseButton::Right)
@@ -611,48 +631,98 @@ fn camera_follow_system(
     // Decay subtle landing impact cushion dip
     rig.impact_dip *= (-dt * 8.5).exp();
 
-    // Camera presets: 0 = Dynamic Street 3/4, 1 = Low Hero Skate-Style, 2 = Wide Arena
+    // Smooth auto-follow behind runner's heading while sprinting (unless user is dragging mouse!)
+    if !allow_orbit && sim.telemetry.speed_horiz > 1.8 && sim.telemetry.feet_grounded {
+        let desired_yaw = sim.telemetry.facing_yaw + 0.16;
+        let mut dy = (desired_yaw - rig.orbit_yaw) % std::f32::consts::TAU;
+        if dy > std::f32::consts::PI {
+            dy -= std::f32::consts::TAU;
+        } else if dy < -std::f32::consts::PI {
+            dy += std::f32::consts::TAU;
+        }
+        rig.orbit_yaw += dy * (dt * 2.4).clamp(0.0, 0.25);
+    }
+
+    // Camera presets: 0 = Rooftops & Alleys Close Chase, 1 = Low Hero Skate-Style, 2 = Wide Arena
     let (base_dist, pitch_bias, height_bias) = match rig.preset {
-        1 => (4.2, -0.10, 0.78),
-        2 => (7.8, 0.22, 2.55),
-        _ => (5.3, 0.0, 1.38),
+        1 => (2.95, -0.06, 0.56),
+        2 => (6.8, 0.20, 2.25),
+        _ => (3.55, 0.0, 0.74),
     };
 
-    // Slight dramatic pull-in & slow orbit flourish during mid-trick slow-motion!
+    // Slight dramatic pull-in & low heroic sweep during mid-trick slow-motion!
     let slowmo_t = if sim.detector.is_mid_trick() {
         ((1.0 - sim.detector.time_scale) / 0.75).clamp(0.0, 1.0)
     } else {
         0.0
     };
-    let dist = base_dist * (1.0 - 0.14 * slowmo_t);
-    let pitch = (rig.orbit_pitch + pitch_bias).clamp(-0.06, 0.78);
+    let speed_norm = (sim.telemetry.speed_horiz / 6.2).clamp(0.0, 1.0);
+    let dist = base_dist * (1.0 - 0.14 * slowmo_t + 0.08 * speed_norm);
+    let pitch = (rig.orbit_pitch + pitch_bias - 0.04 * slowmo_t).clamp(-0.08, 0.75);
     let yaw = rig.orbit_yaw;
 
+    // Subtle athletic stride camera breath/sway when sprinting so locomotion feels visceral!
+    let stride_w = if sim.telemetry.feet_grounded {
+        sim.world.run_blend * speed_norm
+    } else {
+        0.0
+    };
+    let stride_bob_y = (sim.telemetry.gait_phase * 2.0).sin() * 0.024 * stride_w;
+    let stride_sway_x = sim.telemetry.gait_phase.sin() * 0.018 * stride_w;
+
     let orbit_offset = Vec3::new(
-        dist * yaw.sin() * pitch.cos(),
-        height_bias + dist * pitch.sin() - rig.impact_dip,
+        dist * yaw.sin() * pitch.cos() + stride_sway_x,
+        height_bias + dist * pitch.sin() - rig.impact_dip * 1.15 + stride_bob_y,
         dist * yaw.cos() * pitch.cos(),
     );
 
-    // Subtle velocity look-ahead so the player always sees upcoming rails, ramps & landings!
+    // Forward velocity look-ahead angled toward the horizon so rails, ramps & sunlit skylights shine!
     let vel = Vec3::from_array(sim.telemetry.pelvis_vel);
-    let look_ahead = Vec3::new(vel.x * 0.18, (vel.y * 0.08).clamp(-0.25, 0.35), vel.z * 0.18);
-    let desired_look = p + Vec3::new(0.0, 0.22 - rig.impact_dip * 0.4, -0.25) + look_ahead;
+    let look_ahead = Vec3::new(vel.x * 0.24, (vel.y * 0.10).clamp(-0.22, 0.42), vel.z * 0.24);
+    let desired_look = p + Vec3::new(0.0, 0.34 - rig.impact_dip * 0.45, -0.35) + look_ahead;
 
     let mut target_pos = p + orbit_offset;
     target_pos.x = target_pos.x.clamp(-9.2, 9.2);
-    target_pos.y = target_pos.y.clamp(0.85, 9.4);
+    target_pos.y = target_pos.y.clamp(0.68, 9.2);
     target_pos.z = target_pos.z.clamp(-19.4, 5.9);
 
-    let follow_alpha = (1.0 - (-dt * 8.5).exp()).clamp(0.04, 0.35);
-    cam.translation = cam.translation.lerp(target_pos, follow_alpha);
-    rig.current_look = rig.current_look.lerp(desired_look, (1.0 - (-dt * 11.0).exp()).clamp(0.05, 0.45));
-    cam.look_at(rig.current_look, Vec3::Y);
+    let snap_demo_clip = is_demo_video
+        && (capture.stage == 0 || capture.stage == 70 || capture.stage == 144);
+    if snap_demo_clip {
+        cam.translation = target_pos;
+        rig.current_look = desired_look;
+        rig.current_roll = 0.0;
+    } else {
+        let follow_alpha = (1.0 - (-dt * 7.8).exp()).clamp(0.04, 0.36);
+        cam.translation = cam.translation.lerp(target_pos, follow_alpha);
+        rig.current_look = rig
+            .current_look
+            .lerp(desired_look, (1.0 - (-dt * 11.5).exp()).clamp(0.05, 0.46));
+    }
 
-    // Dynamic FOV: widens smoothly on high-speed sprint (+7 deg), narrows dramatically during slow-mo (-8 deg)!
-    let speed_norm = (sim.telemetry.speed_horiz / 6.2).clamp(0.0, 1.0);
-    let target_fov = 52.0 + speed_norm * 6.5 - slowmo_t * 8.5;
-    rig.current_fov_deg += (target_fov - rig.current_fov_deg) * (dt * 6.0).clamp(0.0, 1.0);
+    // Dynamic Dutch-angle roll tilt during turns, Speed Vaults & aerial tricks (Rooftops & Alleys feel!)
+    let vault_roll = if sim.world.speed_vault_timer > 0.0 {
+        0.105
+    } else {
+        0.0
+    };
+    let trick_roll = if sim.detector.is_mid_trick() {
+        (sim.telemetry.roll_flip_rate * 0.018 + sim.telemetry.twist_rate * 0.014).clamp(-0.14, 0.14)
+    } else {
+        0.0
+    };
+    let turn_roll = (-sim.world.turn_rate * 0.018).clamp(-0.08, 0.08);
+    let target_roll = (vault_roll + trick_roll + turn_roll).clamp(-0.15, 0.15);
+    rig.current_roll += (target_roll - rig.current_roll) * (dt * 7.5).clamp(0.0, 1.0);
+
+    cam.look_at(rig.current_look, Vec3::Y);
+    if rig.current_roll.abs() > 1e-4 {
+        cam.rotate_local_z(rig.current_roll);
+    }
+
+    // Dynamic adrenaline FOV: 62 deg idle -> 73 deg sprint surge -> 55 deg slow-mo focus!
+    let target_fov = 62.0 + speed_norm * 11.0 - slowmo_t * 9.5;
+    rig.current_fov_deg += (target_fov - rig.current_fov_deg) * (dt * 6.5).clamp(0.0, 1.0);
     if let Projection::Perspective(ref mut p_proj) = *proj {
         p_proj.fov = rig.current_fov_deg.to_radians();
     }
@@ -766,6 +836,92 @@ fn capture_demo_driver_system(
         return;
     }
 
+    // Continuous 24fps real-gameplay MP4 frame recorder (3 showcase lines: Vault+Roll, Corkscrew, Cart-Full)
+    if cap.mode == CaptureMode::DemoVideo {
+        const TOTAL_VIDEO_FRAMES: usize = 216; // 9.0 seconds @ 24fps
+        const FPS: f32 = 24.0;
+        let real_dt = 1.0 / FPS;
+
+        if cap.stage >= TOTAL_VIDEO_FRAMES {
+            cap.stage_frames += 1;
+            if cap.stage_frames > 12 {
+                exit.send(AppExit::Success);
+            }
+            return;
+        }
+
+        // Clip transitions: 0 = Crate Speed Vault + Concrete Safety Roll + Sprint, 70 = Corkscrew (slow-mo), 144 = Cart-Full (slow-mo)
+        if cap.stage == 0 {
+            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(-5.5, 0.94, 1.4));
+            sim.detector = TrickDetector::new(55.0);
+            sim.active_demo = None;
+            cap.sim_elapsed = 0.0;
+        } else if cap.stage == 70 {
+            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(0.0, 0.94, 2.4));
+            sim.detector = TrickDetector::new(55.0);
+            sim.active_demo = Some((DemoSequence::Corkscrew, 0.0));
+            cap.sim_elapsed = 0.0;
+        } else if cap.stage == 144 {
+            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(0.0, 0.94, 2.4));
+            sim.detector = TrickDetector::new(55.0);
+            sim.active_demo = Some((DemoSequence::CartFull, 0.0));
+            cap.sim_elapsed = 0.0;
+        }
+
+        // Advance 2 crisp physics sub-ticks per 24fps video frame using REAL slow-mo time dilation!
+        let sub_real_dt = real_dt * 0.5;
+        for _ in 0..2 {
+            let pre = sim.world.compute_telemetry();
+            let input = if cap.stage < 70 {
+                // Clip 1: Sprint at teal vault crate -> Side-Sweep Speed Vault -> Safety Roll on open concrete -> Sprint to ramp!
+                let do_vault = pre.obstacle_vault_ready && sim.world.vault_cooldown <= 0.0;
+                if do_vault {
+                    LimbInput {
+                        move_dir: [0.0, 1.0],
+                        arm_raise: -1.0,
+                        push_off: true,
+                        ..Default::default()
+                    }
+                } else if (!pre.feet_grounded && pre.pelvis_vel[1] < -0.5)
+                    || sim.world.parkour_roll_timer > 0.0
+                {
+                    LimbInput {
+                        move_dir: [0.0, 1.0],
+                        torso_pitch: 0.9,
+                        ..Default::default()
+                    }
+                } else {
+                    LimbInput {
+                        move_dir: [0.0, 1.0],
+                        ..Default::default()
+                    }
+                }
+            } else if cap.stage < 144 {
+                DemoSequence::Corkscrew.sample_input(cap.sim_elapsed)
+            } else {
+                DemoSequence::CartFull.sample_input(cap.sim_elapsed)
+            };
+
+            let sim_dt = sub_real_dt * sim.detector.time_scale;
+            let telem = sim.world.step(sim_dt, input);
+            sim.detector.update(sub_real_dt, sim_dt, &telem, &input);
+            sim.telemetry = telem;
+            sim.last_input = input;
+            cap.sim_elapsed += sim_dt;
+            if let Some((s, _)) = sim.active_demo {
+                sim.active_demo = Some((s, cap.sim_elapsed));
+            }
+        }
+
+        let out_path = dir.join(format!("frame_{:04}.png", cap.stage));
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(out_path));
+        cap.stage += 1;
+        cap.stage_frames = 0;
+        return;
+    }
+
     cap.stage_frames += 1;
 
     let demo_stages: [(&str, Option<DemoSequence>, f32); 6] = [
@@ -805,7 +961,7 @@ fn capture_demo_driver_system(
         CaptureMode::Scenarios => scenario_stages.len(),
         CaptureMode::Filmstrips => 40,
         CaptureMode::MotionAudit => 60,
-        CaptureMode::PhysicsAudit => 30,
+        CaptureMode::PhysicsAudit | CaptureMode::DemoVideo => 30,
     };
 
     if cap.stage >= total_stages {
@@ -831,7 +987,7 @@ fn capture_demo_driver_system(
     }
 
     let (filename, target_t, film_seq, is_new_pass) = match cap.mode {
-        CaptureMode::PhysicsAudit => {
+        CaptureMode::PhysicsAudit | CaptureMode::DemoVideo => {
             let pass = cap.stage / 6;
             let idx = cap.stage % 6;
             let (prefix, seq, times) = match pass {
@@ -916,7 +1072,10 @@ fn capture_demo_driver_system(
                 ));
                 sim.active_demo = film_seq.map(|s| (s, 0.0));
             }
-            CaptureMode::Demo | CaptureMode::Filmstrips | CaptureMode::PhysicsAudit => {
+            CaptureMode::Demo
+            | CaptureMode::Filmstrips
+            | CaptureMode::PhysicsAudit
+            | CaptureMode::DemoVideo => {
                 sim.world.reset();
                 sim.active_demo = film_seq.map(|s| (s, 0.0));
             }
@@ -950,7 +1109,7 @@ fn capture_demo_driver_system(
                 CaptureMode::Scenarios => {
                     sample_scenario_stage_input(cap.stage, cap.sim_elapsed, &pre)
                 }
-                CaptureMode::PhysicsAudit => {
+                CaptureMode::PhysicsAudit | CaptureMode::DemoVideo => {
                     let pass = cap.stage / 6;
                     let t = cap.sim_elapsed;
                     match pass {

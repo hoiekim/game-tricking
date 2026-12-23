@@ -280,11 +280,15 @@ impl TrickDetector {
             && !telem.wall_contact
             && telem.torso_up_dot < 0.72;
 
-        // 2. Airborne acrobatic state (off feet + inverted/tilted or genuine airborne rotational momentum or already in trick)
+        // 2. Airborne acrobatic state (off feet + inverted/tilted or genuine airborne rotational momentum or already in trick).
+        //    Plain Speed Vaults stay 100% full-speed so obstacle traversal feels snappy & explosive!
         let l_com = telem.total_angular_momentum;
         let l_com_mag = (l_com[0] * l_com[0] + l_com[1] * l_com[1] + l_com[2] * l_com[2]).sqrt();
         let airborne = !telem.feet_grounded && !telem.hands_grounded;
+        let in_plain_vault =
+            telem.in_speed_vault || (self.had_vault && l_com_mag < 12.0 && telem.torso_up_dot > 0.15);
         let acrobatic_air = airborne
+            && !in_plain_vault
             && (telem.torso_up_dot < 0.60
                 || (telem.angular_speed > 2.6 && l_com_mag > 5.5)
                 || self.flip_deg > 40.0
@@ -339,7 +343,8 @@ impl TrickDetector {
 
                 if upright_grounded {
                     self.grounded_settle_time += sim_dt;
-                    if self.grounded_settle_time >= 0.08 {
+                    // Snappy landing exit (0.04s) so sneakers hit concrete at full explosive momentum!
+                    if self.grounded_settle_time >= 0.04 {
                         self.finish_trick(telem);
                     }
                 } else {
@@ -352,13 +357,14 @@ impl TrickDetector {
             }
         }
 
-        // Smoothly interpolate time_scale toward target based on mid-trick status & experience
+        // Smooth entry into slow-mo, punchy explosive snap-back to 1.0x on touchdown!
         let target_scale = if self.is_mid_trick() {
             Self::slowmo_scale_for_experience(self.experience)
         } else {
             1.0
         };
-        let blend = (real_dt * 12.0).clamp(0.0, 1.0);
+        let blend_rate = if self.is_mid_trick() { 13.0 } else { 24.0 };
+        let blend = (real_dt * blend_rate).clamp(0.0, 1.0);
         self.time_scale += (target_scale - self.time_scale) * blend;
     }
 

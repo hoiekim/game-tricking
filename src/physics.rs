@@ -211,6 +211,8 @@ pub struct PhysicsTelemetry {
     pub just_landed_speed: f32,
     /// True when standing/running on the angled launch kicker ramp
     pub on_ramp: bool,
+    /// True during active Side-Sweep Speed Vault clearance
+    pub in_speed_vault: bool,
     /// Total articulated whole-body angular momentum about the center of mass (kg*m^2/s)
     pub total_angular_momentum: [f32; 3],
 }
@@ -1609,7 +1611,7 @@ impl ParkourWorld {
             }
         }
 
-        // 4b. Parkour Obstacle Hand-Vault (facing a crate/plinth + planting hands O + Push Off Space)
+        // 4b. Parkour Obstacle Hand-Vault (facing a crate/plinth/rail + planting hands O + Push Off Space)
         if telem.feet_grounded
             && telem.obstacle_vault_ready
             && input.push_off
@@ -1617,27 +1619,56 @@ impl ParkourWorld {
             && self.vault_cooldown <= 0.0
             && self.foot_push_cooldown <= 0.0
         {
-            let rise = (telem.obstacle_top_y + 0.45 - telem.ground_y).clamp(0.85, 1.75);
-            let vault_vy = (2.0 * 14.5 * rise).sqrt().clamp(5.2, 6.9);
-            let vault_fwd = 3.5 + (telem.speed_horiz * 0.22).min(1.1);
+            let obs_rel_h = (telem.obstacle_top_y - telem.ground_y).clamp(0.35, 1.55);
+            let rise = (obs_rel_h + 0.34).clamp(0.68, 1.65);
+            let vault_vy = (2.0 * 14.5 * rise).sqrt().clamp(4.45, 6.75);
+            let vault_fwd = if obs_rel_h < 0.72 {
+                // Sleek low-arc Rooftops & Alleys speed-vault over waist-high steel rails!
+                4.5 + (telem.speed_horiz * 0.20).min(1.1)
+            } else {
+                3.6 + (telem.speed_horiz * 0.22).min(1.1)
+            };
             let target_v = heading_fwd * vault_fwd + Vector::y() * vault_vy;
             self.takeoff_drive = TakeoffDrive {
-                remaining: 0.10,
+                remaining: 0.09,
                 target_vel: [target_v.x, target_v.y, target_v.z],
                 target_angvel: [0.0, 0.0, 0.0],
                 drive_angvel: false,
             };
             self.step_vaulted = true;
-            self.speed_vault_timer = 0.40;
+            self.speed_vault_timer = 0.38;
             self.vault_cooldown = 0.55;
             self.foot_push_cooldown = 0.50;
         }
 
-        // 4c. Parkour Safety Shoulder Roll Momentum Flow (full smooth 360-deg diagonal roll -> upright sprint!)
+        // 4c. Parkour Safety Shoulder Roll Momentum Flow (wall-safe 360-deg diagonal roll -> upright sprint!)
         if self.parkour_roll_timer > 0.0 {
-            let desired_roll_fwd = 5.0_f32;
-            let cur_fwd = pelvis_linvel.dot(&heading_fwd);
-            let fwd_push = heading_fwd * ((desired_roll_fwd - cur_fwd) * 210.0).clamp(-260.0, 420.0);
+            let mut desired_roll_vel = heading_fwd * 4.85;
+            let mut roll_blocked = false;
+            if telem.wall_contact && wall_n.norm_squared() > 0.5 {
+                let into = desired_roll_vel.dot(&wall_n);
+                if into < -1.2 {
+                    desired_roll_vel -= wall_n * into;
+                    // Never shove torso into a wall or shipping container during a roll — pop smoothly upright!
+                    if moving_into_wall > 0.55 || heading_fwd.dot(&wall_n) < -0.55 {
+                        roll_blocked = true;
+                    }
+                }
+            }
+            if roll_blocked {
+                self.parkour_roll_timer = self.parkour_roll_timer.min(0.12);
+            }
+
+            let vel_err = vector![
+                desired_roll_vel.x - pelvis_linvel.x,
+                0.0,
+                desired_roll_vel.z - pelvis_linvel.z
+            ];
+            let fwd_push = vector![
+                (vel_err.x * 210.0).clamp(-320.0, 420.0),
+                0.0,
+                (vel_err.z * 210.0).clamp(-320.0, 420.0)
+            ];
             let pelvis_h_above = pelvis_iso.translation.vector.y - telem.ground_y;
             let avg_vy = pelvis_linvel.y * 0.6 + torso_linvel.y * 0.4;
 
@@ -2687,6 +2718,7 @@ impl ParkourWorld {
             just_wall_kicked: self.step_wall_kicked,
             just_landed_speed: self.step_landed_speed,
             on_ramp,
+            in_speed_vault: self.speed_vault_timer > 0.0,
             total_angular_momentum: [l_com.x, l_com.y, l_com.z],
         }
     }

@@ -69,8 +69,8 @@ pub struct DesktopControlsLegend;
 pub fn spawn_hud(mut commands: Commands) {
     commands.insert_resource(HudState::default());
 
-    let glass_dark = Color::srgba(0.06, 0.08, 0.11, 0.76);
-    let glass_deep = Color::srgba(0.05, 0.07, 0.10, 0.88);
+    let glass_dark = Color::srgba(0.06, 0.08, 0.11, 0.46);
+    let glass_deep = Color::srgba(0.05, 0.07, 0.10, 0.72);
     let ochre = Color::srgb(0.96, 0.72, 0.22);
     let coral = Color::srgb(0.94, 0.34, 0.22);
     let cream = Color::srgb(0.96, 0.94, 0.89);
@@ -624,15 +624,15 @@ pub fn update_hud(
         }
     }
 
-    // 6. Slow-motion warm golden focus vignette border
+    // 6. Sleek subtle slow-motion focus rim (never obscures the action!)
     if let Ok((mut node, mut border)) = q.bars.p2().get_single_mut() {
         if detector.is_mid_trick() {
             let intensity = ((1.0 - detector.time_scale) / 0.85).clamp(0.15, 1.0);
-            node.border = UiRect::all(Val::Px(4.0 + intensity * 5.0));
-            border.0 = Color::srgba(0.96, 0.72, 0.22, 0.30 + intensity * 0.45);
+            node.border = UiRect::all(Val::Px(2.0 + intensity * 2.5));
+            border.0 = Color::srgba(0.96, 0.76, 0.28, 0.22 + intensity * 0.30);
         } else {
             node.border = UiRect::all(Val::Px(0.0));
-            border.0 = Color::srgba(0.96, 0.72, 0.22, 0.0);
+            border.0 = Color::srgba(0.96, 0.76, 0.28, 0.0);
         }
     }
 }
