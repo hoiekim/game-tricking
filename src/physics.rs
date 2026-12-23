@@ -1339,6 +1339,7 @@ impl ParkourWorld {
                 r.sample(crate::mocap_reference::cycle_phase_from_gait(self.gait_phase))
             }),
             reference_weight: self.reference_weight(telem.speed_horiz),
+            settled: self.posture_authority.motor_share(),
         };
 
         // Compute Subconscious + Conscious blended joint targets (all clamped to AnatomicalJointLimits)

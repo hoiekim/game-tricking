@@ -237,6 +237,9 @@ pub struct PoseContext {
     pub reference: Option<crate::mocap_reference::RefPose>,
     /// How much `reference` drives the gait `[0, 1]` (fades out at speeds the clip doesn't cover).
     pub reference_weight: f32,
+    /// How settled the familiar motion is `[0, 1]` (`PostureAuthority::motor_share`): 0 in a
+    /// run-up, 1 once standing, walking or jogging has gone on for a while.
+    pub settled: f32,
 }
 
 impl Default for PoseContext {
@@ -262,6 +265,7 @@ impl Default for PoseContext {
             ground_tuck: 0.0,
             reference: None,
             reference_weight: 0.0,
+            settled: 0.0,
         }
     }
 }
@@ -322,7 +326,12 @@ pub fn compute_coordinated_pose(
     let bank_z = (ctx.turn_rate * 0.34).clamp(-0.42, 0.42);
     // Relaxed upright walking posture easing naturally into athletic forward sprint lean (no chest-pull jerk)
     let gait_lean_x = -0.035 * walk_f - 0.115 * sprint_f;
-    let sub_spine_x = gait_lean_x
+    // Runners lean the trunk forward with speed: about 8 deg at a slow jog and 9-10 deg at a jog
+    // (pelvis tilt plus spine). The original sprint lean already covers faster running, so this
+    // extra lean fades out above 3 m/s.
+    let jog_lean =
+        jog_lean_share(telem.speed_horiz) * ctx.settled.clamp(0.0, 1.0) * (1.0 - crouch) * (1.0 - gtuck);
+    let sub_spine_x = gait_lean_x - 0.045 * jog_lean
         - 0.24 * crouch
         - 0.22 * gtuck
         - 0.34 * jprep
@@ -850,6 +859,7 @@ pub fn compute_coordinated_pose(
         - 0.34 * proll;
 
     let lean_fwd = input.torso_pitch * 0.48
+        + 0.04 * jog_lean
         + (0.045 * rb + 0.105 * sprint_f) * (1.0 - gtuck * 0.5)
         + 0.10 * crouch
         + 0.12 * gtuck
@@ -880,4 +890,13 @@ pub fn compute_coordinated_pose(
         active_subconscious_head: weights.head * (1.0 - head_yaw_demand * 0.35),
         active_subconscious_arms: weights.arms * (1.0 - effective_arm_demand * 0.95),
     }
+}
+
+/// How much of the extra jogging trunk lean applies at horizontal speed `v` (m/s) `[0, 1]`:
+/// building up to 1.4 m/s, held through 3 m/s, gone by 5 m/s.
+pub fn jog_lean_share(v: f32) -> f32 {
+    let up = (v / 1.4).clamp(0.0, 1.0);
+    let down = (1.0 - (v - 3.0) / 2.0).clamp(0.0, 1.0);
+    let s = up.min(down);
+    s * s * (3.0 - 2.0 * s)
 }
