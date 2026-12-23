@@ -406,6 +406,11 @@ pub struct ParkourWorld {
     /// Seconds of uninterrupted plain grounded running (no jumps, tricks, landings). The mocap
     /// reference is a steady-state cycle, so it only fades in once a run has settled.
     pub steady_run_time: f32,
+    /// Visual foot locking for the rendered legs (issue #1). Updated every `step`; changes
+    /// nothing in the simulation.
+    pub foot_lock: crate::foot_lock::FootLockSolver,
+    /// Turns visual foot locking on or off.
+    pub foot_lock_enabled: bool,
 }
 
 /// Knobs for how much of grounded running the legs do versus external support forces (issue #1).
@@ -542,6 +547,8 @@ impl ParkourWorld {
                 .and_then(|csv| crate::mocap_reference::RunCycle::parse(csv).ok()),
             locomotion_tuning: LocomotionTuning::default(),
             steady_run_time: 0.0,
+            foot_lock: crate::foot_lock::FootLockSolver::default(),
+            foot_lock_enabled: true,
         }
     }
 
@@ -1021,6 +1028,7 @@ impl ParkourWorld {
     /// Advance physics by `dt` seconds (scaled by slow-motion outside if desired)
     /// using the player's raw `LimbInput`.
     pub fn step(&mut self, dt: f32, input: LimbInput) -> PhysicsTelemetry {
+        let prev_gait_phase = self.gait_phase;
         self.step_vaulted = false;
         self.step_rolled = false;
         self.step_wall_kicked = false;
@@ -1071,6 +1079,7 @@ impl ParkourWorld {
             self.prev_tucked = input.arm_tuck;
         }
 
+        self.update_foot_lock(clamped_dt, prev_gait_phase);
         self.compute_telemetry()
     }
 
@@ -2857,6 +2866,59 @@ impl ParkourWorld {
     /// Total mass of the 11 ragdoll bodies (kg).
     pub fn rig_mass(&self) -> f32 {
         self.rig.bodies.iter().map(|&h| self.rigid_body_set[h].mass()).sum()
+    }
+
+    /// Which feet the gait clock puts in stance `[left, right]`: from the mocap reference's contact
+    /// labels while it drives the gait, otherwise the procedural rule (stance while the hip sweeps
+    /// back). Says nothing about actual floor contact.
+    pub fn gait_phase_stance(&self, speed_horiz: f32) -> [bool; 2] {
+        match &self.run_reference {
+            Some(r) if self.reference_weight(speed_horiz) > 0.5 => {
+                r.sample(crate::mocap_reference::cycle_phase_from_gait(self.gait_phase)).contact
+            }
+            _ => [
+                self.gait_phase.cos() < 0.15,
+                (self.gait_phase + std::f32::consts::PI).cos() < 0.15,
+            ],
+        }
+    }
+
+    /// Steps the visual foot planner from the current body poses.
+    fn update_foot_lock(&mut self, dt: f32, prev_gait_phase: f32) {
+        if !self.foot_lock_enabled {
+            self.foot_lock.reset();
+            return;
+        }
+        let telem = self.compute_telemetry();
+        let dphi = (self.gait_phase - prev_gait_phase).rem_euclid(std::f32::consts::TAU);
+        let cycle_rate = if dt > 0.0 { dphi / std::f32::consts::TAU / dt } else { 0.0 };
+        let body = crate::foot_lock::BodyInput {
+            running: self.steady_run_time > 0.15 && self.run_blend > 0.15 && telem.feet_grounded,
+            cycle_phase: crate::mocap_reference::cycle_phase_from_gait(self.gait_phase),
+            cycle_rate,
+            velocity: [telem.pelvis_vel[0], 0.0, telem.pelvis_vel[2]],
+            ground_y: telem.ground_y,
+            forward: [-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()],
+        };
+        let pelvis = *self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
+        let leg = |k: usize, thigh: BodyPart, shin: BodyPart| {
+            let side = if k == 0 { -0.11 } else { 0.11 };
+            let hip = pelvis.transform_point(&point![side, -0.09, 0.0]).coords;
+            let knee = self.distal_point(thigh, vector![0.0, -0.21, 0.0]);
+            let ankle = self.distal_point(shin, vector![0.0, -0.24, 0.0]);
+            crate::foot_lock::LegInput {
+                hip: [hip.x, hip.y, hip.z],
+                knee: [knee.x, knee.y, knee.z],
+                ankle: [ankle.x, ankle.y, ankle.z],
+                thigh_len: (knee - hip).norm(),
+                shin_len: (ankle - knee).norm(),
+            }
+        };
+        let legs = [
+            leg(0, BodyPart::LeftThigh, BodyPart::LeftShin),
+            leg(1, BodyPart::RightThigh, BodyPart::RightShin),
+        ];
+        self.foot_lock.update(dt, body, legs);
     }
 
     /// How much the mocap reference drives the gait at this horizontal speed `[0, 1]`

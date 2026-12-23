@@ -465,10 +465,39 @@ pub fn sync_character_visuals(
     let q_lfarm = phys_quat(world, BodyPart::LeftForearm);
     let q_ruarm = phys_quat(world, BodyPart::RightUpperArm);
     let q_rfarm = phys_quat(world, BodyPart::RightForearm);
-    let q_lthigh = phys_quat(world, BodyPart::LeftThigh);
-    let q_lshin = phys_quat(world, BodyPart::LeftShin);
-    let q_rthigh = phys_quat(world, BodyPart::RightThigh);
-    let q_rshin = phys_quat(world, BodyPart::RightShin);
+    let mut q_lthigh = phys_quat(world, BodyPart::LeftThigh);
+    let mut q_lshin = phys_quat(world, BodyPart::LeftShin);
+    let mut q_rthigh = phys_quat(world, BodyPart::RightThigh);
+    let mut q_rshin = phys_quat(world, BodyPart::RightShin);
+
+    // Visual foot planting (issue #1): bend the rendered legs so planted feet stay put on the
+    // floor while running, from the plan the simulation step computed. Rotate each leg bone by
+    // the swing between its physics direction and its solved direction.
+    let leg_solves = world.foot_lock.solves;
+    let arc = |from: [f32; 3], to: [f32; 3]| {
+        let (a, b) = (Vec3::from_array(from), Vec3::from_array(to));
+        match (a.try_normalize(), b.try_normalize()) {
+            (Some(a), Some(b)) => Quat::from_rotation_arc(a, b),
+            _ => Quat::IDENTITY,
+        }
+    };
+    let sub3 = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    for (k, solve) in leg_solves.iter().enumerate() {
+        let Some(sv) = solve else { continue };
+        if sv.weight <= 0.0 && world.foot_lock.pelvis_drop <= 0.0 {
+            continue;
+        }
+        let thigh_fix = arc(sub3(sv.phys_knee, sv.phys_hip), sub3(sv.knee, sv.hip));
+        let shin_fix = arc(sub3(sv.phys_ankle, sv.phys_knee), sub3(sv.ankle, sv.knee));
+        if k == 0 {
+            q_lthigh = (thigh_fix * q_lthigh).normalize();
+            q_lshin = (shin_fix * q_lshin).normalize();
+        } else {
+            q_rthigh = (thigh_fix * q_rthigh).normalize();
+            q_rshin = (shin_fix * q_rshin).normalize();
+        }
+    }
+    let flat_foot = Quat::from_rotation_y(world.facing_yaw);
 
     let rb = world.run_blend.clamp(0.0, 1.0);
     let walk_f = rb.sqrt();
@@ -578,8 +607,24 @@ pub fn sync_character_visuals(
         (fq, tq)
     };
 
-    let (q_lfoot_phys, q_ltoe_phys) = foot_articulation(gp, q_lshin);
-    let (q_rfoot_phys, q_rtoe_phys) = foot_articulation(gp + std::f32::consts::PI, q_rshin);
+    let (mut q_lfoot_phys, mut q_ltoe_phys) = foot_articulation(gp, q_lshin);
+    let (mut q_rfoot_phys, mut q_rtoe_phys) = foot_articulation(gp + std::f32::consts::PI, q_rshin);
+    // A planted foot lies flat on the floor, heading where the character faces.
+    for (k, solve) in leg_solves.iter().enumerate() {
+        let Some(sv) = solve else { continue };
+        if !sv.planted {
+            continue;
+        }
+        let (fq, tq) = if k == 0 {
+            (&mut q_lfoot_phys, &mut q_ltoe_phys)
+        } else {
+            (&mut q_rfoot_phys, &mut q_rtoe_phys)
+        };
+        // Heel lifts about the ball of the foot late in stance; the toes stay flat on the floor.
+        let rolled = (flat_foot * Quat::from_rotation_x(-sv.heel_lift)).normalize();
+        *fq = fq.slerp(rolled, sv.weight).normalize();
+        *tq = tq.slerp(flat_foot, sv.weight).normalize();
+    }
 
     // Assemble world-space physics orientation per bone
     let phys_rots: [Quat; RigBone::COUNT] = [
@@ -614,8 +659,9 @@ pub fn sync_character_visuals(
     }
 
     let pelvis_height_delta = rig.pelvis_bind_y - 0.94;
-    let desired_pelvis_world_pos =
-        pelvis_phys_pos + q_pelvis * Vec3::new(0.0, pelvis_height_delta, 0.0);
+    let desired_pelvis_world_pos = pelvis_phys_pos
+        + q_pelvis * Vec3::new(0.0, pelvis_height_delta, 0.0)
+        - Vec3::Y * world.foot_lock.pelvis_drop;
 
     for bone in RigBone::ALL {
         let idx = bone as usize;

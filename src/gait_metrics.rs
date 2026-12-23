@@ -262,6 +262,9 @@ pub struct SimRecording {
     pub gait_phase: Vec<f32>,
     /// Ragdoll mass x |gravity| (N).
     pub body_weight: f32,
+    /// Rendered foot contact points (ball of the foot while planted, else ankle) after visual
+    /// foot planting `[left, right]` per frame.
+    pub visible_feet: Vec<[[f32; 3]; 2]>,
 }
 
 /// Runs the ragdoll straight ahead on an empty floor with `move_dir = [0, move_mag]` and records
@@ -296,6 +299,7 @@ pub fn record_steady_run_in(
         joints: Vec::new(),
         gait_phase: Vec::new(),
         body_weight,
+        visible_feet: Vec::new(),
     };
     for i in 0..total {
         let telem = world.step(DT, input);
@@ -321,6 +325,10 @@ pub fn record_steady_run_in(
             ja.r_shoulder[0],
         ]);
         rec.gait_phase.push(telem.gait_phase);
+        rec.visible_feet.push(match world.foot_lock.solves {
+            [Some(l), Some(r)] => [l.contact, r.contact],
+            _ => [telem.left_foot_pos, telem.right_foot_pos],
+        });
     }
     rec
 }
@@ -346,6 +354,16 @@ impl SimRecording {
             ));
         }
         out
+    }
+
+    /// The same frames with the feet replaced by the rendered (foot-locked) ankles, so the
+    /// visible foot skate can be scored with [`analyze`].
+    pub fn visible_frames(&self) -> Vec<GaitFrame> {
+        self.frames
+            .iter()
+            .zip(&self.visible_feet)
+            .map(|(f, v)| GaitFrame { foot_pos: *v, ..*f })
+            .collect()
     }
 
     /// Share of frames where each shin has a Rapier floor contact, averaged over both legs.

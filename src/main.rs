@@ -107,11 +107,15 @@ enum CaptureMode {
     MotionAudit,
     PhysicsAudit,
     DemoVideo,
+    /// Side-view 24 fps frames of straight-line jog, run and sprint (issue #1).
+    RunVideo,
 }
 
 #[derive(Resource, Default)]
 struct CaptureDemoConfig {
     output_dir: Option<PathBuf>,
+    /// `--no-foot-lock`: render the run without visual foot planting (for before/after videos).
+    no_foot_lock: bool,
     mode: CaptureMode,
     stage: usize,
     stage_frames: u32,
@@ -130,6 +134,10 @@ fn main() {
         let demo_vid = args
             .windows(2)
             .find(|w| w[0] == "--capture-demo-video")
+            .map(|w| PathBuf::from(&w[1]));
+        let run_vid = args
+            .windows(2)
+            .find(|w| w[0] == "--capture-run-video")
             .map(|w| PathBuf::from(&w[1]));
         let phys_audit = args
             .windows(2)
@@ -151,7 +159,9 @@ fn main() {
             .windows(2)
             .find(|w| w[0] == "--capture-demo")
             .map(|w| PathBuf::from(&w[1]));
-        let (dir, mode) = if let Some(d) = demo_vid {
+        let (dir, mode) = if let Some(d) = run_vid {
+            (Some(d), CaptureMode::RunVideo)
+        } else if let Some(d) = demo_vid {
             (Some(d), CaptureMode::DemoVideo)
         } else if let Some(d) = phys_audit {
             (Some(d), CaptureMode::PhysicsAudit)
@@ -172,7 +182,7 @@ fn main() {
     #[cfg(target_arch = "wasm32")]
     let (capture_dir, capture_mode): (Option<PathBuf>, CaptureMode) = (None, CaptureMode::Demo);
 
-    let win_res = if capture_mode == CaptureMode::DemoVideo {
+    let win_res = if capture_mode == CaptureMode::DemoVideo || capture_mode == CaptureMode::RunVideo {
         (854.0_f32, 480.0_f32)
     } else {
         (1280.0_f32, 720.0_f32)
@@ -197,6 +207,7 @@ fn main() {
         .insert_resource(CaptureDemoConfig {
             output_dir: capture_dir,
             mode: capture_mode,
+            no_foot_lock: std::env::args().any(|a| a == "--no-foot-lock"),
             ..default()
         })
         .add_plugins((
@@ -539,6 +550,11 @@ fn camera_follow_system(
 
     if capture.output_dir.is_some() && capture.mode != CaptureMode::DemoVideo {
         let (cam_pos, look_target) = match capture.mode {
+            CaptureMode::RunVideo => (
+                // Fixed-height side view that tracks the runner, low enough to see the floor.
+                Vec3::new(p.x - 3.6, 1.05, p.z + 0.2),
+                Vec3::new(p.x, 0.7, p.z),
+            ),
             CaptureMode::PhysicsAudit | CaptureMode::DemoVideo => {
                 let pass = capture.stage / 6;
                 let cam_y = (p.y * 0.45 + 0.95).clamp(1.05, 2.35);
@@ -907,6 +923,49 @@ fn capture_demo_driver_system(
         return;
     }
 
+    // Straight-line running at three speeds, 24 fps side view (issue #1). Each clip restarts at
+    // the front of the warehouse so the run stays clear of obstacles.
+    if cap.mode == CaptureMode::RunVideo {
+        const FPS: f32 = 24.0;
+        // (first frame, input magnitude)
+        const CLIPS: [(usize, f32); 3] = [(0, 0.25), (72, 0.65), (156, 1.0)];
+        const TOTAL: usize = 216;
+        if cap.stage >= TOTAL {
+            cap.stage_frames += 1;
+            if cap.stage_frames > 12 {
+                exit.send(AppExit::Success);
+            }
+            return;
+        }
+        let mag = CLIPS.iter().rev().find(|c| cap.stage >= c.0).map_or(0.25, |c| c.1);
+        if CLIPS.iter().any(|c| c.0 == cap.stage) {
+            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(0.0, 0.94, 5.5));
+            sim.world.foot_lock_enabled = !cap.no_foot_lock;
+            sim.detector = TrickDetector::new(55.0);
+            sim.active_demo = None;
+            cap.sim_elapsed = 0.0;
+            // Settle into the run off-camera before the first frame of the clip.
+            let warm = LimbInput { move_dir: [0.0, mag], ..Default::default() };
+            for _ in 0..30 {
+                sim.world.step(1.0 / 60.0, warm);
+            }
+        }
+        let input = LimbInput { move_dir: [0.0, mag], ..Default::default() };
+        for _ in 0..2 {
+            let telem = sim.world.step(0.5 / FPS, input);
+            sim.telemetry = telem;
+            sim.last_input = input;
+            cap.sim_elapsed += 0.5 / FPS;
+        }
+        let out_path = dir.join(format!("frame_{:04}.png", cap.stage));
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(out_path));
+        cap.stage += 1;
+        cap.stage_frames = 0;
+        return;
+    }
+
     // Continuous 24fps real-gameplay MP4 frame recorder (3 showcase lines: Vault+Roll, Corkscrew, Cart-Full)
     if cap.mode == CaptureMode::DemoVideo {
         const TOTAL_VIDEO_FRAMES: usize = 216; // 9.0 seconds @ 24fps
@@ -1037,7 +1096,7 @@ fn capture_demo_driver_system(
         CaptureMode::Scenarios => scenario_stages.len(),
         CaptureMode::Filmstrips => 40,
         CaptureMode::MotionAudit => 60,
-        CaptureMode::PhysicsAudit | CaptureMode::DemoVideo => 30,
+        CaptureMode::PhysicsAudit | CaptureMode::DemoVideo | CaptureMode::RunVideo => 30,
     };
 
     if cap.stage >= total_stages {
@@ -1063,7 +1122,7 @@ fn capture_demo_driver_system(
     }
 
     let (filename, target_t, film_seq, is_new_pass) = match cap.mode {
-        CaptureMode::PhysicsAudit | CaptureMode::DemoVideo => {
+        CaptureMode::PhysicsAudit | CaptureMode::DemoVideo | CaptureMode::RunVideo => {
             let pass = cap.stage / 6;
             let idx = cap.stage % 6;
             let (prefix, seq, times) = match pass {
@@ -1151,7 +1210,8 @@ fn capture_demo_driver_system(
             CaptureMode::Demo
             | CaptureMode::Filmstrips
             | CaptureMode::PhysicsAudit
-            | CaptureMode::DemoVideo => {
+            | CaptureMode::DemoVideo
+            | CaptureMode::RunVideo => {
                 sim.world.reset();
                 sim.active_demo = film_seq.map(|s| (s, 0.0));
             }
@@ -1185,7 +1245,7 @@ fn capture_demo_driver_system(
                 CaptureMode::Scenarios => {
                     sample_scenario_stage_input(cap.stage, cap.sim_elapsed, &pre)
                 }
-                CaptureMode::PhysicsAudit | CaptureMode::DemoVideo => {
+                CaptureMode::PhysicsAudit | CaptureMode::DemoVideo | CaptureMode::RunVideo => {
                     let pass = cap.stage / 6;
                     let t = cap.sim_elapsed;
                     match pass {

@@ -3,12 +3,13 @@
 //! assist force. No rendering.
 //!
 //! ```text
-//! cargo run --release --example gait_report [-- OUTPUT_DIR] [--reference CYCLE_CSV] [--procedural]
+//! cargo run --release --example gait_report [-- OUTPUT_DIR] [--reference CYCLE_CSV] [--procedural] [--visible]
 //!     [--track TRACK_CSV]
 //! ```
 //!
 //! `--reference` makes the ragdoll track a baked mocap cycle (`scripts/bake_mocap_run.py`);
-//! `--procedural` forces the old sine gait; `--track` also scores the mocap clip itself.
+//! `--procedural` forces the old sine gait; `--track` also scores the mocap clip itself;
+//! `--visible` adds a row per speed scoring the rendered feet after visual foot locking.
 //!
 //! Writes one per-frame CSV per speed to OUTPUT_DIR (default `target/gait_report`) and prints a
 //! Markdown table. Reference values for trained runners (Burns et al. 2021, Sci. Rep.,
@@ -53,11 +54,13 @@ fn main() {
     let mut reference: Option<String> = None;
     let mut track: Option<String> = None;
     let mut procedural = false;
+    let mut show_visible = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--reference" => reference = args.next(),
             "--track" => track = args.next(),
             "--procedural" => procedural = true,
+            "--visible" => show_visible = true,
             _ => out_dir = PathBuf::from(a),
         }
     }
@@ -91,6 +94,10 @@ fn main() {
             &st,
             Some(rec.physics_contact_share()),
         );
+        if show_visible {
+            let vis = analyze(&rec.visible_frames(), rec.body_weight);
+            row(&format!("{name}, visible feet"), &vis, None);
+        }
     }
     println!();
     println!("Reference (Burns et al. 2021; 5.0 and 6.4 m/s rows are linear estimates):");
