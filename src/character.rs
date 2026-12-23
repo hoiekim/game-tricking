@@ -562,10 +562,11 @@ pub fn sync_character_visuals(
         // Toe peels cleanly against concrete during trailing push-off (counter-bends upward +0.40 rad!)
         let gait_toe = (-s).max(0.0) * (0.32 * walk_f + 0.18 * sprint_f);
 
-        // Landing shock absorption & counter-movement crouch: dorsiflex ankles so sneakers stay flat!
-        let crouch_dorsi = 0.28 * crouch;
-        let ankle_x = (gait_ankle * (1.0 - crouch) + crouch_dorsi).clamp(-0.55, 0.42);
-        let toe_x = (gait_toe * (1.0 - crouch)).clamp(-0.20, 0.52);
+        // Landing shock absorption, counter-movement & grounded tuck: dorsiflex ankles so sneakers stay flat!
+        let crouch_eff = crouch.max(world.ground_tuck.clamp(0.0, 1.0));
+        let crouch_dorsi = 0.34 * crouch_eff;
+        let ankle_x = (gait_ankle * (1.0 - crouch_eff) + crouch_dorsi).clamp(-0.55, 0.46);
+        let toe_x = (gait_toe * (1.0 - crouch_eff)).clamp(-0.20, 0.52);
 
         let fq = (shin_q * Quat::from_rotation_x(ankle_x)).normalize();
         let tq = (fq * Quat::from_rotation_x(toe_x)).normalize();

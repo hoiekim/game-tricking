@@ -97,6 +97,7 @@ enum CaptureMode {
     Scenarios,
     Filmstrips,
     MotionAudit,
+    PhysicsAudit,
 }
 
 #[derive(Resource, Default)]
@@ -117,6 +118,10 @@ fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     let (capture_dir, capture_mode) = {
         let args: Vec<String> = std::env::args().collect();
+        let phys_audit = args
+            .windows(2)
+            .find(|w| w[0] == "--capture-physics-audit")
+            .map(|w| PathBuf::from(&w[1]));
         let audit = args
             .windows(2)
             .find(|w| w[0] == "--capture-motion-audit")
@@ -133,7 +138,9 @@ fn main() {
             .windows(2)
             .find(|w| w[0] == "--capture-demo")
             .map(|w| PathBuf::from(&w[1]));
-        let (dir, mode) = if let Some(d) = audit {
+        let (dir, mode) = if let Some(d) = phys_audit {
+            (Some(d), CaptureMode::PhysicsAudit)
+        } else if let Some(d) = audit {
             (Some(d), CaptureMode::MotionAudit)
         } else if let Some(d) = film {
             (Some(d), CaptureMode::Filmstrips)
@@ -492,6 +499,28 @@ fn camera_follow_system(
 
     if capture.output_dir.is_some() {
         let (cam_pos, look_target) = match capture.mode {
+            CaptureMode::PhysicsAudit => {
+                let pass = capture.stage / 6;
+                let cam_y = (p.y * 0.45 + 0.95).clamp(1.05, 2.35);
+                let look_y = (p.y * 0.65 + 0.25).clamp(0.72, 1.95);
+                match pass {
+                    // Ground tuck & Mid-air Tuck+Head: Front-Left 3/4 so BOTH bent knees & turned face are unmistakably clear!
+                    0 | 1 => (
+                        Vec3::new(p.x - 1.95, cam_y, p.z - 2.25),
+                        Vec3::new(p.x, look_y, p.z),
+                    ),
+                    // Mid-air Head Turn (L=0): Straight Front-3/4 so zero body yaw vs 62-deg neck turn is crystal clear!
+                    2 => (
+                        Vec3::new(p.x + 0.55, cam_y, p.z - 2.85),
+                        Vec3::new(p.x, look_y, p.z),
+                    ),
+                    // Updated Corkscrew & Cart-Full
+                    _ => (
+                        Vec3::new(p.x + 2.85, cam_y + 0.25, p.z + 2.45),
+                        Vec3::new(p.x, look_y + 0.10, p.z - 0.15),
+                    ),
+                }
+            }
             CaptureMode::MotionAudit => {
                 let pass = capture.stage / 10;
                 let cam_y = (p.y * 0.35 + 1.15).clamp(1.15, 2.30);
@@ -765,24 +794,33 @@ fn capture_demo_driver_system(
     const JUMP_TIMES: [f32; 10] = [0.16, 0.25, 0.33, 0.40, 0.49, 0.60, 0.76, 0.92, 1.09, 1.32];
     const TURN_WALL_TIMES: [f32; 10] = [0.35, 0.60, 0.82, 0.98, 1.18, 1.42, 1.70, 2.05, 2.40, 2.75];
 
+    const PHYS_GROUND_TUCK_TIMES: [f32; 6] = [0.15, 0.45, 0.85, 1.25, 1.75, 2.40];
+    const PHYS_AIR_TUCK_HEAD_TIMES: [f32; 6] = [0.35, 0.56, 0.66, 0.78, 0.90, 1.22];
+    const PHYS_AIR_HEAD_ONLY_TIMES: [f32; 6] = [0.35, 0.54, 0.68, 0.80, 0.94, 1.22];
+    const PHYS_CORK_TIMES: [f32; 6] = [0.55, 0.72, 0.92, 1.12, 1.32, 1.65];
+    const PHYS_CART_TIMES: [f32; 6] = [0.58, 0.76, 0.96, 1.16, 1.34, 1.70];
+
     let total_stages = match cap.mode {
         CaptureMode::Demo => demo_stages.len(),
         CaptureMode::Scenarios => scenario_stages.len(),
         CaptureMode::Filmstrips => 40,
         CaptureMode::MotionAudit => 60,
+        CaptureMode::PhysicsAudit => 30,
     };
 
     if cap.stage >= total_stages {
-        if (cap.mode == CaptureMode::Filmstrips || cap.mode == CaptureMode::MotionAudit)
+        if (cap.mode == CaptureMode::Filmstrips
+            || cap.mode == CaptureMode::MotionAudit
+            || cap.mode == CaptureMode::PhysicsAudit)
             && cap.stage_frames == 1
         {
-            let meta_name = if cap.mode == CaptureMode::MotionAudit {
-                "audit_meta.tsv"
-            } else {
-                "filmstrip_meta.tsv"
+            let meta_name = match cap.mode {
+                CaptureMode::MotionAudit => "audit_meta.tsv",
+                CaptureMode::PhysicsAudit => "physics_audit_meta.tsv",
+                _ => "filmstrip_meta.tsv",
             };
             let meta_path = dir.join(meta_name);
-            let header = "file\tseq\tview\tt\tpelvis_y\thead_y\tup_dot\twrap_l\twrap_r\tself_clr\tself_pair\tknee_deg\tsh_deg\n";
+            let header = "file\tseq\tview\tt\tpelvis_y\thead_y\tup_dot\twrap_l\twrap_r\tself_clr\tself_pair\tknee_deg\tsh_deg\tneck_y_deg\tpelvis_yaw_deg\n";
             let body = format!("{}{}", header, cap.filmstrip_log.join("\n"));
             let _ = std::fs::write(meta_path, body);
         }
@@ -793,6 +831,23 @@ fn capture_demo_driver_system(
     }
 
     let (filename, target_t, film_seq, is_new_pass) = match cap.mode {
+        CaptureMode::PhysicsAudit => {
+            let pass = cap.stage / 6;
+            let idx = cap.stage % 6;
+            let (prefix, seq, times) = match pass {
+                0 => ("phys_ground_tuck", None, PHYS_GROUND_TUCK_TIMES),
+                1 => ("phys_air_tuck_head", None, PHYS_AIR_TUCK_HEAD_TIMES),
+                2 => ("phys_air_head_only", None, PHYS_AIR_HEAD_ONLY_TIMES),
+                3 => ("phys_corkscrew", Some(DemoSequence::Corkscrew), PHYS_CORK_TIMES),
+                _ => ("phys_cartfull", Some(DemoSequence::CartFull), PHYS_CART_TIMES),
+            };
+            (
+                format!("{}_{:02}.png", prefix, idx),
+                times[idx],
+                seq,
+                idx == 0,
+            )
+        }
         CaptureMode::MotionAudit => {
             let pass = cap.stage / 10;
             let idx = cap.stage % 10;
@@ -861,7 +916,7 @@ fn capture_demo_driver_system(
                 ));
                 sim.active_demo = film_seq.map(|s| (s, 0.0));
             }
-            CaptureMode::Demo | CaptureMode::Filmstrips => {
+            CaptureMode::Demo | CaptureMode::Filmstrips | CaptureMode::PhysicsAudit => {
                 sim.world.reset();
                 sim.active_demo = film_seq.map(|s| (s, 0.0));
             }
@@ -876,7 +931,10 @@ fn capture_demo_driver_system(
     // Advance physics smoothly up to target_t
     let fixed_real_dt = 1.0 / 60.0;
     if cap.sim_elapsed < target_t - 1e-4 {
-        let sub_steps = if cap.mode == CaptureMode::Filmstrips || cap.mode == CaptureMode::MotionAudit {
+        let sub_steps = if cap.mode == CaptureMode::Filmstrips
+            || cap.mode == CaptureMode::MotionAudit
+            || cap.mode == CaptureMode::PhysicsAudit
+        {
             64
         } else if target_t - cap.sim_elapsed > 0.20 {
             8
@@ -891,6 +949,49 @@ fn capture_demo_driver_system(
             let input = match cap.mode {
                 CaptureMode::Scenarios => {
                     sample_scenario_stage_input(cap.stage, cap.sim_elapsed, &pre)
+                }
+                CaptureMode::PhysicsAudit => {
+                    let pass = cap.stage / 6;
+                    let t = cap.sim_elapsed;
+                    match pass {
+                        // Pass 0: Grounded Tuck (Shift -> Shift+Q -> Shift+W -> Stand Recovery)
+                        0 => {
+                            if t < 0.25 {
+                                LimbInput::default()
+                            } else if t < 1.00 {
+                                LimbInput { arm_tuck: true, ..Default::default() }
+                            } else if t < 1.40 {
+                                LimbInput { arm_tuck: true, head_turn: -1.0, ..Default::default() }
+                            } else if t < 2.00 {
+                                LimbInput { arm_tuck: true, move_dir: [0.0, 1.0], ..Default::default() }
+                            } else {
+                                LimbInput::default()
+                            }
+                        }
+                        // Pass 1: Plain Jump -> Mid-Air Tuck (Shift) -> Add Head Turn (Shift+Q) -> Land!
+                        1 => {
+                            if t >= 0.15 && t < 0.25 {
+                                LimbInput { push_off: true, ..Default::default() }
+                            } else if t >= 0.42 && t < 0.68 {
+                                LimbInput { arm_tuck: true, ..Default::default() }
+                            } else if t >= 0.68 && t < 1.00 {
+                                LimbInput { arm_tuck: true, head_turn: -1.0, ..Default::default() }
+                            } else {
+                                LimbInput::default()
+                            }
+                        }
+                        // Pass 2: Plain Jump -> Mid-Air Head Turn ONLY (Q) -> ZERO whole-body spin!
+                        2 => {
+                            if t >= 0.15 && t < 0.25 {
+                                LimbInput { push_off: true, ..Default::default() }
+                            } else if t >= 0.44 && t < 1.00 {
+                                LimbInput { head_turn: -1.0, ..Default::default() }
+                            } else {
+                                LimbInput::default()
+                            }
+                        }
+                        _ => film_seq.map(|s| s.sample_input(t)).unwrap_or_default(),
+                    }
                 }
                 CaptureMode::MotionAudit => {
                     let pass = cap.stage / 10;
@@ -935,22 +1036,46 @@ fn capture_demo_driver_system(
         return;
     }
 
-    let settle_frames = if cap.mode == CaptureMode::Filmstrips || cap.mode == CaptureMode::MotionAudit {
+    let settle_frames = if cap.mode == CaptureMode::Filmstrips
+        || cap.mode == CaptureMode::MotionAudit
+        || cap.mode == CaptureMode::PhysicsAudit
+    {
         2
     } else {
         12
     };
     if !cap.shot_taken && cap.stage_frames >= settle_frames {
-        if cap.mode == CaptureMode::Filmstrips || cap.mode == CaptureMode::MotionAudit {
+        if cap.mode == CaptureMode::Filmstrips
+            || cap.mode == CaptureMode::MotionAudit
+            || cap.mode == CaptureMode::PhysicsAudit
+        {
             let t = &sim.telemetry;
             let sc = sim.world.measure_self_clearances();
             let ang = sim.world.measure_joint_angles();
             let d3 = |a: [f32; 3], b: [f32; 3]| {
                 ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
             };
-            let pass = cap.stage / 10;
-            let (seq_name, view_name) = if cap.mode == CaptureMode::MotionAudit {
-                match pass {
+            let p_pose = sim.world.part_pose(game_tricking::physics::BodyPart::Pelvis);
+            let pq = Quat::from_xyzw(
+                p_pose.rotation[0],
+                p_pose.rotation[1],
+                p_pose.rotation[2],
+                p_pose.rotation[3],
+            )
+            .normalize();
+            let pfwd = pq * Vec3::NEG_Z;
+            let pelvis_yaw_deg = (-pfwd.x).atan2(-pfwd.z).to_degrees();
+
+            let (seq_name, view_name) = if cap.mode == CaptureMode::PhysicsAudit {
+                match cap.stage / 6 {
+                    0 => ("Ground Tuck", "Front-3/4"),
+                    1 => ("Air Tuck+Head", "Front-3/4"),
+                    2 => ("Air Head (L=0)", "Front"),
+                    3 => ("Corkscrew", "3/4"),
+                    _ => ("Cart-Full", "3/4"),
+                }
+            } else if cap.mode == CaptureMode::MotionAudit {
+                match cap.stage / 10 {
                     0 => ("Walk", "Side-3/4"),
                     1 => ("Sprint", "Side-3/4"),
                     2 => ("Jump+Prep", "Side"),
@@ -959,7 +1084,7 @@ fn capture_demo_driver_system(
                     _ => ("Cart-Full", "3/4"),
                 }
             } else {
-                match pass {
+                match cap.stage / 10 {
                     0 => ("Cart-Full", "3/4"),
                     1 => ("Cart-Full", "Side"),
                     2 => ("Corkscrew", "3/4"),
@@ -968,7 +1093,7 @@ fn capture_demo_driver_system(
             };
             let elapsed = cap.sim_elapsed;
             let row = format!(
-                "{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:+.3}\t{}\t{:.0}\t{:.0}",
+                "{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:+.3}\t{}\t{:.0}\t{:.0}\t{:.0}\t{:+.0}",
                 filename,
                 seq_name,
                 view_name,
@@ -982,6 +1107,8 @@ fn capture_demo_driver_system(
                 sc.worst_pair,
                 ang.l_knee_x.min(ang.r_knee_x).to_degrees(),
                 ang.l_shoulder[0].max(ang.r_shoulder[0]).to_degrees(),
+                ang.neck[1].to_degrees(),
+                pelvis_yaw_deg,
             );
             cap.filmstrip_log.push(row);
         }

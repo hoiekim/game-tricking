@@ -259,9 +259,12 @@ impl TrickDetector {
                 self.award_trick(RecognizedTrick::SpeedVault, true, telem);
             }
         }
-        if telem.just_rolled && self.phase == TrickPhase::Normal {
-            // Award smooth Rooftops & Alleys-style Parkour Safety Roll in the combo chain!
-            self.award_trick(RecognizedTrick::ParkourRoll, true, telem);
+        if telem.just_rolled {
+            // Award smooth Parkour Safety Roll in the combo chain (even if pre-landing forward lean briefly tilted torso!)
+            if self.phase == TrickPhase::Normal || (self.flip_deg < 120.0 && self.twist_deg < 120.0) {
+                self.reset_active();
+                self.award_trick(RecognizedTrick::ParkourRoll, true, telem);
+            }
         }
         if telem.just_wall_kicked {
             self.had_wall_kick = true;
@@ -277,12 +280,14 @@ impl TrickDetector {
             && !telem.wall_contact
             && telem.torso_up_dot < 0.72;
 
-        // 2. Airborne acrobatic state (off feet + inverted/tilted or rotating fast or already in trick)
+        // 2. Airborne acrobatic state (off feet + inverted/tilted or genuine airborne rotational momentum or already in trick)
+        let l_com = telem.total_angular_momentum;
+        let l_com_mag = (l_com[0] * l_com[0] + l_com[1] * l_com[1] + l_com[2] * l_com[2]).sqrt();
         let airborne = !telem.feet_grounded && !telem.hands_grounded;
         let acrobatic_air = airborne
-            && (telem.torso_up_dot < 0.65
-                || telem.angular_speed > 2.6
-                || self.flip_deg > 35.0
+            && (telem.torso_up_dot < 0.60
+                || (telem.angular_speed > 2.6 && l_com_mag > 5.5)
+                || self.flip_deg > 40.0
                 || self.twist_deg > 45.0
                 || self.had_hand_plant);
 

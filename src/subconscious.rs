@@ -230,6 +230,8 @@ pub struct PoseContext {
     pub speed_vault: f32,
     /// Active tucked Parkour Safety Shoulder Roll shaping `[0.0, 1.0]` on cushioned roll landings
     pub parkour_roll: f32,
+    /// Smoothly blended grounded tuck / crouch intensity `[0.0, 1.0]` when holding Shift on the ground
+    pub ground_tuck: f32,
 }
 
 impl Default for PoseContext {
@@ -252,6 +254,7 @@ impl Default for PoseContext {
             accel_drive: 0.0,
             speed_vault: 0.0,
             parkour_roll: 0.0,
+            ground_tuck: 0.0,
         }
     }
 }
@@ -284,8 +287,10 @@ pub fn compute_coordinated_pose(
     let accel = ctx.accel_drive.clamp(0.0, 1.0);
     let svault = ctx.speed_vault.clamp(0.0, 1.0);
     let proll = ctx.parkour_roll.clamp(0.0, 1.0);
+    let gtuck = ctx.ground_tuck.clamp(0.0, 1.0);
     let wants_bend_down = input.torso_pitch > 0.35 && input.arm_raise < -0.25;
-    let idle_w = (1.0 - rb) * (1.0 - crouch) * (1.0 - jprep) * (1.0 - proll) * (1.0 - svault);
+    let idle_w =
+        (1.0 - rb) * (1.0 - crouch) * (1.0 - jprep) * (1.0 - proll) * (1.0 - svault) * (1.0 - gtuck);
     let breath = ctx.breath_phase.sin() * idle_w;
 
     // -------------------------------------------------------------------------
@@ -297,6 +302,7 @@ pub fn compute_coordinated_pose(
     let gait_lean_x = -0.07 * walk_f - 0.16 * sprint_f - 0.11 * accel * walk_f;
     let sub_spine_x = gait_lean_x
         - 0.24 * crouch
+        - 0.22 * gtuck
         - 0.34 * jprep
         + 0.16 * jlaunch
         + 0.14 * brake
@@ -320,7 +326,13 @@ pub fn compute_coordinated_pose(
         -input.torso_pitch * 0.55
     };
     let con_spine_z = -input.torso_roll * 0.55;
-    let con_spine_y = -input.head_turn * 0.32;
+    // Turning the head naturally recruits slight upper-spine follow-through on ground,
+    // and lighter internal neck-dominant turn in mid-air (minimizing Newton's-3rd-Law hip counter-yaw).
+    let con_spine_y = if telem.feet_grounded {
+        -input.head_turn * 0.26
+    } else {
+        -input.head_turn * 0.14
+    };
 
     let torso_pitch_demand = if proll > 0.1 || svault > 0.1 {
         0.0
@@ -328,7 +340,7 @@ pub fn compute_coordinated_pose(
         input.torso_pitch.abs()
     };
     let torso_roll_demand = input.torso_roll.abs();
-    let torso_yaw_demand = input.head_turn.abs() * 0.65;
+    let torso_yaw_demand = input.head_turn.abs() * if telem.feet_grounded { 0.65 } else { 0.40 };
 
     let spine_x = clamp_limit(
         SubconsciousWeights::blend_angle(weights.torso, sub_spine_x, con_spine_x, torso_pitch_demand, 0.92),
@@ -362,14 +374,14 @@ pub fn compute_coordinated_pose(
     let head_yaw_demand = input.head_turn.abs();
     let con_neck_y = -input.head_turn * 1.12;
 
+    // External vestibular head-stabilization only acts while physically supported by ground/hands;
+    // in free fall the head stabilizes solely via internal neck muscles (zero external torque!).
     let head_vestibular_strength = if proll > 0.15 {
         0.08
-    } else if !telem.feet_grounded || wants_bend_down {
-        if ctx.airborne_neutral {
-            weights.head * 0.72
-        } else {
-            weights.head * 0.35
-        }
+    } else if !telem.feet_grounded && !telem.hands_grounded {
+        0.0
+    } else if wants_bend_down {
+        weights.head * 0.35
     } else {
         weights.head
     };
@@ -514,12 +526,6 @@ pub fn compute_coordinated_pose(
         && ((input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35))
             || (telem.hands_grounded && telem.torso_up_dot < 0.45 && !input.arm_tuck));
 
-    // Detect airborne twisting wrap (Corkscrew / Cart-Full) vs pure tucked somersault
-    let airborne_twisting_wrap = !telem.feet_grounded
-        && !telem.hands_grounded
-        && input.arm_tuck
-        && (input.head_turn.abs() > 0.1 || telem.twist_rate.abs() > 2.2);
-
     let (
         con_l_sh_x,
         con_l_sh_y,
@@ -530,7 +536,8 @@ pub fn compute_coordinated_pose(
         con_r_sh_z,
         con_r_el_x,
     ) = if input.arm_tuck {
-        (0.55, -0.70, -0.25, 2.00, 0.25, 0.70, 0.25, 2.00)
+        // Tight upper-chest wrap: hands snug across chest and cleanly clear of raised tucked knees & thighs
+        (0.58, -0.72, -0.24, 2.04, 0.30, 0.72, 0.24, 2.04)
     } else if in_cartwheel_plant {
         (2.76, 0.0, -0.24, 0.08, 2.76, 0.0, 0.24, 0.08)
     } else if input.arm_raise > 0.1 {
@@ -682,41 +689,56 @@ pub fn compute_coordinated_pose(
 
     let l_leg_demand = if proll > 0.15 || svault > 0.15 {
         0.0
-    } else if input.kick_left || (input.arm_tuck && !telem.feet_grounded) || in_cartwheel_plant {
+    } else if input.kick_left || input.arm_tuck || in_cartwheel_plant {
         1.0
     } else {
         0.0
     };
     let r_leg_demand = if proll > 0.15 || svault > 0.15 {
         0.0
-    } else if input.kick_right || (input.arm_tuck && !telem.feet_grounded) || in_cartwheel_plant {
+    } else if input.kick_right || input.arm_tuck || in_cartwheel_plant {
         1.0
     } else {
         0.0
     };
 
-    let (con_l_hip_x, con_l_hip_z, con_l_knee_x) = if airborne_twisting_wrap {
-        (0.08, 0.06, -0.14)
-    } else if in_cartwheel_plant {
+    // Grounded crouch-walk stride modulation when holding Shift + WASD on the ground
+    let ground_tuck_leg = |phase: f32, hip_z: f32| -> (f32, f32, f32) {
+        let s = phase.sin();
+        let c = phase.cos();
+        let hip_x = 1.02 + 0.24 * s * walk_f;
+        let knee_x = -1.56 - 0.16 * (-c).max(0.0) * walk_f;
+        (hip_x, hip_z, knee_x)
+    };
+
+    let (con_l_hip_x, con_l_hip_z, con_l_knee_x) = if in_cartwheel_plant {
         let whip = if input.kick_left { 0.35 } else { 0.08 };
         (whip, -0.52, -0.10)
     } else if input.kick_left {
         (1.66, -0.26, -0.18)
-    } else if input.arm_tuck && !telem.feet_grounded {
-        (1.18, -0.06, -1.92)
+    } else if input.arm_tuck {
+        if telem.feet_grounded {
+            ground_tuck_leg(l_leg_phase, -0.10)
+        } else {
+            // Honest tight airborne tuck — NEVER untucks when turning head (Q/E)!
+            (1.16, -0.07, -1.88)
+        }
     } else {
         (sub_l_hip_x, sub_l_hip_z, sub_l_knee_x)
     };
 
-    let (con_r_hip_x, con_r_hip_z, con_r_knee_x) = if airborne_twisting_wrap {
-        (0.12, -0.06, -0.18)
-    } else if in_cartwheel_plant {
+    let (con_r_hip_x, con_r_hip_z, con_r_knee_x) = if in_cartwheel_plant {
         let whip = if input.kick_right { -0.22 } else { 0.08 };
         (whip, 0.52, -0.10)
     } else if input.kick_right {
         (1.66, 0.26, -0.18)
-    } else if input.arm_tuck && !telem.feet_grounded {
-        (1.18, 0.06, -1.92)
+    } else if input.arm_tuck {
+        if telem.feet_grounded {
+            ground_tuck_leg(r_leg_phase, 0.10)
+        } else {
+            // Honest tight airborne tuck — NEVER untucks when turning head (Q/E)!
+            (1.16, 0.07, -1.88)
+        }
     } else {
         (sub_r_hip_x, sub_r_hip_z, sub_r_knee_x)
     };
@@ -750,13 +772,25 @@ pub fn compute_coordinated_pose(
     // -------------------------------------------------------------------------
     // 5. CORE BALANCE & PELVIS HEIGHT TARGET (in character's heading frame!)
     // -------------------------------------------------------------------------
-    let gait_bob = -(2.0 * ctx.gait_phase).cos() * (0.055 * walk_f) * (1.0 - jprep) * (1.0 - crouch) * (1.0 - proll);
-    let target_pelvis_height =
-        0.935 + 0.016 * rb + gait_bob - 0.19 * crouch - 0.28 * jprep - 0.05 * brake - 0.34 * proll;
+    let gait_bob = -(2.0 * ctx.gait_phase).cos()
+        * (0.055 * walk_f)
+        * (1.0 - jprep)
+        * (1.0 - crouch)
+        * (1.0 - proll)
+        * (1.0 - gtuck * 0.75);
+    let target_pelvis_height = 0.935
+        + 0.016 * rb * (1.0 - gtuck)
+        + gait_bob
+        - 0.19 * crouch * (1.0 - gtuck * 0.5)
+        - 0.255 * gtuck
+        - 0.28 * jprep * (1.0 - gtuck * 0.5)
+        - 0.05 * brake
+        - 0.34 * proll;
 
     let lean_fwd = input.torso_pitch * 0.48
-        + (0.09 * rb + 0.11 * sprint_f + 0.03 * accel * walk_f)
+        + (0.09 * rb + 0.11 * sprint_f + 0.03 * accel * walk_f) * (1.0 - gtuck * 0.5)
         + 0.10 * crouch
+        + 0.12 * gtuck
         + 0.16 * jprep
         - 0.14 * brake;
     let lean_right = input.torso_roll * 0.42 - (ctx.turn_rate * 0.052).clamp(-0.16, 0.16);
