@@ -1117,7 +1117,7 @@ impl ParkourWorld {
         };
         if wants_run && effective_run_mag > 0.08 {
             self.run_blend = (self.run_blend + dt * 5.0 * effective_run_mag).min(effective_run_mag);
-            let cadence = 5.2 + telem.speed_horiz * 1.08;
+            let cadence = (3.0 + telem.speed_horiz * 1.32).clamp(3.2, 11.2);
             self.gait_phase = (self.gait_phase + dt * cadence) % (std::f32::consts::TAU);
         } else {
             self.run_blend = (self.run_blend - dt * 6.5).max(0.0);
@@ -1336,21 +1336,60 @@ impl ParkourWorld {
             (2200.0, 92.0, 1950.0, 86.0)
         };
 
-        if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.l_shoulder) {
-            let t = sph_targets(pose.l_shoulder);
-            j.data.set_motor_position(JointAxis::AngX, t[0], sh_stiff, sh_damp);
-            j.data.set_motor_position(JointAxis::AngY, t[1], sh_stiff * 0.92, sh_damp);
-            j.data.set_motor_position(JointAxis::AngZ, t[2], sh_stiff * 0.95, sh_damp);
-        }
+        let torso_rot_inv = self.rigid_body_set[torso_h].rotation().inverse();
+        let apply_shoulder = |joint_h: ImpulseJointHandle,
+                              uarm_h: RigidBodyHandle,
+                              euler: [f32; 3],
+                              impulse_joints: &mut ImpulseJointSet,
+                              bodies: &RigidBodySet| {
+            // Above ~95 deg elevation (ARMS UP / overhead hand-plant / jump launch), Rapier's 3-axis
+            // SphericalJoint position motor has a 90-deg rotated Y/Z Jacobian (sin(rx/2) > cos(rx/2)),
+            // causing violent spiral jumping when holding ARMS UP. Use a critically-damped implicit
+            // 3D quaternion-error velocity motor above 1.65 rad, and zero-lag implicit position motor
+            // below 1.65 rad (always calling 5-arg set_motor so no stale stiffness/velocity persists!).
+            if euler[0] > 1.65 && input.arm_raise > 0.1 && !input.arm_tuck && !in_cartwheel_motor {
+                let q_cur_rel = torso_rot_inv * (*bodies[uarm_h].rotation());
+                let q_des_rel = Rotation::from_euler_angles(euler[0], euler[1], euler[2]);
+                let q_err_local = q_des_rel * q_cur_rel.inverse();
+                let err_axis = q_err_local.scaled_axis();
+                let (sh_kp, sh_max_w, sh_factor) = (42.0_f32, 18.0_f32, 480.0_f32);
+                let raw_w = err_axis * sh_kp;
+                let w_norm = raw_w.norm();
+                let w_target = if w_norm > sh_max_w {
+                    raw_w * (sh_max_w / w_norm)
+                } else {
+                    raw_w
+                };
+                if let Some(j) = impulse_joints.get_mut(joint_h) {
+                    j.data.set_motor(JointAxis::AngX, 0.0, w_target.x, 0.0, sh_factor);
+                    j.data.set_motor(JointAxis::AngY, 0.0, w_target.y, 0.0, sh_factor);
+                    j.data.set_motor(JointAxis::AngZ, 0.0, w_target.z, 0.0, sh_factor);
+                }
+            } else if let Some(j) = impulse_joints.get_mut(joint_h) {
+                let t = sph_targets(euler);
+                j.data.set_motor(JointAxis::AngX, t[0], 0.0, sh_stiff, sh_damp);
+                j.data.set_motor(JointAxis::AngY, t[1], 0.0, sh_stiff * 0.92, sh_damp);
+                j.data.set_motor(JointAxis::AngZ, t[2], 0.0, sh_stiff * 0.95, sh_damp);
+            }
+        };
+
+        apply_shoulder(
+            self.rig.joints.l_shoulder,
+            self.part_handle(BodyPart::LeftUpperArm),
+            pose.l_shoulder,
+            &mut self.impulse_joint_set,
+            &self.rigid_body_set,
+        );
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.l_elbow) {
             j.data.set_motor_position(JointAxis::AngX, pose.l_elbow_x, el_stiff, el_damp);
         }
-        if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.r_shoulder) {
-            let t = sph_targets(pose.r_shoulder);
-            j.data.set_motor_position(JointAxis::AngX, t[0], sh_stiff, sh_damp);
-            j.data.set_motor_position(JointAxis::AngY, t[1], sh_stiff * 0.92, sh_damp);
-            j.data.set_motor_position(JointAxis::AngZ, t[2], sh_stiff * 0.95, sh_damp);
-        }
+        apply_shoulder(
+            self.rig.joints.r_shoulder,
+            self.part_handle(BodyPart::RightUpperArm),
+            pose.r_shoulder,
+            &mut self.impulse_joint_set,
+            &self.rigid_body_set,
+        );
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.r_elbow) {
             j.data.set_motor_position(JointAxis::AngX, pose.r_elbow_x, el_stiff, el_damp);
         }
@@ -1424,8 +1463,18 @@ impl ParkourWorld {
             let base_support = 875.0 * (0.65 + 0.35 * self.subconscious.pelvis).clamp(0.4, 1.0);
             // Human legs generate up to ~4x bodyweight (~3500 N) smoothly during touchdown absorption,
             // decelerating a -6 m/s trick landing in ~0.18m so pelvis stays athletic (~0.78m) instead of collapsing!
-            let vertical_support =
-                (base_support + height_err * 2800.0 - avg_vy * 680.0).clamp(0.0, 3400.0);
+            let rel_h = pelvis_iso.translation.vector.y - telem.ground_y;
+            let deep_quad_cushion = if self.ground_tuck < 0.15
+                && avg_vy < 0.0
+                && rel_h > 0.35
+                && rel_h < 0.76
+            {
+                (0.76 - rel_h) * 5200.0
+            } else {
+                0.0
+            };
+            let vertical_support = (base_support + height_err * 2800.0 - avg_vy * 680.0 + deep_quad_cushion)
+                .clamp(0.0, 3850.0);
 
             // Desired world horizontal velocity from player input (athletic crouch-walk when tucked!),
             // projected safely along walls so running into a brick wall glides/braces smoothly!
@@ -1441,7 +1490,11 @@ impl ParkourWorld {
                     desired_vel -= wall_n * into;
                 }
             }
-            let horiz_gain = if move_mag > 0.05 { 210.0 } else { 220.0 };
+            let horiz_gain = if move_mag > 0.05 {
+                175.0 + 55.0 * self.run_blend
+            } else {
+                220.0
+            };
             let fx = ((desired_vel.x - pelvis_linvel.x) * horiz_gain).clamp(-560.0, 560.0);
             let fz = ((desired_vel.z - pelvis_linvel.z) * horiz_gain).clamp(-560.0, 560.0);
 
@@ -1468,9 +1521,16 @@ impl ParkourWorld {
                 + vector![0.0, yaw_align, 0.0]
                 - pelvis_angvel * (24.0 * pelvis_scale);
 
+            // Drive locomotion from the hips/pelvis (84%) rather than pulling the chest (16%),
+            // while distributing braking evenly so hard stops lean back naturally!
+            let (pelvis_h_share, torso_h_share) = if move_mag > 0.05 {
+                (0.84, 0.16)
+            } else {
+                (0.60, 0.40)
+            };
             let pelvis_rb = &mut self.rigid_body_set[pelvis_h];
             pelvis_rb.add_force(
-                vector![fx * 0.60, vertical_support * 0.58, fz * 0.60],
+                vector![fx * pelvis_h_share, vertical_support * 0.58, fz * pelvis_h_share],
                 true,
             );
             pelvis_rb.add_torque(tilt_torque, true);
@@ -1483,7 +1543,7 @@ impl ParkourWorld {
                 - torso_angvel * (26.0 * torso_scale);
             let torso_rb = &mut self.rigid_body_set[torso_h];
             torso_rb.add_force(
-                vector![fx * 0.40, vertical_support * 0.42, fz * 0.40],
+                vector![fx * torso_h_share, vertical_support * 0.42, fz * torso_h_share],
                 true,
             );
             torso_rb.add_torque(torso_tilt, true);

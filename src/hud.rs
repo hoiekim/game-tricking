@@ -12,6 +12,8 @@ pub struct HudState {
     pub show_trickbook: bool,
     /// Shows the compact engineering physics telemetry readout (`[F3]`). Hidden by default for clean visuals.
     pub show_debug_telemetry: bool,
+    /// Whether the head-orbit camera rolls/inverts upside-down with the character's head (`[V]` / `INV CAM`).
+    pub follow_inversion: bool,
 }
 
 #[derive(Component)]
@@ -65,6 +67,13 @@ pub struct SlowMoBorder;
 /// Kept for touch_controls visibility compatibility (hides desktop keyboard hint strip when touch pad is active).
 #[derive(Component)]
 pub struct DesktopControlsLegend;
+
+/// Clickable HUD toggle button for the head-inversion-following camera (`[V]`).
+#[derive(Component)]
+pub struct InversionCamToggleBtn;
+
+#[derive(Component)]
+pub struct InversionCamText;
 
 pub fn spawn_hud(mut commands: Commands) {
     commands.insert_resource(HudState::default());
@@ -228,6 +237,33 @@ pub fn spawn_hud(mut commands: Commands) {
                     ));
                 });
             });
+            // Clickable Inversion-Following Camera toggle (also bound to [V] and touch INV CAM)
+            p.spawn((
+                Button,
+                Node {
+                    margin: UiRect::top(Val::Px(3.0)),
+                    padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                    border: UiRect::all(Val::Px(1.5)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.72)),
+                BorderColor(Color::srgba(0.45, 0.65, 0.72, 0.75)),
+                BorderRadius::all(Val::Px(5.0)),
+                InversionCamToggleBtn,
+            ))
+            .with_children(|btn| {
+                btn.spawn((
+                    Text::new("INV CAM: OFF [V]"),
+                    TextFont {
+                        font_size: 10.0,
+                        ..default()
+                    },
+                    TextColor(muted),
+                    InversionCamText,
+                ));
+            });
         });
 
     // 4. Top-Center Dynamic Animated Trick Callout Banner (ONLY visible mid-trick or on landing!)
@@ -281,8 +317,8 @@ pub fn spawn_hud(mut commands: Commands) {
                 position_type: PositionType::Absolute,
                 bottom: Val::Px(14.0),
                 left: Val::Percent(50.0),
-                margin: UiRect::left(Val::Px(-325.0)),
-                width: Val::Px(650.0),
+                margin: UiRect::left(Val::Px(-345.0)),
+                width: Val::Px(690.0),
                 padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
                 border: UiRect::all(Val::Px(1.5)),
                 justify_content: JustifyContent::Center,
@@ -298,7 +334,7 @@ pub fn spawn_hud(mut commands: Commands) {
         .with_children(|p| {
             p.spawn((
                 Text::new(
-                    "[WASD] Move | [Space] Jump | [H] Trickbook | [F1/F2] Demos | [C] Cam | [M] Sound",
+                    "[WASD] Cam-Move | [Q/E] Head-Pan | [Space] Jump | [V] Inv Cam | [C] Preset | [H] Help",
                 ),
                 TextFont {
                     font_size: 11.0,
@@ -354,10 +390,10 @@ pub fn spawn_hud(mut commands: Commands) {
             p.spawn((
                 Text::new(
                     "BODY CONTROLS:\n\
-                     [W/A/S/D] Run & Turn      [Space] Push Off (Jump / Vault / Wall-Kick)\n\
-                     [Q / E] Turn Head (Twist) [I / K] Torso Bend / Arch   [J / L] Torso Roll\n\
-                     [U / O] Arms Up / Plant   [Shift] Tuck & Wrap         [1 / 2] Kick L / R Leg\n\
-                     [Mouse Drag] Orbit Cam    [C] Camera Preset   [M] Sound   [F3] Telemetry",
+                     [W/A/S/D] Camera-Relative Move   [Space] Push Off (Jump / Vault / Wall-Kick)\n\
+                     [Q / E] Turn Head (+Cam Pan)     [I / K] Torso Bend / Arch   [J / L] Torso Roll\n\
+                     [U / O] Arms Up / Plant          [Shift] Tuck & Wrap         [1 / 2] Kick L / R Leg\n\
+                     [Mouse Drag] Head-Orbit Cam      [V] Inversion Cam Toggle    [C] Preset  [F3] Telemetry",
                 ),
                 TextFont {
                     font_size: 10.5,
@@ -453,8 +489,30 @@ pub struct HudQueries<'w, 's> {
                 'w,
                 's,
                 (&'static mut Node, &'static mut BorderColor),
-                (With<SlowMoBorder>, Without<CalloutBanner>),
+                (With<SlowMoBorder>, Without<CalloutBanner>, Without<InversionCamToggleBtn>),
             >,
+            Query<
+                'w,
+                's,
+                (&'static mut BackgroundColor, &'static mut BorderColor),
+                (With<InversionCamToggleBtn>, Without<CalloutBanner>, Without<SlowMoBorder>),
+            >,
+        ),
+    >,
+    pub inv_cam_text: Query<
+        'w,
+        's,
+        (&'static mut Text, &'static mut TextColor),
+        (
+            With<InversionCamText>,
+            Without<RankLabelText>,
+            Without<FocusLabelText>,
+            Without<ScoreText>,
+            Without<ComboText>,
+            Without<CalloutTitleText>,
+            Without<CalloutSubText>,
+            Without<FlowHintText>,
+            Without<DebugTelemetryText>,
         ),
     >,
 }
@@ -486,9 +544,27 @@ pub fn update_hud(
         }
     }
 
-    // 2. Top-Right Score & Live Combo Multiplier
+    // 2. Top-Right Score, Live Combo Multiplier & Inversion-Camera Toggle Pill
     if let Ok(mut text) = q.texts.p2().get_single_mut() {
         **text = format!("{} PTS", detector.total_score);
+    }
+    if let Ok((mut bg, mut border)) = q.bars.p3().get_single_mut() {
+        if hud_state.follow_inversion {
+            bg.0 = Color::srgba(0.10, 0.44, 0.56, 0.88);
+            border.0 = Color::srgba(0.32, 0.92, 1.0, 0.96);
+        } else {
+            bg.0 = Color::srgba(0.06, 0.08, 0.11, 0.72);
+            border.0 = Color::srgba(0.45, 0.65, 0.72, 0.65);
+        }
+    }
+    if let Ok((mut text, mut col)) = q.inv_cam_text.get_single_mut() {
+        if hud_state.follow_inversion {
+            **text = "INV CAM: ON [V]".to_string();
+            col.0 = Color::srgb(0.96, 0.98, 1.0);
+        } else {
+            **text = "INV CAM: OFF [V]".to_string();
+            col.0 = Color::srgb(0.74, 0.78, 0.82);
+        }
     }
     if let Ok(mut vis) = q.panels.p0().get_single_mut() {
         *vis = if detector.combo_count > 0 {
@@ -581,8 +657,10 @@ pub fn update_hud(
         } else if telem.swing_momentum > 0.30 && telem.feet_grounded {
             "SWING SET READY  ->  [Space] Launch  ->  [Shift + Q] CORKSCREW!".to_string()
         } else {
-            "[WASD] Move | [Space] Jump | [H] Trickbook | [F1/F2] Demos | [C] Cam | [M] Sound"
-                .to_string()
+            let inv_str = if hud_state.follow_inversion { "ON" } else { "OFF" };
+            format!(
+                "[WASD] Cam-Move | [Q/E] Head-Pan | [Space] Jump | [V] Inv Cam:{inv_str} | [C] Cam | [H] Help"
+            )
         };
         **text = hint;
     }

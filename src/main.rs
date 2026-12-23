@@ -18,12 +18,12 @@ use game_tricking::{
     },
     demo_scripts::DemoSequence,
     environment::{animate_dust_motes_system, spawn_warehouse_environment},
-    hud::{spawn_hud, update_hud, HudQueries, HudState},
-    physics::{LimbInput, ParkourWorld, PhysicsTelemetry},
+    hud::{spawn_hud, update_hud, HudQueries, HudState, InversionCamToggleBtn},
+    physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry},
     shaders::PainterlyMaterial,
     touch_controls::{
-        merge_limb_inputs, spawn_touch_controls, update_touch_controls_system, QuickAction,
-        TouchControlState,
+        camera_relative_move_dir, merge_limb_inputs, spawn_touch_controls,
+        update_touch_controls_system, QuickAction, TouchControlState,
     },
     tricks::TrickDetector,
 };
@@ -65,12 +65,15 @@ struct SimState {
     prev_feet_grounded: bool,
 }
 
-/// AAA dynamic third-person chase camera state: orbit angles, dynamic FOV, Dutch roll & landing thump.
+/// Dynamic head-centered third-person camera state: orbit angles, head-turn pan, inversion toggle, dynamic FOV & landing cushion.
 #[derive(Resource)]
 struct CameraRigState {
     preset: usize,
     orbit_yaw: f32,
     orbit_pitch: f32,
+    smoothed_neck_yaw: f32,
+    follow_inversion: bool,
+    current_up: Vec3,
     current_look: Vec3,
     current_fov_deg: f32,
     current_roll: f32,
@@ -82,8 +85,11 @@ impl Default for CameraRigState {
         Self {
             preset: 0,
             orbit_yaw: 0.16,
-            orbit_pitch: 0.08,
-            current_look: Vec3::new(0.0, 1.10, -0.8),
+            orbit_pitch: 0.06,
+            smoothed_neck_yaw: 0.0,
+            follow_inversion: false,
+            current_up: Vec3::Y,
+            current_look: Vec3::new(0.0, 1.50, -0.4),
             current_fov_deg: 64.0,
             current_roll: 0.0,
             impact_dip: 0.0,
@@ -327,6 +333,8 @@ fn simulation_and_input_system(
     mut hud_state: ResMut<HudState>,
     mut cam_rig: ResMut<CameraRigState>,
     mut sim: ResMut<SimState>,
+    cam_q: Query<&Transform, With<MainCamera>>,
+    inv_btn_q: Query<&Interaction, (Changed<Interaction>, With<InversionCamToggleBtn>)>,
 ) {
     // Capture mode drives simulation deterministically in capture_demo_driver_system
     if capture.output_dir.is_some() {
@@ -342,6 +350,17 @@ fn simulation_and_input_system(
     if keys.just_pressed(KeyCode::KeyC) {
         cam_rig.preset = (cam_rig.preset + 1) % 3;
     }
+    let clicked_inv_btn = inv_btn_q
+        .get_single()
+        .map(|i| *i == Interaction::Pressed)
+        .unwrap_or(false);
+    if keys.just_pressed(KeyCode::KeyV)
+        || touch.pending_action == Some(QuickAction::ToggleInversionCam)
+        || clicked_inv_btn
+    {
+        cam_rig.follow_inversion = !cam_rig.follow_inversion;
+    }
+    hud_state.follow_inversion = cam_rig.follow_inversion;
     #[cfg(target_arch = "wasm32")]
     if keys.just_pressed(KeyCode::KeyM) {
         web_audio::toggle_mute();
@@ -391,7 +410,13 @@ fn simulation_and_input_system(
         }
         inp
     } else {
-        merge_limb_inputs(read_keyboard_limb_input(&keys), touch.limb_input)
+        let mut raw = merge_limb_inputs(read_keyboard_limb_input(&keys), touch.limb_input);
+        let cam_fwd = cam_q
+            .get_single()
+            .map(|tf| *tf.forward())
+            .unwrap_or(Vec3::NEG_Z);
+        raw.move_dir = camera_relative_move_dir(raw.move_dir, cam_fwd);
+        raw
     };
 
     let telem = sim.world.step(sim_dt, input);
@@ -607,7 +632,7 @@ fn camera_follow_system(
         return;
     }
 
-    // --- Interactive AAA Dynamic Camera ---
+    // --- Interactive Head-Centered Dynamic Camera ---
     let is_demo_video = capture.output_dir.is_some() && capture.mode == CaptureMode::DemoVideo;
     let dt = if is_demo_video {
         1.0 / 24.0
@@ -615,7 +640,7 @@ fn camera_follow_system(
         time.delta_secs().clamp(0.001, 0.05)
     };
 
-    // Mouse-drag orbit (Right/Middle drag anywhere, or Left drag when touch pad is hidden)
+    // Mouse-drag orbit around the head (Right/Middle drag anywhere, or Left drag when touch pad is hidden)
     let allow_orbit = mouse_buttons.pressed(MouseButton::Right)
         || mouse_buttons.pressed(MouseButton::Middle)
         || (!touch.visible && mouse_buttons.pressed(MouseButton::Left));
@@ -625,14 +650,19 @@ fn camera_follow_system(
     }
     if allow_orbit && delta.length_squared() > 0.0 {
         rig.orbit_yaw -= delta.x * 0.0055;
-        rig.orbit_pitch = (rig.orbit_pitch + delta.y * 0.0045).clamp(-0.08, 0.72);
+        rig.orbit_pitch = (rig.orbit_pitch + delta.y * 0.0045).clamp(-0.18, 0.78);
     }
 
     // Decay subtle landing impact cushion dip
     rig.impact_dip *= (-dt * 8.5).exp();
 
-    // Smooth auto-follow behind runner's heading at a sleek 3/4 chase angle so stride & tricks read clearly!
-    if !allow_orbit && sim.telemetry.speed_horiz > 1.8 && sim.telemetry.feet_grounded {
+    // Auto-chase behind runner ONLY during scripted demos/videos so interactive camera-relative WASD
+    // never fights the player's chosen camera angle!
+    if (is_demo_video || sim.active_demo.is_some())
+        && !allow_orbit
+        && sim.telemetry.speed_horiz > 1.8
+        && sim.telemetry.feet_grounded
+    {
         let desired_yaw = sim.telemetry.facing_yaw + 0.30;
         let mut dy = (desired_yaw - rig.orbit_yaw) % std::f32::consts::TAU;
         if dy > std::f32::consts::PI {
@@ -643,14 +673,25 @@ fn camera_follow_system(
         rig.orbit_yaw += dy * (dt * 2.4).clamp(0.0, 0.25);
     }
 
-    // Camera presets: 0 = Rooftops & Alleys Close Chase, 1 = Low Hero Skate-Style, 2 = Wide Arena
+    // Measure Head world pose + relative neck yaw so turning the head (Q/E) smoothly pans the camera!
+    let head_pose = sim.world.part_pose(BodyPart::Head);
+    let head_pos = Vec3::from_array(head_pose.translation);
+    let head_rot = Quat::from_array(head_pose.rotation).normalize();
+    let neck_yaw = sim.world.measure_joint_angles().neck[1];
+    let neck_alpha = (1.0 - (-dt * 9.0).exp()).clamp(0.05, 0.45);
+    rig.smoothed_neck_yaw += (neck_yaw - rig.smoothed_neck_yaw) * neck_alpha;
+
+    // Head pivot (with floor clearance so handstands/rolls never push pivot below the concrete)
+    let head_pivot = Vec3::new(head_pos.x, head_pos.y.max(0.42), head_pos.z);
+
+    // Camera presets around the head: 0 = Close Parkour Chase, 1 = Low Hero Skate-Style, 2 = Wide Arena
     let (base_dist, pitch_bias, height_bias) = match rig.preset {
-        1 => (2.95, -0.06, 0.56),
-        2 => (6.8, 0.20, 2.25),
-        _ => (3.55, 0.0, 0.74),
+        1 => (2.85, -0.06, 0.14),
+        2 => (6.6, 0.22, 1.75),
+        _ => (3.45, 0.02, 0.32),
     };
 
-    // Slight dramatic pull-in & low heroic sweep during mid-trick slow-motion!
+    // Slight dramatic pull-in during mid-trick slow-motion
     let slowmo_t = if sim.detector.is_mid_trick() {
         ((1.0 - sim.detector.time_scale) / 0.75).clamp(0.0, 1.0)
     } else {
@@ -658,30 +699,31 @@ fn camera_follow_system(
     };
     let speed_norm = (sim.telemetry.speed_horiz / 6.2).clamp(0.0, 1.0);
     let dist = base_dist * (1.0 - 0.14 * slowmo_t + 0.08 * speed_norm);
-    let pitch = (rig.orbit_pitch + pitch_bias - 0.04 * slowmo_t).clamp(-0.08, 0.75);
-    let yaw = rig.orbit_yaw;
+    let pitch = (rig.orbit_pitch + pitch_bias - 0.04 * slowmo_t).clamp(-0.18, 0.78);
+    // Turning the head smoothly orbits the camera around the head!
+    let yaw = rig.orbit_yaw + rig.smoothed_neck_yaw * 1.15;
 
-    // Subtle athletic stride camera breath/sway when sprinting so locomotion feels visceral!
+    // Subtle athletic stride camera breath/sway when sprinting
     let stride_w = if sim.telemetry.feet_grounded {
         sim.world.run_blend * speed_norm
     } else {
         0.0
     };
-    let stride_bob_y = (sim.telemetry.gait_phase * 2.0).sin() * 0.024 * stride_w;
-    let stride_sway_x = sim.telemetry.gait_phase.sin() * 0.018 * stride_w;
+    let stride_bob_y = (sim.telemetry.gait_phase * 2.0).sin() * 0.020 * stride_w;
+    let stride_sway_x = sim.telemetry.gait_phase.sin() * 0.014 * stride_w;
 
     let orbit_offset = Vec3::new(
         dist * yaw.sin() * pitch.cos() + stride_sway_x,
-        height_bias + dist * pitch.sin() - rig.impact_dip * 1.15 + stride_bob_y,
+        height_bias + dist * pitch.sin() - rig.impact_dip * 1.05 + stride_bob_y,
         dist * yaw.cos() * pitch.cos(),
     );
 
-    // Forward velocity look-ahead angled toward the horizon so rails, ramps & sunlit skylights shine!
+    // Look directly around the head with subtle velocity lead
     let vel = Vec3::from_array(sim.telemetry.pelvis_vel);
-    let look_ahead = Vec3::new(vel.x * 0.24, (vel.y * 0.10).clamp(-0.22, 0.42), vel.z * 0.24);
-    let desired_look = p + Vec3::new(0.0, 0.34 - rig.impact_dip * 0.45, -0.35) + look_ahead;
+    let look_ahead = Vec3::new(vel.x * 0.18, (vel.y * 0.08).clamp(-0.18, 0.35), vel.z * 0.18);
+    let desired_look = head_pivot + Vec3::new(0.0, -0.08 - rig.impact_dip * 0.35, 0.0) + look_ahead;
 
-    let mut target_pos = p + orbit_offset;
+    let mut target_pos = head_pivot + orbit_offset;
     target_pos.x = target_pos.x.clamp(-9.2, 9.2);
     target_pos.y = target_pos.y.clamp(0.68, 9.2);
     target_pos.z = target_pos.z.clamp(-19.4, 5.9);
@@ -692,30 +734,59 @@ fn camera_follow_system(
         cam.translation = target_pos;
         rig.current_look = desired_look;
         rig.current_roll = 0.0;
+        rig.current_up = Vec3::Y;
     } else {
-        let follow_alpha = (1.0 - (-dt * 7.8).exp()).clamp(0.04, 0.36);
+        let follow_alpha = (1.0 - (-dt * 8.5).exp()).clamp(0.05, 0.40);
         cam.translation = cam.translation.lerp(target_pos, follow_alpha);
         rig.current_look = rig
             .current_look
-            .lerp(desired_look, (1.0 - (-dt * 11.5).exp()).clamp(0.05, 0.46));
+            .lerp(desired_look, (1.0 - (-dt * 12.5).exp()).clamp(0.06, 0.50));
     }
 
-    // Dynamic Dutch-angle roll tilt during turns, Speed Vaults & aerial tricks (Rooftops & Alleys feel!)
-    let vault_roll = if sim.world.speed_vault_timer > 0.0 {
-        0.105
+    // Inversion-following toggle: when enabled, smoothly roll camera up-vector in the image plane
+    // to follow the head upside-down during flips/rolls/handstands (singularity-free!).
+    let view_dir = (rig.current_look - cam.translation).normalize_or(Vec3::NEG_Z);
+    let raw_target_up = if rig.follow_inversion {
+        head_rot * Vec3::Y
     } else {
-        0.0
+        Vec3::Y
     };
-    let trick_roll = if sim.detector.is_mid_trick() {
-        (sim.telemetry.roll_flip_rate * 0.018 + sim.telemetry.twist_rate * 0.014).clamp(-0.14, 0.14)
+    let cur_proj = (rig.current_up - view_dir * rig.current_up.dot(view_dir)).normalize_or(Vec3::Y);
+    let des_proj = raw_target_up - view_dir * raw_target_up.dot(view_dir);
+    let des_len = des_proj.length();
+    if des_len > 0.18 {
+        let des_unit = des_proj / des_len;
+        let sin_a = cur_proj.cross(des_unit).dot(view_dir);
+        let cos_a = cur_proj.dot(des_unit).clamp(-1.0, 1.0);
+        let ang = sin_a.atan2(cos_a);
+        let roll_rate = if rig.follow_inversion { 10.0 } else { 8.0 };
+        let step_a = ang * (1.0 - (-dt * roll_rate).exp()).clamp(0.05, 0.55);
+        rig.current_up = (Quat::from_axis_angle(view_dir, step_a) * cur_proj).normalize_or(Vec3::Y);
     } else {
+        rig.current_up = cur_proj;
+    }
+
+    // Dynamic subtle Dutch-angle roll tilt when NOT in inversion-follow mode
+    let target_roll = if rig.follow_inversion {
         0.0
+    } else {
+        let vault_roll = if sim.world.speed_vault_timer > 0.0 {
+            0.105
+        } else {
+            0.0
+        };
+        let trick_roll = if sim.detector.is_mid_trick() {
+            (sim.telemetry.roll_flip_rate * 0.018 + sim.telemetry.twist_rate * 0.014)
+                .clamp(-0.14, 0.14)
+        } else {
+            0.0
+        };
+        let turn_roll = (-sim.world.turn_rate * 0.018).clamp(-0.08, 0.08);
+        (vault_roll + trick_roll + turn_roll).clamp(-0.15, 0.15)
     };
-    let turn_roll = (-sim.world.turn_rate * 0.018).clamp(-0.08, 0.08);
-    let target_roll = (vault_roll + trick_roll + turn_roll).clamp(-0.15, 0.15);
     rig.current_roll += (target_roll - rig.current_roll) * (dt * 7.5).clamp(0.0, 1.0);
 
-    cam.look_at(rig.current_look, Vec3::Y);
+    cam.look_at(rig.current_look, rig.current_up);
     if rig.current_roll.abs() > 1e-4 {
         cam.rotate_local_z(rig.current_roll);
     }

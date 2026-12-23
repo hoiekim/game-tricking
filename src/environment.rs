@@ -317,7 +317,7 @@ pub fn spawn_warehouse_environment(
     commands.spawn((
         Mesh3d(court_ring),
         MeshMaterial3d(court_paint_mat.clone()),
-        Transform::from_xyz(0.0, 0.004, -5.0)
+        Transform::from_xyz(0.0, 0.012, -5.0)
             .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
     ));
     let lane_dash = meshes.add(Cuboid::new(0.16, 0.006, 1.1));
@@ -325,7 +325,7 @@ pub fn spawn_warehouse_environment(
         commands.spawn((
             Mesh3d(lane_dash.clone()),
             MeshMaterial3d(court_paint_mat.clone()),
-            Transform::from_xyz(0.0, 0.003, lz),
+            Transform::from_xyz(0.0, 0.010, lz),
         ));
     }
 
@@ -428,43 +428,47 @@ pub fn spawn_warehouse_environment(
     }
 
     // 4. Cathedral-like Warehouse Walls with Graffiti Murals + Tall Factory Windows
-    let lower_wall_mesh = meshes.add(Cuboid::new(0.6, 4.6, 8.0));
-    let upper_pier_mesh = meshes.add(Cuboid::new(0.65, 7.0, 1.3));
-    let window_pane_mesh = meshes.add(Cuboid::new(0.08, 6.2, 6.6));
-    let mullion_v_mesh = meshes.add(Cuboid::new(0.16, 6.4, 0.10));
-    let mullion_h_mesh = meshes.add(Cuboid::new(0.16, 0.10, 6.7));
+    //    All wall bays, piers, and mullions are cleanly non-overlapping and depth-staggered (ZERO z-fighting!).
+    let lower_wall_mesh = meshes.add(Cuboid::new(0.60, 4.60, 6.80));
+    let upper_pier_mesh = meshes.add(Cuboid::new(0.68, 7.00, 1.28));
+    let window_pane_mesh = meshes.add(Cuboid::new(0.08, 6.20, 5.50));
+    let mullion_v_mesh = meshes.add(Cuboid::new(0.16, 6.38, 0.10));
+    let mullion_h_mesh = meshes.add(Cuboid::new(0.12, 0.10, 5.54));
 
     for seg in 0..4 {
-        let z = 3.0 - seg as f32 * 8.0;
+        // 4 segments spanning z in [-20.62, +6.62], cleanly inside back (-20.65) and front (+6.65) wall faces!
+        let z = 3.21 - seg as f32 * 6.81;
 
         // Left wall (x = -10.5)
         commands.spawn((
             Mesh3d(lower_wall_mesh.clone()),
             MeshMaterial3d(graffiti_left_mat.clone()),
-            Transform::from_xyz(-10.5, 2.3, z),
+            Transform::from_xyz(-10.5, 2.30, z),
         ));
-        commands.spawn((
-            Mesh3d(upper_pier_mesh.clone()),
-            MeshMaterial3d(brick_wall_mat.clone()),
-            Transform::from_xyz(-10.5, 8.1, z - 4.0),
-        ));
+        if seg < 3 {
+            commands.spawn((
+                Mesh3d(upper_pier_mesh.clone()),
+                MeshMaterial3d(brick_wall_mat.clone()),
+                Transform::from_xyz(-10.5, 8.12, z - 3.405),
+            ));
+        }
         commands.spawn((
             Mesh3d(window_pane_mesh.clone()),
             MeshMaterial3d(window_sky_mat.clone()),
-            Transform::from_xyz(-10.75, 7.8, z),
+            Transform::from_xyz(-10.78, 7.80, z),
         ));
         for mv in -2..=2 {
             commands.spawn((
                 Mesh3d(mullion_v_mesh.clone()),
                 MeshMaterial3d(rust_steel.clone()),
-                Transform::from_xyz(-10.55, 7.8, z + mv as f32 * 1.35),
+                Transform::from_xyz(-10.54, 7.80, z + mv as f32 * 1.15),
             ));
         }
         for mh in 0..4 {
             commands.spawn((
                 Mesh3d(mullion_h_mesh.clone()),
                 MeshMaterial3d(rust_steel.clone()),
-                Transform::from_xyz(-10.55, 5.2 + mh as f32 * 1.65, z),
+                Transform::from_xyz(-10.54, 5.20 + mh as f32 * 1.65, z),
             ));
         }
 
@@ -472,90 +476,99 @@ pub fn spawn_warehouse_environment(
         commands.spawn((
             Mesh3d(lower_wall_mesh.clone()),
             MeshMaterial3d(graffiti_right_mat.clone()),
-            Transform::from_xyz(10.5, 2.3, z),
+            Transform::from_xyz(10.5, 2.30, z),
         ));
-        commands.spawn((
-            Mesh3d(upper_pier_mesh.clone()),
-            MeshMaterial3d(brick_wall_mat.clone()),
-            Transform::from_xyz(10.5, 8.1, z - 4.0),
-        ));
+        if seg < 3 {
+            commands.spawn((
+                Mesh3d(upper_pier_mesh.clone()),
+                MeshMaterial3d(brick_wall_mat.clone()),
+                Transform::from_xyz(10.5, 8.12, z - 3.405),
+            ));
+        }
         for mv in -2..=2 {
             commands.spawn((
                 Mesh3d(mullion_v_mesh.clone()),
                 MeshMaterial3d(rust_steel.clone()),
-                Transform::from_xyz(10.5, 7.8, z + mv as f32 * 1.35),
+                Transform::from_xyz(10.50, 7.80, z + mv as f32 * 1.15),
             ));
         }
         for mh in 0..4 {
             commands.spawn((
                 Mesh3d(mullion_h_mesh.clone()),
                 MeshMaterial3d(rust_steel.clone()),
-                Transform::from_xyz(10.5, 5.2 + mh as f32 * 1.65, z),
+                Transform::from_xyz(10.50, 5.20 + mh as f32 * 1.65, z),
             ));
         }
     }
 
     // 5. Back Facade Wall (z = -21.0) with Massive Iconic Industrial Factory Window
+    //    Side brick piers span x=[-10.8,-4.4] and [+4.4,+10.8]; center graffiti bay fits cleanly in [-4.39,+4.39]
+    //    with recessed depth (0.64 vs 0.70) so zero coplanar faces ever z-fight!
     for x in [-7.6_f32, 7.6] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(6.4, 12.0, 0.7))),
+            Mesh3d(meshes.add(Cuboid::new(6.40, 12.0, 0.70))),
             MeshMaterial3d(brick_wall_mat.clone()),
             Transform::from_xyz(x, 6.0, -21.0),
         ));
     }
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(9.2, 3.8, 0.7))),
+        Mesh3d(meshes.add(Cuboid::new(8.78, 3.80, 0.64))),
         MeshMaterial3d(graffiti_back_mat.clone()),
-        Transform::from_xyz(0.0, 1.9, -21.0),
+        Transform::from_xyz(0.0, 1.90, -21.0),
     ));
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(9.2, 1.8, 0.7))),
+        Mesh3d(meshes.add(Cuboid::new(8.78, 1.80, 0.74))),
         MeshMaterial3d(rust_steel.clone()),
-        Transform::from_xyz(0.0, 11.1, -21.0),
+        Transform::from_xyz(0.0, 11.10, -21.0),
     ));
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(8.8, 6.6, 0.1))),
+        Mesh3d(meshes.add(Cuboid::new(8.76, 6.50, 0.10))),
         MeshMaterial3d(window_sky_mat.clone()),
-        Transform::from_xyz(0.0, 7.0, -21.35),
+        Transform::from_xyz(0.0, 7.05, -21.38),
     ));
     for gx in -3..=3 {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.14, 6.6, 0.22))),
+            Mesh3d(meshes.add(Cuboid::new(0.14, 6.50, 0.22))),
             MeshMaterial3d(rust_steel.clone()),
-            Transform::from_xyz(gx as f32 * 1.4, 7.0, -21.1),
+            Transform::from_xyz(gx as f32 * 1.38, 7.05, -21.10),
         ));
     }
     for gy in 0..4 {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(8.8, 0.14, 0.22))),
+            Mesh3d(meshes.add(Cuboid::new(8.76, 0.14, 0.16))),
             MeshMaterial3d(rust_steel.clone()),
-            Transform::from_xyz(0.0, 4.4 + gy as f32 * 1.65, -21.1),
+            Transform::from_xyz(0.0, 4.40 + gy as f32 * 1.65, -21.10),
         ));
     }
 
-    // Front Enclosing End-Wall (z = +7.0)
+    // Front Enclosing End-Wall (z = +7.0) — identically non-overlapping brick piers + recessed graffiti bay
     for x in [-7.6_f32, 7.6] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(6.8, 12.0, 0.7))),
+            Mesh3d(meshes.add(Cuboid::new(6.40, 12.0, 0.70))),
             MeshMaterial3d(brick_wall_mat.clone()),
             Transform::from_xyz(x, 6.0, 7.0),
         ));
     }
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(9.2, 4.2, 0.7))),
+        Mesh3d(meshes.add(Cuboid::new(8.78, 4.20, 0.64))),
         MeshMaterial3d(graffiti_left_mat.clone()),
-        Transform::from_xyz(0.0, 2.1, 7.0),
+        Transform::from_xyz(0.0, 2.10, 7.0),
     ));
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(8.8, 6.4, 0.1))),
+        Mesh3d(meshes.add(Cuboid::new(8.78, 1.80, 0.74))),
+        MeshMaterial3d(rust_steel.clone()),
+        Transform::from_xyz(0.0, 11.10, 7.0),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(8.76, 6.20, 0.10))),
         MeshMaterial3d(window_sky_mat.clone()),
-        Transform::from_xyz(0.0, 7.2, 7.35),
+        Transform::from_xyz(0.0, 7.20, 7.38),
     ));
     for gx in -3..=3 {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.14, 6.4, 0.22))),
+            Mesh3d(meshes.add(Cuboid::new(0.14, 6.20, 0.22))),
             MeshMaterial3d(rust_steel.clone()),
-            Transform::from_xyz(gx as f32 * 1.4, 7.2, 7.1),
+            Transform::from_xyz(gx as f32 * 1.38, 7.20, 7.10),
         ));
     }
 

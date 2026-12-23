@@ -25,6 +25,7 @@ pub enum QuickAction {
     ExpDown,
     ExpUp,
     Reset,
+    ToggleInversionCam,
     ToggleHelp,
     TogglePad,
 }
@@ -91,6 +92,28 @@ pub fn merge_limb_inputs(kb: LimbInput, touch: LimbInput) -> LimbInput {
         kick_right: kb.kick_right || touch.kick_right,
         push_off: kb.push_off || touch.push_off,
     }
+}
+
+/// Transforms raw player movement `[right, forward]` (WASD / virtual thumbstick) into world-space
+/// `LimbInput::move_dir` (`[world_x, -world_z]`) relative to the camera's horizontal forward direction.
+pub fn camera_relative_move_dir(raw_move: [f32; 2], cam_forward: Vec3) -> [f32; 2] {
+    let mag_sq = raw_move[0] * raw_move[0] + raw_move[1] * raw_move[1];
+    if mag_sq < 1e-6 {
+        return [0.0, 0.0];
+    }
+    let fwd = Vec3::new(cam_forward.x, 0.0, cam_forward.z).normalize_or(Vec3::NEG_Z);
+    // Right-handed horizontal right vector: fwd x +Y = (-fwd.z, 0, fwd.x)
+    let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+    let world = right * raw_move[0] + fwd * raw_move[1];
+    let len = world.length();
+    let clamp_mag = mag_sq.sqrt().min(1.0);
+    let scaled = if len > 1e-5 {
+        world * (clamp_mag / len)
+    } else {
+        Vec3::ZERO
+    };
+    // ParkourWorld interprets move_dir = [world_x, -world_z]
+    [scaled.x, -scaled.z]
 }
 
 /// Computes normalized analog joystick output `[right/left, forward/back]` from a pointer offset
@@ -170,11 +193,12 @@ pub fn spawn_touch_controls(mut commands: Commands) {
                 TouchPadContainer,
             ))
             .with_children(|bar| {
-                let quick_buttons: [(&str, QuickAction, Color); 7] = [
+                let quick_buttons: [(&str, QuickAction, Color); 8] = [
                     ("CORK", QuickAction::DemoCorkscrew, border_ochre),
                     ("CART-FULL", QuickAction::DemoCartFull, border_coral),
                     ("EXP-", QuickAction::ExpDown, border_ochre),
                     ("EXP+", QuickAction::ExpUp, border_ochre),
+                    ("INV CAM", QuickAction::ToggleInversionCam, Color::srgba(0.32, 0.90, 0.98, 0.92)),
                     ("RESET", QuickAction::Reset, border_coral),
                     ("?", QuickAction::ToggleHelp, Color::srgba(0.32, 0.90, 0.98, 0.90)),
                     ("PAD", QuickAction::TogglePad, Color::srgba(0.55, 0.72, 0.78, 0.85)),
@@ -342,6 +366,7 @@ pub fn update_touch_controls_system(
     touches: Res<Touches>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window>,
+    hud_state: Res<crate::hud::HudState>,
     mut state: ResMut<TouchControlState>,
     mut containers: Query<&mut Visibility, (With<TouchPadContainer>, Without<crate::hud::DesktopControlsLegend>)>,
     mut desktop_legends: Query<&mut Visibility, (With<crate::hud::DesktopControlsLegend>, Without<TouchPadContainer>)>,
@@ -493,7 +518,8 @@ pub fn update_touch_controls_system(
         }
     }
 
-    // 3. Quick-Action Top Bar (Corkscrew, Cart-Full, EXP +/-, Reset, Toggle Pad)
+    // 3. Quick-Action Top Bar (Corkscrew, Cart-Full, EXP +/-, INV CAM, Reset, Toggle Pad)
+    let bg_toggle_on = Color::srgba(0.14, 0.52, 0.64, 0.90);
     for (btn, gtf, computed, mut bg) in &mut quick_btns {
         let mut hit_now = false;
         let mut held = false;
@@ -505,7 +531,14 @@ pub fn update_touch_controls_system(
                 }
             }
         }
-        *bg = BackgroundColor(if held { bg_active } else { bg_idle });
+        let is_on = btn.0 == QuickAction::ToggleInversionCam && hud_state.follow_inversion;
+        *bg = BackgroundColor(if held {
+            bg_active
+        } else if is_on {
+            bg_toggle_on
+        } else {
+            bg_idle
+        });
         if hit_now {
             if btn.0 == QuickAction::TogglePad {
                 state.visible = !state.visible;

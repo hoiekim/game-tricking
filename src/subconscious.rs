@@ -284,7 +284,7 @@ pub fn compute_coordinated_pose(
     let jlaunch = ctx.jump_launch.clamp(0.0, 1.0);
     let brake = ctx.braking.clamp(0.0, 1.0);
     let brace = ctx.wall_brace.clamp(0.0, 1.0);
-    let accel = ctx.accel_drive.clamp(0.0, 1.0);
+    let _accel = ctx.accel_drive.clamp(0.0, 1.0);
     let svault = ctx.speed_vault.clamp(0.0, 1.0);
     let proll = ctx.parkour_roll.clamp(0.0, 1.0);
     let gtuck = ctx.ground_tuck.clamp(0.0, 1.0);
@@ -297,15 +297,15 @@ pub fn compute_coordinated_pose(
     // 1. SPINE (Torso relative to Pelvis)
     // -------------------------------------------------------------------------
     let stride_sin = ctx.gait_phase.sin();
-    let bank_z = (ctx.turn_rate * 0.22).clamp(-0.34, 0.34);
-    // Explosive sprinter burst lean easing into sleek athletic forward sprint posture
-    let gait_lean_x = -0.08 * walk_f - 0.18 * sprint_f - 0.10 * accel * walk_f;
+    let bank_z = (ctx.turn_rate * 0.34).clamp(-0.42, 0.42);
+    // Relaxed upright walking posture easing naturally into athletic forward sprint lean (no chest-pull jerk)
+    let gait_lean_x = -0.035 * walk_f - 0.115 * sprint_f;
     let sub_spine_x = gait_lean_x
         - 0.24 * crouch
         - 0.22 * gtuck
         - 0.34 * jprep
         + 0.16 * jlaunch
-        + 0.14 * brake
+        + 0.20 * brake
         - 0.24 * svault
         - 0.96 * proll
         + 0.016 * breath;
@@ -401,8 +401,8 @@ pub fn compute_coordinated_pose(
     let l_arm_s = l_arm_phase.sin();
     let r_arm_s = r_arm_phase.sin();
 
-    // Stylish walk (~50 deg arc, relaxed ~26 deg elbows) vs explosive Rooftops & Alleys sprint (~104 deg pump!)
-    let arm_swing_amp = 0.58 * walk_f + 0.24 * sprint_f + 0.10 * accel * walk_f;
+    // Stylish walk (~50 deg arc, relaxed elbows) opening smoothly into athletic sprint pump
+    let arm_swing_amp = 0.56 * walk_f + 0.28 * sprint_f;
     let mut sub_l_sh_x = 0.07 * idle_w + (0.06 * walk_f + 0.16 * sprint_f + arm_swing_amp * l_arm_s);
     let mut sub_r_sh_x = 0.04 * idle_w + (0.06 * walk_f + 0.16 * sprint_f + arm_swing_amp * r_arm_s);
     let mut sub_l_sh_y = -0.15 * sprint_f * l_arm_s.max(0.0);
@@ -539,10 +539,13 @@ pub fn compute_coordinated_pose(
         // Tight upper-chest wrap: hands snug across chest and cleanly clear of raised tucked knees & thighs
         (0.58, -0.76, -0.22, 2.08, 0.26, 0.88, 0.16, 2.14)
     } else if in_cartwheel_plant {
-        (2.76, 0.0, -0.24, 0.08, 2.76, 0.0, 0.24, 0.08)
+        // Overhead straight-arm hand-plant: positive Z on left / negative Z on right splays arms OUTWARD past ears!
+        (2.74, 0.0, 0.22, 0.08, 2.74, 0.0, -0.22, 0.08)
     } else if input.arm_raise > 0.1 {
-        let lift = input.arm_raise * 2.52;
-        (lift, 0.0, -0.24, 0.22, lift, 0.0, 0.24, 0.22)
+        let lift = input.arm_raise * 2.48;
+        // Continuous outward splay at every angle from hanging (cos>0) through overhead (cos<0): ZERO head collision!
+        let outward_z = -0.26 * lift.cos();
+        (lift, 0.0, outward_z, 0.18, lift, 0.0, -outward_z, 0.18)
     } else if input.arm_raise < -0.1 {
         (1.48, 0.0, -0.26, 0.16, 1.48, 0.0, 0.26, 0.16)
     } else {
@@ -596,10 +599,10 @@ pub fn compute_coordinated_pose(
         // - c > 0 (d(hip)/dt > 0): SWING RECOVERY -> fold heel high toward glute (~85-103 deg)!
         // - s > 0, c ~ 0: FRONT FOOT STRIKE -> extend smoothly to ~20 deg ready to strike concrete!
         // - c < 0 (d(hip)/dt < 0): STANCE PUSH-OFF -> gentle ~22 deg weight-bearing bend, extending into toe-off!
-        let fwd_amp = 0.66 + 0.32 * sprint_f + 0.08 * accel;
-        let back_amp = 0.48 + 0.22 * sprint_f;
+        let fwd_amp = 0.72 + 0.30 * sprint_f;
+        let back_amp = 0.52 + 0.22 * sprint_f;
         let hip_run = if s >= 0.0 { s * fwd_amp } else { s * back_amp };
-        let swing_fold = c.max(0.0) * (1.02 + 0.74 * sprint_f);
+        let swing_fold = c.max(0.0) * (1.02 + 0.76 * sprint_f);
         let stance_cushion = (-c).max(0.0) * (0.34 + 0.22 * sprint_f);
         let reach_bend = s.max(0.0) * (0.16 + 0.12 * sprint_f);
         let knee_run = -(0.14 + swing_fold + stance_cushion + reach_bend).min(1.85);
@@ -610,11 +613,11 @@ pub fn compute_coordinated_pose(
         )
     };
 
-    // Subtle asymmetrical freerunning ready stance (left foot slightly forward, knees gently poised)
+    // Subtle asymmetrical freerunning ready stance + natural stance-leg hip tracking under center of mass
     let (mut sub_l_hip_x, mut sub_l_knee_x) = leg_stride(l_leg_phase, 0.08, -0.13);
     let (mut sub_r_hip_x, mut sub_r_knee_x) = leg_stride(r_leg_phase, 0.02, -0.07);
-    let mut sub_l_hip_z = -0.05;
-    let mut sub_r_hip_z = 0.05;
+    let mut sub_l_hip_z = -0.05 + stride_sin * 0.03 * walk_f;
+    let mut sub_r_hip_z = 0.05 + stride_sin * 0.03 * walk_f;
 
     // Wall-bracing staggered stance when planted against a wall (stops running in place!)
     if brace > 0.25 && rb < 0.25 {
@@ -792,12 +795,12 @@ pub fn compute_coordinated_pose(
         - 0.34 * proll;
 
     let lean_fwd = input.torso_pitch * 0.48
-        + (0.09 * rb + 0.11 * sprint_f + 0.03 * accel * walk_f) * (1.0 - gtuck * 0.5)
+        + (0.045 * rb + 0.105 * sprint_f) * (1.0 - gtuck * 0.5)
         + 0.10 * crouch
         + 0.12 * gtuck
         + 0.16 * jprep
-        - 0.14 * brake;
-    let lean_right = input.torso_roll * 0.42 - (ctx.turn_rate * 0.044).clamp(-0.14, 0.14);
+        - 0.20 * brake;
+    let lean_right = input.torso_roll * 0.42 - (ctx.turn_rate * 0.068).clamp(-0.19, 0.19);
 
     let ux = ctx.heading_fwd[0] * lean_fwd + ctx.heading_right[0] * lean_right;
     let uy = 1.0;

@@ -288,8 +288,14 @@ impl TrickDetector {
         let l_com = telem.total_angular_momentum;
         let l_com_mag = (l_com[0] * l_com[0] + l_com[1] * l_com[1] + l_com[2] * l_com[2]).sqrt();
         let airborne = !telem.feet_grounded && !telem.hands_grounded;
-        let in_plain_vault =
-            telem.in_speed_vault || (self.had_vault && l_com_mag < 14.0 && telem.torso_up_dot > 0.20);
+        let no_trick_input = !input.arm_tuck
+            && input.torso_pitch.abs() < 0.25
+            && input.torso_roll.abs() < 0.25
+            && input.head_turn.abs() < 0.25;
+        let in_plain_vault = telem.in_speed_vault
+            || (self.had_vault
+                && telem.torso_up_dot > 0.20
+                && (l_com_mag < 14.0 || (telem.torso_up_dot > 0.45 && no_trick_input)));
         // Holding Bend (I) without hands-down while descending from a plain jump to prepare a Safety Roll
         // should NOT trigger false slow-mo before touchdown!
         let preparing_roll = input.torso_pitch > 0.35
@@ -323,12 +329,14 @@ impl TrickDetector {
                     self.start_trick(TrickPhase::AirborneTrick, telem, input);
                     self.just_entered_slowmo = true;
                 } else if upright_grounded {
-                    // Clear stale wall-kick/ramp flags once back on flat ground
+                    // Clear stale wall-kick/ramp/vault flags once back on flat ground
                     if !telem.on_ramp {
                         self.had_ramp_launch = false;
                     }
                     self.had_wall_kick = false;
-                    self.had_vault = false;
+                    if !telem.in_speed_vault && telem.ground_y < 0.25 {
+                        self.had_vault = false;
+                    }
                 }
             }
             TrickPhase::HandPlantEntry | TrickPhase::AirborneTrick => {
