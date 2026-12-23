@@ -435,6 +435,13 @@ pub struct LocomotionTuning {
     pub stance_friction: f32,
     /// Scale on hip and knee motor stiffness while running with `leg_reaction`.
     pub leg_stiffness_scale: f32,
+    /// With `leg_reaction`: let the stance hip rotate freely (the body passes over the planted
+    /// foot) and place the swing foot by balance feedback (SIMBICON-style) instead of the clock.
+    pub balance_placement: bool,
+    /// Swing-foot placement gain on forward speed error (s): land further ahead when too fast.
+    pub placement_cv: f32,
+    /// Damping on the free stance hip.
+    pub stance_hip_damping: f32,
 }
 
 impl Default for LocomotionTuning {
@@ -448,6 +455,9 @@ impl Default for LocomotionTuning {
             leg_reaction: false,
             stance_friction: 1.1,
             leg_stiffness_scale: 1.0,
+            balance_placement: false,
+            placement_cv: 0.1,
+            stance_hip_damping: 20.0,
         }
     }
 }
@@ -1552,6 +1562,43 @@ impl ParkourWorld {
         }
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.r_knee) {
             j.data.set_motor_position(JointAxis::AngX, pose.r_knee_x, knee_stiff, knee_damp);
+        }
+
+        // 1a. Balance-driven leg placement (issue #1, experimental): the stance hip turns freely so
+        // the body can pass over the planted foot, and the swing hip aims the foot at a landing
+        // spot ahead of the hip chosen from the body's speed, so step length follows speed.
+        if self.locomotion_tuning.leg_reaction
+            && self.locomotion_tuning.balance_placement
+            && self.run_blend > 0.08
+            && telem.feet_grounded
+            && move_mag > 0.05
+        {
+            let t = self.locomotion_tuning;
+            let ja = self.measure_joint_angles();
+            let stance = self.gait_phase_stance(telem.speed_horiz);
+            let v_fwd = pelvis_linvel.dot(&heading_fwd);
+            let v_des = move_mag * 6.2;
+            let rate = (self.gait_phase_rate(telem.speed_horiz) / std::f32::consts::TAU).max(0.5);
+            let duty = crate::foot_lock::duty_factor(v_fwd.max(0.0));
+            let stance_time = duty / rate;
+            let hip_h = (pelvis_iso.translation.vector.y - telem.ground_y - 0.09).max(0.3);
+            // Land ahead of the hip by half the distance covered in stance, plus a lead that
+            // grows with how far below the wanted speed the body is (an early long step
+            // pulls the body forward when the propulsion pushes against it).
+            let land = (v_fwd.max(0.0) * stance_time * 0.5
+                + t.placement_cv * (v_des - v_fwd).max(0.0))
+            .clamp(0.12, 0.65);
+            let swing_target = land.atan2(hip_h).clamp(-0.6, 1.2);
+            for (k, joint) in [self.rig.joints.l_hip, self.rig.joints.r_hip].into_iter().enumerate() {
+                let measured = if k == 0 { ja.l_hip[0] } else { ja.r_hip[0] };
+                if let Some(j) = self.impulse_joint_set.get_mut(joint) {
+                    if stance[k] {
+                        j.data.set_motor_position(JointAxis::AngX, measured, 0.0, t.stance_hip_damping);
+                    } else {
+                        j.data.set_motor_position(JointAxis::AngX, swing_target, hip_stiff, hip_damp);
+                    }
+                }
+            }
         }
 
         // 1b. Vestibular Head-Up Subconscious Reflex
@@ -2946,6 +2993,21 @@ impl ParkourWorld {
                 self.gait_phase.cos() < 0.15,
                 (self.gait_phase + std::f32::consts::PI).cos() < 0.15,
             ],
+        }
+    }
+
+    /// Gait clock speed (rad/s) at this horizontal speed, as the stepping code advances it.
+    pub fn gait_phase_rate(&self, speed_horiz: f32) -> f32 {
+        let procedural = (3.0 + speed_horiz * 1.32).clamp(3.2, 11.2);
+        match &self.run_reference {
+            Some(r) => {
+                let w = self.reference_weight(speed_horiz);
+                let v = speed_horiz.max(0.3);
+                let by_distance =
+                    std::f32::consts::TAU * v / r.stride_length_at(v, RAGDOLL_LEG_LENGTH);
+                procedural * (1.0 - w) + by_distance * w
+            }
+            None => procedural,
         }
     }
 

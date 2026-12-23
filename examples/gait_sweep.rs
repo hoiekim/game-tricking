@@ -9,7 +9,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut reference = None;
     while let Some(a) = args.next() {
-        if a == "--leg-reaction" {
+        if a == "--leg-reaction" || a == "--balance" {
             continue;
         }
         if a == "--reference" {
@@ -21,6 +21,7 @@ fn main() {
     println!("| friction | support | propulsion | input | speed | skate | skating | steps/s | step m | flight ms | duty | drop cm | assist/BW | min pelvis m |");
     println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     let leg_reaction = std::env::args().any(|a| a == "--leg-reaction");
+    let balance = std::env::args().any(|a| a == "--balance");
     let (frs, sups, props, mags): (&[f32], &[f32], &[f32], &[f32]) = if leg_reaction {
         // In leg-reaction mode the first column is the leg stiffness scale.
         (
@@ -52,6 +53,7 @@ fn main() {
                         run_support_scale: sup,
                         run_propulsion_scale: prop,
                         leg_reaction,
+                        balance_placement: balance,
                         ..Default::default()
                     };
                     let rec = record_steady_run_in(w, mag, 3.0, 6.0);
