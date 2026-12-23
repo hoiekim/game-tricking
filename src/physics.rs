@@ -401,6 +401,30 @@ pub struct ParkourWorld {
     /// Mocap reference gait cycle the legs and arms track while running (issue #1). `None` keeps
     /// the procedural sine gait.
     pub run_reference: Option<crate::mocap_reference::RunCycle>,
+    /// Running support / propulsion / friction knobs (issue #1).
+    pub locomotion_tuning: LocomotionTuning,
+}
+
+/// Knobs for how much of grounded running the legs do versus external support forces (issue #1).
+/// Defaults reproduce the original behavior.
+#[derive(Debug, Clone, Copy)]
+pub struct LocomotionTuning {
+    /// Shin friction while running (the original lowers it to avoid shin drag).
+    pub run_shin_friction: f32,
+    /// Scale on the external vertical support force while running.
+    pub run_support_scale: f32,
+    /// Scale on the external horizontal velocity-tracking force while running.
+    pub run_propulsion_scale: f32,
+}
+
+impl Default for LocomotionTuning {
+    fn default() -> Self {
+        Self {
+            run_shin_friction: 0.03,
+            run_support_scale: 1.0,
+            run_propulsion_scale: 1.0,
+        }
+    }
 }
 
 /// Hip-joint-to-foot length of the ragdoll leg (m), used to scale mocap stride length.
@@ -507,6 +531,7 @@ impl ParkourWorld {
             ground_assist_force: [0.0; 3],
             run_reference: crate::mocap_reference::NEUTRAL_RUN_CSV
                 .and_then(|csv| crate::mocap_reference::RunCycle::parse(csv).ok()),
+            locomotion_tuning: LocomotionTuning::default(),
         }
     }
 
@@ -1165,7 +1190,7 @@ impl ParkourWorld {
 
         // Prevent capsule-shin floor drag during running stride while keeping high grip at idle/landing/wall-brace
         let shin_friction = if effective_run_mag > 0.08 || self.run_blend > 0.08 || self.parkour_roll_timer > 0.0 {
-            0.03
+            if self.parkour_roll_timer > 0.0 { 0.03 } else { self.locomotion_tuning.run_shin_friction }
         } else {
             1.1
         };
@@ -1538,8 +1563,19 @@ impl ParkourWorld {
             } else {
                 220.0
             };
-            let fx = ((desired_vel.x - pelvis_linvel.x) * horiz_gain).clamp(-560.0, 560.0);
-            let fz = ((desired_vel.z - pelvis_linvel.z) * horiz_gain).clamp(-560.0, 560.0);
+            let (support_scale, propulsion_scale) = if move_mag > 0.05 && self.run_blend > 0.08 {
+                (
+                    self.locomotion_tuning.run_support_scale,
+                    self.locomotion_tuning.run_propulsion_scale,
+                )
+            } else {
+                (1.0, 1.0)
+            };
+            let vertical_support = vertical_support * support_scale;
+            let fx = ((desired_vel.x - pelvis_linvel.x) * horiz_gain).clamp(-560.0, 560.0)
+                * propulsion_scale;
+            let fz = ((desired_vel.z - pelvis_linvel.z) * horiz_gain).clamp(-560.0, 560.0)
+                * propulsion_scale;
 
             let target_up = vector![
                 pose.target_torso_up[0],
