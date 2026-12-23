@@ -116,6 +116,9 @@ struct CaptureDemoConfig {
     output_dir: Option<PathBuf>,
     /// `--no-foot-lock`: render the run without visual foot planting (for before/after videos).
     no_foot_lock: bool,
+    /// `--gait-review` (with `--capture-run-video`): jog clips from the side, the front and
+    /// through 180 and 90 degree turns, for reviewing locomotion frame by frame.
+    gait_review: bool,
     mode: CaptureMode,
     stage: usize,
     stage_frames: u32,
@@ -208,6 +211,7 @@ fn main() {
             output_dir: capture_dir,
             mode: capture_mode,
             no_foot_lock: std::env::args().any(|a| a == "--no-foot-lock"),
+            gait_review: std::env::args().any(|a| a == "--gait-review"),
             ..default()
         })
         .add_plugins((
@@ -550,6 +554,16 @@ fn camera_follow_system(
 
     if capture.output_dir.is_some() && capture.mode != CaptureMode::DemoVideo {
         let (cam_pos, look_target) = match capture.mode {
+            CaptureMode::RunVideo if capture.gait_review => {
+                match gait_review_clip(capture.stage).0 {
+                    // Side view tracking the runner.
+                    0 => (Vec3::new(p.x - 2.8, 1.0, p.z + 0.2), Vec3::new(p.x, 0.8, p.z)),
+                    // Front view: camera ahead of the runner, looking back at them.
+                    1 => (Vec3::new(p.x + 0.3, 1.1, p.z - 2.8), Vec3::new(p.x, 0.85, p.z)),
+                    // Turns: a high 3/4 camera that follows the runner without turning with them.
+                    _ => (Vec3::new(p.x + 2.3, 1.7, p.z + 2.0), Vec3::new(p.x, 0.7, p.z)),
+                }
+            }
             CaptureMode::RunVideo => (
                 // Fixed-height side view that tracks the runner, low enough to see the floor.
                 Vec3::new(p.x - 3.6, 1.05, p.z + 0.2),
@@ -906,6 +920,21 @@ fn sample_scenario_stage_input(stage: usize, t: f32, pre: &PhysicsTelemetry) -> 
     }
 }
 
+/// Gait-review clip schedule: `(clip index, first frame of that clip, total frames)`. Clip 0 is a
+/// side-view jog, 1 a front-view jog, 2 a 180 degree reversal and 3 a 90 degree right turn.
+/// `total` is 0 once every clip has been captured.
+fn gait_review_clip(stage: usize) -> (usize, usize, usize) {
+    const CLIPS: [usize; 4] = [60, 60, 72, 60];
+    let mut first = 0;
+    for (i, n) in CLIPS.iter().enumerate() {
+        if stage < first + n {
+            return (i, first, CLIPS.iter().sum());
+        }
+        first += n;
+    }
+    (CLIPS.len(), first, 0)
+}
+
 /// Automated deterministic screenshot capture driver for `--capture-demo <dir>` and `--capture-scenarios <dir>`.
 fn capture_demo_driver_system(
     mut commands: Commands,
@@ -925,6 +954,50 @@ fn capture_demo_driver_system(
 
     // Straight-line running at three speeds, 24 fps side view (issue #1). Each clip restarts at
     // the front of the warehouse so the run stays clear of obstacles.
+    if cap.mode == CaptureMode::RunVideo && cap.gait_review {
+        const FPS: f32 = 24.0;
+        let (clip, first, total) = gait_review_clip(cap.stage);
+        if total == 0 {
+            cap.stage_frames += 1;
+            if cap.stage_frames > 12 {
+                exit.send(AppExit::Success);
+            }
+            return;
+        }
+        if cap.stage == first {
+            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(0.0, 0.94, 5.0));
+            sim.world.foot_lock_enabled = !cap.no_foot_lock;
+            sim.detector = TrickDetector::new(55.0);
+            sim.active_demo = None;
+            cap.sim_elapsed = 0.0;
+            let warm = LimbInput { move_dir: [0.0, 0.4], ..Default::default() };
+            for _ in 0..60 {
+                sim.world.step(1.0 / 60.0, warm);
+            }
+        }
+        for _ in 0..2 {
+            let t = cap.sim_elapsed;
+            // Jog forward (-Z); clip 2 reverses at 0.8 s, clip 3 turns right at 0.8 s.
+            let move_dir = match clip {
+                2 if t > 0.8 => [0.0, -0.4],
+                3 if t > 0.8 => [0.4, 0.0],
+                _ => [0.0, 0.4],
+            };
+            let input = LimbInput { move_dir, ..Default::default() };
+            let telem = sim.world.step(0.5 / FPS, input);
+            sim.telemetry = telem;
+            sim.last_input = input;
+            cap.sim_elapsed += 0.5 / FPS;
+        }
+        let out_path = dir.join(format!("frame_{:04}.png", cap.stage));
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(out_path));
+        cap.stage += 1;
+        cap.stage_frames = 0;
+        return;
+    }
+
     if cap.mode == CaptureMode::RunVideo {
         const FPS: f32 = 24.0;
         // (first frame, input magnitude)
