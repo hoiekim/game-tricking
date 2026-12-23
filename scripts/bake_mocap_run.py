@@ -273,6 +273,7 @@ def main():
     ap.add_argument("--samples", type=int, default=64)
     ap.add_argument("--contact-height", type=float, default=0.04, help="planted height above lowest (m)")
     ap.add_argument("--contact-speed", type=float, default=0.6, help="planted max horizontal speed (m/s)")
+    ap.add_argument("--symmetrize", action="store_true", help="make the cycle left/right symmetric")
     ap.add_argument("--track", choices=["straight", "all"], default="straight",
                     help="track CSV: longest straight run of cycles, or everything between first and last cycle")
     ap.add_argument("--max-turn", type=float, default=0.35, help="max turn rate in a steady cycle (rad/s)")
@@ -442,22 +443,78 @@ def main():
             "l_shoulder_x,l_shoulder_y,l_shoulder_z,l_elbow_x,r_shoulder_x,r_shoulder_y,r_shoulder_z,r_elbow_x,"
             "l_hip_x,l_hip_y,l_hip_z,l_knee_x,r_hip_x,r_hip_y,r_hip_z,r_knee_x,pelvis_dy,l_contact,r_contact\n"
         )
+        def rel_q(parent, child, s):
+            q = q_mul(q_conj(avg(parent, s)), avg(child, s))
+            return q if q[0] >= 0 else -q
+
+        def mirror(q):
+            # Reflection across the sagittal (YZ) plane swaps left and right.
+            return np.array([q[0], q[1], -q[2], -q[3]])
+
+        half = s_count // 2
+        sym = args.symmetrize
+        frames_out = []
         for s in range(s_count):
+            o = (s + half) % s_count
+            q = {
+                "spine": rel_q("pelvis", "torso", s),
+                "neck": rel_q("torso", "head", s),
+                "l_sh": rel_q("torso", "l_uarm", s),
+                "r_sh": rel_q("torso", "r_uarm", s),
+                "l_hip": rel_q("pelvis", "l_thigh", s),
+                "r_hip": rel_q("pelvis", "r_thigh", s),
+            }
+            h = {
+                "l_el": hinge("l_uarm", "l_farm", s, 1.0),
+                "r_el": hinge("r_uarm", "r_farm", s, 1.0),
+                "l_kn": hinge("l_thigh", "l_shin", s, -1.0),
+                "r_kn": hinge("r_thigh", "r_shin", s, -1.0),
+            }
+            dy = float(np.mean([cyc_dy[c][s] for c in range(len(cycles))]))
+            lc = float(np.mean([cyc_contact[c][s][0] for c in range(len(cycles))]))
+            rc = float(np.mean([cyc_contact[c][s][1] for c in range(len(cycles))]))
+            frames_out.append((q, h, dy, lc, rc, o))
+        if sym:
+            # Make the cycle left/right symmetric: the right side at phase p is the mirrored left
+            # side at p + 0.5, both averaged from the two captured sides. Removes bias from turns.
+            sym_out = []
+            for s, (q, h, dy, lc, rc, o) in enumerate(frames_out):
+                qo, ho, dyo, lco, rco, _ = frames_out[o]
+                q2 = dict(q)
+                q2["spine"] = q_average([q["spine"], mirror(qo["spine"])])
+                q2["neck"] = q_average([q["neck"], mirror(qo["neck"])])
+                q2["l_sh"] = q_average([q["l_sh"], mirror(qo["r_sh"])])
+                q2["l_hip"] = q_average([q["l_hip"], mirror(qo["r_hip"])])
+                h2 = dict(h)
+                h2["l_el"] = 0.5 * (h["l_el"] + ho["r_el"])
+                h2["l_kn"] = 0.5 * (h["l_kn"] + ho["r_kn"])
+                sym_out.append((q2, h2, 0.5 * (dy + dyo), 0.5 * (lc + rco)))
+            final = []
+            for s, (q2, h2, dy2, lc2) in enumerate(sym_out):
+                qo2, ho2, _, lco2 = sym_out[(s + half) % s_count]
+                q3 = dict(q2)
+                q3["r_sh"] = mirror(qo2["l_sh"])
+                q3["r_hip"] = mirror(qo2["l_hip"])
+                h3 = dict(h2)
+                h3["r_el"] = ho2["l_el"]
+                h3["r_kn"] = ho2["l_kn"]
+                final.append((q3, h3, dy2, lc2, lco2))
+        else:
+            final = [(q, h, dy, lc, rc) for (q, h, dy, lc, rc, _) in frames_out]
+        for s, (q, h, dy, lc, rc) in enumerate(final):
             row = [s / s_count]
-            row += rel_euler("pelvis", "torso", s)
-            row += rel_euler("torso", "head", s)
-            row += rel_euler("torso", "l_uarm", s)
-            row.append(hinge("l_uarm", "l_farm", s, 1.0))
-            row += rel_euler("torso", "r_uarm", s)
-            row.append(hinge("r_uarm", "r_farm", s, 1.0))
-            row += rel_euler("pelvis", "l_thigh", s)
-            row.append(hinge("l_thigh", "l_shin", s, -1.0))
-            row += rel_euler("pelvis", "r_thigh", s)
-            row.append(hinge("r_thigh", "r_shin", s, -1.0))
-            row.append(float(np.mean([cyc_dy[c][s] for c in range(len(cycles))])))
-            lc = np.mean([cyc_contact[c][s][0] for c in range(len(cycles))]) > 0.5
-            rc = np.mean([cyc_contact[c][s][1] for c in range(len(cycles))]) > 0.5
-            fh.write(",".join(f"{v:.5f}" for v in row) + f",{int(lc)},{int(rc)}\n")
+            row += q_to_euler_xyz(q["spine"])
+            row += q_to_euler_xyz(q["neck"])
+            row += q_to_euler_xyz(q["l_sh"])
+            row.append(h["l_el"])
+            row += q_to_euler_xyz(q["r_sh"])
+            row.append(h["r_el"])
+            row += q_to_euler_xyz(q["l_hip"])
+            row.append(h["l_kn"])
+            row += q_to_euler_xyz(q["r_hip"])
+            row.append(h["r_kn"])
+            row.append(dy)
+            fh.write(",".join(f"{v:.5f}" for v in row) + f",{int(lc > 0.5)},{int(rc > 0.5)}\n")
 
     # Track: the longest run of back-to-back steady cycles (no turns in between).
     best, run = [cycles[0]], [cycles[0]]

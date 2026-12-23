@@ -1,5 +1,6 @@
 //! Grid sweep over running support/propulsion/friction knobs (issue #1).
 //! cargo run --release --example gait_sweep [-- --reference CYCLE_CSV]
+//! (without --reference the embedded mocap jog is used)
 use game_tricking::gait_metrics::{analyze, record_steady_run_in};
 use game_tricking::mocap_reference::RunCycle;
 use game_tricking::physics::{LocomotionTuning, ParkourWorld};
@@ -22,11 +23,14 @@ fn main() {
                 for mag in [0.65_f32, 1.0] {
                     let mut w =
                         ParkourWorld::new_runway_at(rapier3d::na::Vector3::new(0.0, 0.94, 0.0));
-                    w.run_reference = reference.clone();
+                    if reference.is_some() {
+                        w.run_reference = reference.clone();
+                    }
                     w.locomotion_tuning = LocomotionTuning {
                         run_shin_friction: fr,
                         run_support_scale: sup,
                         run_propulsion_scale: prop,
+                        ..Default::default()
                     };
                     let rec = record_steady_run_in(w, mag, 3.0, 6.0);
                     let st = analyze(&rec.frames, rec.body_weight);

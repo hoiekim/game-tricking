@@ -19,7 +19,12 @@ use game_tricking::mocap_reference::RunCycle;
 use game_tricking::physics::ParkourWorld;
 use std::path::PathBuf;
 
-const SPEEDS: [(&str, f32); 3] = [("jog", 0.40), ("run", 0.65), ("sprint", 1.00)];
+const SPEEDS: [(&str, f32); 4] = [
+    ("slow jog", 0.25),
+    ("jog", 0.40),
+    ("run", 0.65),
+    ("sprint", 1.00),
+];
 
 fn row(name: &str, st: &GaitStats, shin: Option<f32>) {
     println!(

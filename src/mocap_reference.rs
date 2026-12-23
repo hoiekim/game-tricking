@@ -47,8 +47,9 @@ pub struct RunCycle {
     pub pelvis_height: f32,
 }
 
-/// Baked 100STYLE neutral forward run (CC BY 4.0, see `assets/mocap/CREDITS.md`), when present.
-pub const NEUTRAL_RUN_CSV: Option<&str> = None;
+/// Baked 100STYLE neutral forward run (a ~1.5 m/s jog), CC BY 4.0: see `assets/mocap/CREDITS.md`.
+pub const NEUTRAL_RUN_CSV: Option<&str> =
+    Some(include_str!("../assets/mocap/run_neutral_cycle.csv"));
 
 fn header_value(line: &str, key: &str) -> Option<f32> {
     line.split_whitespace()
@@ -171,6 +172,18 @@ pub fn cycle_phase_from_gait(gait_phase: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_neutral_run_parses() {
+        let c = RunCycle::parse(NEUTRAL_RUN_CSV.unwrap()).unwrap();
+        assert!(c.speed > 1.0 && c.speed < 3.0, "{c:?}");
+        let p = c.sample(0.0);
+        assert!(
+            p.contact[0] && !p.contact[1],
+            "left foot strikes at phase 0: {p:?}"
+        );
+        assert!(p.l_knee_x < 0.0 && p.l_elbow_x > 0.0);
+    }
 
     fn tiny() -> String {
         let mut s = String::from("# source=test fps=60 cycles=3 cycle_time=0.7000\n");
