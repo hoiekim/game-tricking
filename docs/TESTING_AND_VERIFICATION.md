@@ -89,6 +89,18 @@ cargo test --test motion_naturalness_audit -- --nocapture
 3. `test_head_turn_pan_and_inversion_orientation` — Verifies `Q/E` head turn yaw (`±61°`) and inverted `BodyPart::Head` orientation (`head_up.y < -0.55`) during Cart-Full.
 4. `test_natural_limb_driven_walk_and_run_no_chest_pull` — Verifies upright relaxed walking chest (`<10.5°`, measured ~`5.7°`) with strong subconscious hip and arm swing.
 
+### `tests/gait_contact_tests.rs` (2 tests, 1 ignored)
+1. `gait_report_records_contacts_and_steps` — Sanity check that the gait recorder finds foot contacts and alternating strikes on the empty runway floor.
+2. `sprint_feet_stay_planted_and_timing_is_human` (`#[ignore]` until mocap tracking lands, issue #1) — Gait gate: planted-foot skate, step frequency, duty factor and flight time against motion-capture practice and published runner data. Run with `cargo test --release --test gait_contact_tests -- --ignored --nocapture`.
+
+### Gait report (`examples/gait_report.rs`, issue #1)
+
+```bash
+cargo run --release --example gait_report [-- OUTPUT_DIR]
+```
+
+Runs the ragdoll straight ahead on an empty 400 m floor (`ParkourWorld::new_runway_at`) at three input speeds, writes one per-frame CSV per speed (feet, pelvis, assist force, shin contacts, gait phase, joint angles) and prints a Markdown table. Metrics live in `src/gait_metrics.rs` and use NVIDIA Kimodo's skate definitions: a foot is in contact when it is under 5 cm on this frame and the next, and a contact frame skates when the foot moves faster than 0.2 m/s horizontally. Assist share is the grounded support force (`ParkourWorld::ground_assist_force`) as a fraction of body weight.
+
 ---
 
 ## 3. Headless Visual & Video Capture Modes (`src/main.rs`)
