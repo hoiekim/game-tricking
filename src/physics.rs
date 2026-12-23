@@ -1172,11 +1172,22 @@ impl ParkourWorld {
             let desired_dz = -input.move_dir[1];
             let target_yaw = (-desired_dx).atan2(-desired_dz);
             let delta = wrap_pi(target_yaw - self.facing_yaw);
-            let max_step = 9.5 * dt;
-            let step_yaw = delta.clamp(-max_step, max_step);
+            // People turn on foot as fast as their grip allows: quick pivots from a standstill,
+            // wide arcs at speed (turn rate limited by sideways acceleration), with no instant
+            // spins. A reversal therefore slows down, pivots and sets off again (see the
+            // heading-aligned drive below).
+            // Only speed in the direction the body faces has to be bent round a turn; a body
+            // moving sideways or backwards relative to its facing can square up at once.
+            let fwd_now = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
+            let v_fwd = (telem.pelvis_vel[0] * fwd_now.x + telem.pelvis_vel[2] * fwd_now.z).max(0.0);
+            let max_rate = turn_rate_limit(v_fwd);
+            let wanted = (delta / dt.max(1e-4)).clamp(-max_rate, max_rate);
+            // Ease into and out of the turn instead of snapping to full turn rate.
+            let accel = TURN_ACCEL * dt;
+            let rate = self.turn_rate + (wanted - self.turn_rate).clamp(-accel, accel);
+            let step_yaw = (rate * dt).clamp(-delta.abs(), delta.abs());
             self.facing_yaw = wrap_pi(self.facing_yaw + step_yaw);
-            let inst_rate = (step_yaw / dt.max(1e-4)).clamp(-8.0, 8.0);
-            self.turn_rate += (inst_rate - self.turn_rate) * (dt * 12.0).clamp(0.0, 1.0);
+            self.turn_rate = step_yaw / dt.max(1e-4);
         } else {
             self.turn_rate *= (-dt * 10.0).exp();
         }
@@ -1642,11 +1653,22 @@ impl ParkourWorld {
             // Desired world horizontal velocity from player input (athletic crouch-walk when tucked!),
             // projected safely along walls so running into a brick wall glides/braces smoothly!
             let max_ground_speed = 6.2 - 3.0 * self.ground_tuck;
-            let mut desired_vel = vector![
-                input.move_dir[0] * max_ground_speed,
-                0.0,
-                -input.move_dir[1] * max_ground_speed
-            ];
+            // Run where the body faces: the commanded speed goes along the current heading,
+            // scaled down while the heading is still turning toward the input. A sharp turn
+            // slows the runner, and a reversal stops, pivots and sets off again, instead of the
+            // body sliding sideways or backwards while it spins.
+            let cmd = vector![input.move_dir[0], 0.0, -input.move_dir[1]] * max_ground_speed;
+            let cmd_speed = cmd.norm();
+            // From a standstill the first push may go any way (a side step or crossover), so the
+            // heading-aligned drive takes over as speed builds.
+            let mut desired_vel = if cmd_speed > 1e-3 {
+                let align = (cmd.dot(&heading_fwd) / cmd_speed).max(0.0);
+                let along = heading_fwd * (cmd_speed * align);
+                let k = ((telem.speed_horiz - 0.5) / 2.5).clamp(0.0, 1.0);
+                cmd * (1.0 - k) + along * k
+            } else {
+                cmd
+            };
             if telem.wall_contact && wall_n.norm_squared() > 0.5 {
                 let into = desired_vel.dot(&wall_n);
                 if into < 0.0 {
@@ -3186,4 +3208,17 @@ impl ParkourWorld {
         }
         l_total
     }
+}
+
+/// Sideways acceleration a runner holds through a turn (m/s^2, about 0.7 g).
+pub const TURN_LATERAL_ACCEL: f32 = 7.0;
+/// Fastest on-the-spot pivot (rad/s).
+pub const TURN_PIVOT_RATE: f32 = 9.0;
+/// How quickly the turn rate itself can change (rad/s^2).
+pub const TURN_ACCEL: f32 = 60.0;
+
+/// Fastest heading change at forward speed `v` (m/s): a pivot when nearly still, and a turn
+/// held at `TURN_LATERAL_ACCEL` sideways when moving (about 3 rad/s at a 2.3 m/s jog).
+pub fn turn_rate_limit(v: f32) -> f32 {
+    (TURN_LATERAL_ACCEL / v.max(0.1)).min(TURN_PIVOT_RATE)
 }

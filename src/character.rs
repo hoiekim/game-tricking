@@ -545,7 +545,6 @@ pub fn sync_character_visuals(
             q_rshin = (shin_fix * q_rshin).normalize();
         }
     }
-    let flat_foot = Quat::from_rotation_y(world.facing_yaw);
 
     let rb = world.run_blend.clamp(0.0, 1.0);
     let walk_f = rb.sqrt();
@@ -657,7 +656,8 @@ pub fn sync_character_visuals(
 
     let (mut q_lfoot_phys, mut q_ltoe_phys) = foot_articulation(gp, q_lshin);
     let (mut q_rfoot_phys, mut q_rtoe_phys) = foot_articulation(gp + std::f32::consts::PI, q_rshin);
-    // A planted foot lies flat on the floor, heading where the character faces.
+    // A planted foot lies flat on the floor, heading the way it pointed at touchdown (the body
+    // turns over it, and it pivots on its ball only once the twist gets large).
     for (k, solve) in leg_solves.iter().enumerate() {
         let Some(sv) = solve else { continue };
         if !sv.planted {
@@ -668,6 +668,7 @@ pub fn sync_character_visuals(
         } else {
             (&mut q_rfoot_phys, &mut q_rtoe_phys)
         };
+        let flat_foot = Quat::from_rotation_y((-sv.foot_fwd[0]).atan2(-sv.foot_fwd[2]));
         // Heel lifts about the ball of the foot late in stance; the toes stay flat on the floor.
         let rolled = (flat_foot * Quat::from_rotation_x(-sv.heel_lift)).normalize();
         *fq = fq.slerp(rolled, sv.weight).normalize();

@@ -93,6 +93,9 @@ pub struct LegSolve {
     pub weight: f32,
     /// True while the planned foot is planted on the floor.
     pub planted: bool,
+    /// Horizontal unit vector the rendered foot points along: kept from touchdown while
+    /// planted (the body turns over the foot), the body's facing otherwise.
+    pub foot_fwd: V3,
 }
 
 /// Inputs for one leg on one frame, in world space (m).
@@ -126,6 +129,8 @@ pub struct BodyInput {
 struct FootPlan {
     planted: bool,
     plant: V3,
+    /// Heading of the planted foot (horizontal unit vector), kept from touchdown.
+    fwd: V3,
     liftoff: V3,
     valid: bool,
 }
@@ -144,6 +149,9 @@ pub struct FootLockSolver {
     pub max_drop: f32,
     /// Ankle to ball-of-foot distance (m); the heel lifts about the ball late in stance.
     pub foot_length: f32,
+    /// Most a planted foot may stay twisted from the body's facing (radians) before it pivots
+    /// on its ball.
+    pub max_twist: f32,
     /// Last solve per leg `[left, right]`.
     pub solves: [Option<LegSolve>; 2],
     /// Last visible pelvis drop (m, positive = lower).
@@ -160,6 +168,7 @@ impl Default for FootLockSolver {
             max_reach: 0.97,
             max_drop: 0.10,
             foot_length: 0.14,
+            max_twist: 0.6,
             solves: [None, None],
             pelvis_drop: 0.0,
         }
@@ -218,6 +227,20 @@ impl FootLockSolver {
                 if !f.planted {
                     f.planted = true;
                     f.plant = add(hip_ground, half_stance);
+                    f.fwd = body.forward;
+                }
+                // The body turns over the planted foot; past `max_twist` the foot pivots on
+                // its ball to follow, as feet do in a turn.
+                let cross_y = f.fwd[2] * body.forward[0] - f.fwd[0] * body.forward[2];
+                let twist = cross_y.atan2(dot(f.fwd, body.forward));
+                if twist.abs() > self.max_twist {
+                    let ball = add(f.plant, scale(f.fwd, self.foot_length));
+                    let r = twist - twist.signum() * self.max_twist;
+                    let (sn, cs) = r.sin_cos();
+                    // Rotate about +Y by `r` (same sense as `twist`).
+                    let nf = norm([f.fwd[0] * cs + f.fwd[2] * sn, 0.0, -f.fwd[0] * sn + f.fwd[2] * cs]);
+                    f.fwd = nf;
+                    f.plant = sub(ball, scale(nf, self.foot_length));
                 }
                 planned[k] = f.plant;
                 planted_now[k] = true;
@@ -267,9 +290,11 @@ impl FootLockSolver {
             heel_lift: 0.0,
             weight: 0.0,
             planted: false,
+            foot_fwd: body.forward,
         }; 2];
         for k in 0..2 {
             let leg = &legs[k];
+            let foot_fwd = if planted_now[k] { self.feet[k].fwd } else { body.forward };
             let hip = [leg.hip[0], leg.hip[1] - self.drop, leg.hip[2]];
             let mut target = lerp(leg.ankle, planned[k], w);
             let mut contact = target;
@@ -278,13 +303,13 @@ impl FootLockSolver {
                 // The ball of the foot stays on the plant; late in stance the heel lifts and the
                 // ankle swings up and forward about it, which lengthens the leg's reach.
                 let reach = self.max_reach * (leg.thigh_len + leg.shin_len);
-                let ball = add(planned[k], scale(body.forward, self.foot_length));
+                let ball = add(planned[k], scale(foot_fwd, self.foot_length));
                 for i in 0..=14 {
                     let th = i as f32 * 0.087; // up to ~70 degrees
                     let ankle = add(
                         ball,
                         add(
-                            scale(body.forward, -self.foot_length * th.cos()),
+                            scale(foot_fwd, -self.foot_length * th.cos()),
                             [0.0, self.foot_length * th.sin(), 0.0],
                         ),
                     );
@@ -297,7 +322,10 @@ impl FootLockSolver {
                 contact = lerp(leg.ankle, ball, w);
             }
             // Keep the knee pointing forward and a little out in front of the hip.
-            let pole = add(add(hip, scale(body.forward, 0.6)), [0.0, -0.3, 0.0]);
+            // (between the body's facing and a planted foot's, so the knee tracks over the foot).
+            let knee_fwd = norm(add(body.forward, foot_fwd));
+            let knee_fwd = if dot(knee_fwd, knee_fwd) > 0.5 && knee_fwd[1] > -0.99 { knee_fwd } else { body.forward };
+            let pole = add(add(hip, scale(knee_fwd, 0.6)), [0.0, -0.3, 0.0]);
             let pole = lerp(leg.knee, pole, w);
             let (knee, ankle) = if w > 0.0 || self.drop > 0.0 {
                 two_bone_ik(hip, pole, target, leg.thigh_len, leg.shin_len)
@@ -308,7 +336,7 @@ impl FootLockSolver {
             let contact = if planted_now[k] {
                 contact
             } else {
-                add(ankle, scale(body.forward, self.foot_length * w))
+                add(ankle, scale(foot_fwd, self.foot_length * w))
             };
             out[k] = LegSolve {
                 hip,
@@ -321,6 +349,7 @@ impl FootLockSolver {
                 phys_ankle: leg.ankle,
                 weight: w,
                 planted: planted_now[k] && w > 0.5,
+                foot_fwd,
             };
         }
         self.solves = [Some(out[0]), Some(out[1])];
@@ -407,5 +436,41 @@ mod tests {
                 "foot left the floor while planted at {speed} m/s"
             );
         }
+    }
+
+    /// A planted foot keeps its touchdown heading while the body turns over it, and pivots on
+    /// its ball (which stays put) once the twist passes `max_twist`.
+    #[test]
+    fn planted_foot_keeps_heading_and_pivots_on_its_ball() {
+        let mut s = FootLockSolver::default();
+        let leg = |x: f32| LegInput {
+            hip: [x, 0.83, 0.0],
+            knee: [x, 0.43, -0.05],
+            ankle: [x, 0.0, 0.1],
+            thigh_len: 0.40,
+            shin_len: 0.45,
+        };
+        let body = |yaw: f32, phase: f32| BodyInput {
+            running: true,
+            cycle_phase: phase,
+            cycle_rate: 0.01,
+            velocity: [0.0; 3],
+            ground_y: 0.0,
+            forward: [-yaw.sin(), 0.0, -yaw.cos()],
+        };
+        // Blend fully in while the left foot is planted (phase stays inside its stance).
+        for _ in 0..20 {
+            s.update(1.0 / 60.0, body(0.0, 0.1), [leg(-0.11), leg(0.11)]);
+        }
+        let start = s.update(1.0 / 60.0, body(0.0, 0.1), [leg(-0.11), leg(0.11)])[0];
+        assert!(start.planted);
+        // Turn the body 0.4 rad: under max_twist, so the foot keeps pointing down -Z.
+        let o = s.update(1.0 / 60.0, body(0.4, 0.1), [leg(-0.11), leg(0.11)])[0];
+        assert!((o.foot_fwd[2] + 1.0).abs() < 1e-4, "{:?}", o.foot_fwd);
+        // Turn 1.2 rad: the foot pivots to 0.6 rad behind the body, about a fixed ball.
+        let o2 = s.update(1.0 / 60.0, body(1.2, 0.1), [leg(-0.11), leg(0.11)])[0];
+        let foot_yaw = (-o2.foot_fwd[0]).atan2(-o2.foot_fwd[2]);
+        assert!((foot_yaw - 0.6).abs() < 1e-3, "foot yaw {foot_yaw}");
+        assert!(len(sub(o2.contact, start.contact)) < 1e-3, "ball moved: {:?} -> {:?}", start.contact, o2.contact);
     }
 }
