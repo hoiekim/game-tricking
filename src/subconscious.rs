@@ -210,6 +210,8 @@ pub struct PoseContext {
     pub heading_right: [f32; 3],
     /// Signed yaw turning speed (rad/s, positive = turning left / CCW)
     pub turn_rate: f32,
+    /// Smoothed bank into the current turn (rad, positive = turning left).
+    pub turn_lean: f32,
     /// Deceleration / braking intensity `[0.0, 1.0]` when coming to a stop from speed
     pub braking: f32,
     /// Smooth landing shock-absorption crouch `[0.0, 1.0]` triggered on touchdown
@@ -254,6 +256,7 @@ impl Default for PoseContext {
             heading_fwd: [0.0, 0.0, -1.0],
             heading_right: [1.0, 0.0, 0.0],
             turn_rate: 0.0,
+            turn_lean: 0.0,
             braking: 0.0,
             landing_crouch: 0.0,
             jump_prep: 0.0,
@@ -326,15 +329,18 @@ pub fn compute_coordinated_pose(
     // 1. SPINE (Torso relative to Pelvis)
     // -------------------------------------------------------------------------
     let stride_sin = ctx.gait_phase.sin();
-    let bank_z = (ctx.turn_rate * 0.34).clamp(-0.42, 0.42);
+    // Banking into a turn follows the turn's built-up lean (`turn_lean`), so a brief correction
+    // or a thumbstick wobble hardly bends the trunk while a held, hard turn does. The spine
+    // takes most of it and the pelvis the rest (below).
+    let bank_z = (ctx.turn_lean * 1.15).clamp(-0.32, 0.32);
     // Relaxed upright walking posture easing naturally into athletic forward sprint lean (no chest-pull jerk)
     let gait_lean_x = -0.035 * walk_f - 0.115 * sprint_f;
-    // Runners lean the trunk forward with speed: about 8 deg at a slow jog and 9-10 deg at a jog
+    // Runners lean the trunk forward with speed: about 11 deg at a slow jog and 13 deg at a jog
     // (pelvis tilt plus spine). The original sprint lean already covers faster running, so this
     // extra lean fades out above 3 m/s.
     let jog_lean =
         jog_lean_share(telem.speed_horiz) * ctx.settled.clamp(0.0, 1.0) * (1.0 - crouch) * (1.0 - gtuck);
-    let sub_spine_x = gait_lean_x - 0.045 * jog_lean
+    let sub_spine_x = gait_lean_x - 0.075 * jog_lean
         - 0.24 * crouch
         - 0.22 * gtuck
         - 0.34 * jprep
@@ -407,7 +413,7 @@ pub fn compute_coordinated_pose(
     let sub_neck_z = clamp_limit(-ctx.torso_roll_local * weights.head, limits.neck_z);
     // Look smoothly into turns + gentle idle head poise
     let sub_neck_y = clamp_limit(
-        (ctx.turn_rate * 0.16).clamp(-0.36, 0.36) - 0.04 * idle_w + 0.18 * proll,
+        (ctx.turn_lean * 0.9).clamp(-0.30, 0.30) - 0.04 * idle_w + 0.18 * proll,
         limits.neck_y,
     );
 
@@ -880,13 +886,13 @@ pub fn compute_coordinated_pose(
         - 0.34 * proll;
 
     let lean_fwd = input.torso_pitch * 0.48
-        + 0.04 * jog_lean
+        + 0.07 * jog_lean
         + (0.045 * rb + 0.105 * sprint_f) * (1.0 - gtuck * 0.5)
         + 0.10 * crouch
         + 0.12 * gtuck
         + 0.16 * jprep
         - 0.20 * brake;
-    let lean_right = input.torso_roll * 0.42 - (ctx.turn_rate * 0.068).clamp(-0.19, 0.19);
+    let lean_right = input.torso_roll * 0.42 - (0.5 * ctx.turn_lean.tan()).clamp(-0.15, 0.15);
 
     let ux = ctx.heading_fwd[0] * lean_fwd + ctx.heading_right[0] * lean_right;
     let uy = 1.0;

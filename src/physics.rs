@@ -359,6 +359,9 @@ pub struct ParkourWorld {
     pub facing_yaw: f32,
     /// Signed yaw turn rate (rad/s) for natural turn banking and gaze anticipation
     pub turn_rate: f32,
+    /// Smoothed bank into the current turn (rad, positive = turning left): the lean that the
+    /// sideways acceleration of the turn calls for.
+    pub turn_lean: f32,
     /// Smooth landing shock-absorption crouch intensity `[0..1]`
     pub landing_crouch: f32,
     pub prev_feet_grounded: bool,
@@ -535,6 +538,7 @@ impl ParkourWorld {
             run_blend: 0.0,
             facing_yaw: 0.0,
             turn_rate: 0.0,
+            turn_lean: 0.0,
             landing_crouch: 0.0,
             prev_feet_grounded: true,
             prev_push_off: false,
@@ -1223,15 +1227,30 @@ impl ParkourWorld {
             let fwd_now = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
             let v_fwd = (telem.pelvis_vel[0] * fwd_now.x + telem.pelvis_vel[2] * fwd_now.z).max(0.0);
             let max_rate = turn_rate_limit(v_fwd);
-            let wanted = (delta / dt.max(1e-4)).clamp(-max_rate, max_rate);
+            // Turn no faster than lets the turn ease to a stop right at the new heading
+            // (deceleration TURN_DECEL): a small change of direction or a thumbstick wobble
+            // becomes a gentle turn, not a burst at the full turn rate.
+            let ease = (2.0 * TURN_DECEL * delta.abs()).sqrt();
+            let wanted = (delta.signum() * ease).clamp(-max_rate, max_rate);
             // Ease into and out of the turn instead of snapping to full turn rate.
             let accel = TURN_ACCEL * dt;
             let rate = self.turn_rate + (wanted - self.turn_rate).clamp(-accel, accel);
             let step_yaw = (rate * dt).clamp(-delta.abs(), delta.abs());
             self.facing_yaw = wrap_pi(self.facing_yaw + step_yaw);
             self.turn_rate = step_yaw / dt.max(1e-4);
+            // Lean into the turn as much as the sideways acceleration calls for, built up over
+            // a moment: a brief correction hardly tilts the body, a held turn banks it.
+            // A runner committing to a hard cut (a big gap to the new direction) throws the body
+            // into it quickly; a small correction is taken mostly with the feet.
+            let cut = ((delta.abs() - 0.35) / 0.85).clamp(0.0, 1.0);
+            let cut = cut * cut * (3.0 - 2.0 * cut);
+            let share = 0.6 + 0.4 * cut;
+            let bank_time = TURN_BANK_TIME + (0.12 - TURN_BANK_TIME) * cut;
+            let bank = (share * v_fwd * self.turn_rate / 9.81).atan().clamp(-TURN_MAX_BANK, TURN_MAX_BANK);
+            self.turn_lean += (bank - self.turn_lean) * (1.0 - (-dt / bank_time).exp());
         } else {
             self.turn_rate *= (-dt * 10.0).exp();
+            self.turn_lean *= (-dt * 8.0).exp();
         }
 
         // Heading basis vectors in world XZ plane (+Y up, right-handed: heading_right x heading_fwd = +Y)
@@ -1379,6 +1398,7 @@ impl ParkourWorld {
             heading_fwd: [heading_fwd.x, 0.0, heading_fwd.z],
             heading_right: [heading_right.x, 0.0, heading_right.z],
             turn_rate: self.turn_rate,
+            turn_lean: self.turn_lean,
             braking,
             landing_crouch: self.landing_crouch,
             jump_prep,
@@ -1591,10 +1611,19 @@ impl ParkourWorld {
             }
         };
 
+        // A shoulder can't be commanded far beyond where the arm actually is: if the arm is held
+        // back (for example by a push-off's launch) while its target races ahead, letting the
+        // gap grow makes the arm snap through it in a frame or two once it is free.
+        let now = self.measure_joint_angles();
+        let reach = |cur: f32, mut e: [f32; 3]| {
+            e[0] = e[0].clamp(cur - SHOULDER_LEAD, cur + SHOULDER_LEAD);
+            e
+        };
+        let (l_sh_t, r_sh_t) = (reach(now.l_shoulder[0], pose.l_shoulder), reach(now.r_shoulder[0], pose.r_shoulder));
         apply_shoulder(
             self.rig.joints.l_shoulder,
             self.part_handle(BodyPart::LeftUpperArm),
-            pose.l_shoulder,
+            l_sh_t,
             &mut self.impulse_joint_set,
             &self.rigid_body_set,
         );
@@ -1604,7 +1633,7 @@ impl ParkourWorld {
         apply_shoulder(
             self.rig.joints.r_shoulder,
             self.part_handle(BodyPart::RightUpperArm),
-            pose.r_shoulder,
+            r_sh_t,
             &mut self.impulse_joint_set,
             &self.rigid_body_set,
         );
@@ -3059,6 +3088,11 @@ impl ParkourWorld {
 pub const TURN_LATERAL_ACCEL: f32 = 7.0;
 /// Fastest on-the-spot pivot (rad/s).
 pub const TURN_PIVOT_RATE: f32 = 9.0;
+/// How quickly a turn eases out as the heading reaches the input direction (rad/s^2).
+pub const TURN_DECEL: f32 = 14.0;
+/// Most the body banks into a turn (rad) and how quickly the bank builds up (s).
+pub const TURN_MAX_BANK: f32 = 0.30;
+pub const TURN_BANK_TIME: f32 = 0.35;
 /// How quickly the turn rate itself can change (rad/s^2).
 pub const TURN_ACCEL: f32 = 60.0;
 
@@ -3078,3 +3112,6 @@ pub fn jog_cadence(v: f32) -> f32 {
     let steps = 2.52 + 0.20 * ((v - 1.55) / 2.35).clamp(0.0, 1.0);
     std::f32::consts::PI * steps
 }
+
+/// Most a shoulder's forward/back target may lead the arm's actual angle (rad).
+pub const SHOULDER_LEAD: f32 = 1.4;
