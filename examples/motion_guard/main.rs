@@ -13,7 +13,11 @@
 //!
 //! Options: `--no-game` leaves out the pictures in the game's graphics, `--changed` makes videos
 //! only of scenes that changed or broke, `--baseline DIR` compares with another folder, `--out
-//! DIR` writes elsewhere. Exits with 1 when a scene changed or broke.
+//! DIR` writes elsewhere, `--edits FILE` plays with the running edits in FILE instead of the saved
+//! ones, and `--before FILE` compares scenes that have no kept version with the same game under the
+//! edits in FILE. Exits with 1 when a scene changed or broke.
+//!
+//! The motion editor holds this whole file as a module, for its "Check for regressions" button.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -38,7 +42,7 @@ mod track;
 mod video;
 
 use compare::Baseline;
-use game_tricking::motion_edits::Gait;
+use game_tricking::motion_edits::{Gait, RunEdits};
 use list::Requirement;
 use page::Entry;
 use scenario::{Played, Scenario};
@@ -54,9 +58,16 @@ struct Options {
     only_changed: bool,
     by: String,
     note: String,
+    edits: RunEdits,
+    before: Option<RunEdits>,
 }
 
-fn options() -> Result<Options, String> {
+fn read_edits(file: &str) -> Result<RunEdits, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    RunEdits::parse(&text).map_err(|e| format!("{file}: {e}"))
+}
+
+fn options(args: Vec<String>) -> Result<Options, String> {
     let repo = Path::new(REPO);
     let mut o = Options {
         command: "run".into(),
@@ -67,8 +78,10 @@ fn options() -> Result<Options, String> {
         only_changed: false,
         by: String::new(),
         note: String::new(),
+        edits: RunEdits::shipped().clone(),
+        before: None,
     };
-    let mut args = std::env::args().skip(1).peekable();
+    let mut args = args.into_iter().peekable();
     if let Some(first) = args.peek() {
         if ["run", "check", "approve", "record", "list", "help"].contains(&first.as_str()) {
             o.command = args.next().unwrap();
@@ -81,6 +94,8 @@ fn options() -> Result<Options, String> {
             "--baseline" => o.baseline = value()?.into(),
             "--by" => o.by = value()?,
             "--note" => o.note = value()?,
+            "--edits" => o.edits = read_edits(&value()?)?,
+            "--before" => o.before = Some(read_edits(&value()?)?),
             "--no-game" => o.game = false,
             "--changed" => o.only_changed = true,
             "--help" | "-h" => o.command = "help".into(),
@@ -170,7 +185,7 @@ fn store(o: &Options, approve: bool) -> Result<ExitCode, String> {
     let list = scenes(&o.ids)?;
     let (date, commit) = (today(), version());
     let stored = side_by_side(&list, cores(), |(r, s)| -> Result<String, String> {
-        let played = s.play(0.0);
+        let played = s.play(0.0, &o.edits);
         let values = measure::measure(s, &played);
         let mut b = Baseline::of_now(s, &played, &values);
         b.approved = approve;
@@ -199,9 +214,10 @@ fn guard(o: &Options, pictures: bool) -> Result<ExitCode, String> {
     let list = scenes(&o.ids)?;
     let played: Vec<(Played, Result<(Option<Baseline>, compare::Outcome), String>)> =
         side_by_side(&list, cores(), |(r, s)| {
-            let p = s.play(0.0);
+            let p = s.play(0.0, &o.edits);
             let values = measure::measure(s, &p);
             let judged = Baseline::load(&o.baseline, &r.id).map(|b| {
+                let b = b.or_else(|| o.before.as_ref().map(|edits| Baseline::stand_in(s, edits)));
                 let outcome = compare::judge(s, r, &p, &values, b.as_ref());
                 (b, outcome)
             });
@@ -262,7 +278,11 @@ fn draw(o: &Options, entries: &mut [Entry], tracks: &[track::Track], scenes: &[&
             Err(e) => println!("The game's graphics are left out: {e}"),
         }
     }
-    println!("Making {} videos ...", wanted.len());
+    let videos = video::ffmpeg_starts();
+    match &videos {
+        Ok(()) => println!("Making {} videos ...", wanted.len()),
+        Err(e) => println!("The videos are left out: {e}"),
+    }
     let made = side_by_side(&wanted, (cores() / 2).max(1), |&i| -> Result<(), String> {
         let e = &entries[i];
         let recorded = match e.req.id.as_str() {
@@ -282,11 +302,14 @@ fn draw(o: &Options, entries: &mut [Entry], tracks: &[track::Track], scenes: &[&
             film: [there(true), there(false).filter(|_| e.outcome.verdict.needs_a_look())],
         };
         video::sheet(&m, &o.out.join("sheets").join(format!("{}.png", e.req.id)))?;
-        video::video(&m, &o.out.join("videos").join(format!("{}.mp4", e.req.id)))
+        if videos.is_ok() {
+            video::video(&m, &o.out.join("videos").join(format!("{}.mp4", e.req.id)))?;
+        }
+        Ok(())
     });
     for (k, r) in made.into_iter().enumerate() {
         r?;
-        entries[wanted[k]].video = true;
+        entries[wanted[k]].video = videos.is_ok();
         entries[wanted[k]].sheet = true;
     }
     // The raw pictures are large, and are in the videos now.
@@ -295,7 +318,12 @@ fn draw(o: &Options, entries: &mut [Entry], tracks: &[track::Track], scenes: &[&
 }
 
 fn main() -> ExitCode {
-    let result = options().and_then(|o| match o.command.as_str() {
+    command(std::env::args().skip(1).collect())
+}
+
+/// Does what the arguments say, and tells the exit code.
+pub fn command(args: Vec<String>) -> ExitCode {
+    let result = options(args).and_then(|o| match o.command.as_str() {
         "run" => guard(&o, true),
         "check" => guard(&o, false),
         "approve" => store(&o, true),
@@ -338,7 +366,7 @@ mod tests {
     #[test]
     fn limits_name_numbers_that_the_scene_measures() {
         for (r, s) in scenes(&[]).unwrap() {
-            let values = measure::measure(s, &s.play(0.0));
+            let values = measure::measure(s, &s.play(0.0, RunEdits::shipped()));
             for l in &r.limits {
                 assert!(values.iter().any(|v| v.0 == l.key), "{}: {} isn't measured", r.id, l.key);
             }
@@ -346,14 +374,29 @@ mod tests {
     }
 
     #[test]
+    fn without_a_kept_version_an_edit_is_compared_with_the_game_before_it() {
+        let (list, before) = (scenes(&["speed-vault".into()]).unwrap(), RunEdits::shipped());
+        let (req, vault) = &list[0];
+        let base = Baseline::stand_in(vault, before);
+        let verdict = |edits: &RunEdits| {
+            let played = vault.play(0.0, edits);
+            let values = measure::measure(vault, &played);
+            compare::judge(vault, req, &played, &values, Some(&base)).verdict
+        };
+        assert_eq!(verdict(before), Verdict::Same);
+        let back: String = (0..10).map(|i| format!("key,sprint,trunk_lean,{:.2},-20\n", i as f32 / 20.0)).collect();
+        assert!(verdict(&RunEdits::parse(&back).unwrap()).needs_a_look());
+    }
+
+    #[test]
     fn the_same_motion_is_the_same_and_another_one_is_not() {
         let (list, other) = (scenes(&["jog".into()]).unwrap(), scenario::find("sprint").unwrap());
         let (req, jog) = &list[0];
-        let played = jog.play(0.0);
+        let played = jog.play(0.0, RunEdits::shipped());
         let values = measure::measure(jog, &played);
         let base = Baseline::of_now(jog, &played, &values);
         assert_eq!(compare::judge(jog, req, &played, &values, Some(&base)).verdict, Verdict::Same);
-        let played = other.play(0.0);
+        let played = other.play(0.0, RunEdits::shipped());
         let values = measure::measure(jog, &played);
         assert_eq!(compare::judge(jog, req, &played, &values, Some(&base)).verdict, Verdict::Broken);
     }

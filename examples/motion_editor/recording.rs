@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use game_tricking::motion_edits::Gait;
 
-use crate::cycle::{leg_length, localize, mix, with_back, Cycle, Figure, N, SAMPLES};
+use super::cycle::{leg_length, localize, mix, with_back, Cycle, Figure, N, SAMPLES};
 
 /// Folder for recordings that must not be committed (ignored by git).
 pub const FOLDER: &str = "motion_references";

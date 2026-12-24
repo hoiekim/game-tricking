@@ -1,6 +1,6 @@
 //! Reads `motion_guard/requirements.md`, the one list of what the movement has to do.
 
-use crate::measure::{self, Values};
+use super::measure::{self, Values};
 
 pub struct Requirement {
     pub id: String,

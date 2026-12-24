@@ -3,11 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use bevy::math::Vec3;
+use game_tricking::motion_edits::RunEdits;
 
-use crate::list::Requirement;
-use crate::measure::{self, measure, Values};
-use crate::scenario::{Kind, Played, Scenario};
-use crate::track::{Track, FPS, N};
+use super::list::Requirement;
+use super::measure::{self, measure, Values};
+use super::scenario::{Kind, Played, Scenario};
+use super::track::{Track, FPS, N};
 
 /// How many slightly different starts show how much the scene varies by itself.
 const NUDGES: usize = 6;
@@ -32,6 +33,8 @@ pub struct Baseline {
     pub path_wobble: f32,
     /// Whether a person approved it; otherwise it only records how things were.
     pub approved: bool,
+    /// Whether it was played just now with earlier edits, for want of a kept version.
+    pub stand_in: bool,
     pub by: String,
     pub date: String,
     pub commit: String,
@@ -198,7 +201,7 @@ impl Baseline {
         let (mut wobble, mut path_wobble) = (Vec::new(), 0.0f32);
         for k in 0..NUDGES {
             let side = if k % 2 == 0 { 1.0 } else { -1.0 };
-            let other = scene.play(side * (1 + k / 2) as f32);
+            let other = scene.play(side * (1 + k / 2) as f32, &played.edits);
             for (n, v) in numbers.iter_mut().zip(measure(scene, &other)) {
                 n.2 = n.2.max((v.1 - n.1).abs());
             }
@@ -213,11 +216,19 @@ impl Baseline {
             wobble,
             path_wobble,
             approved: false,
+            stand_in: false,
             by: String::new(),
             date: String::new(),
             commit: String::new(),
             note: String::new(),
         }
+    }
+
+    /// The scene with other running edits, for one that has no kept version.
+    pub fn stand_in(scene: &Scenario, edits: &RunEdits) -> Self {
+        let played = scene.play(0.0, edits);
+        let values = measure(scene, &played);
+        Self { stand_in: true, ..Self::of_now(scene, &played, &values) }
     }
 
     pub fn load(dir: &Path, id: &str) -> Result<Option<Self>, String> {
@@ -230,6 +241,7 @@ impl Baseline {
             wobble: Vec::new(),
             path_wobble: 0.0,
             approved: false,
+            stand_in: false,
             by: String::new(),
             date: String::new(),
             commit: String::new(),
@@ -349,7 +361,7 @@ pub fn judge(scene: &Scenario, req: &Requirement, played: &Played, values: &Valu
             breaks,
         });
     }
-    use crate::list::Limit;
+    use super::list::Limit;
     let Some(base) = base else {
         reasons.append(&mut later);
         return Outcome { verdict: Verdict::New, rows, distance: None, reasons };

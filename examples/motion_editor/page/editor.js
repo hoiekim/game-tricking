@@ -228,11 +228,11 @@ async function save() {
   refresh();
 }
 
-function adopt(s) { version = s.version; savedText = s.text; showDiff(s.diff); }
+function adopt(s) { version = s.version; savedText = s.text; showDiff(s); }
 
 async function load(force) {
   const s = await call('/api/saved');
-  if (!force && s.version === version) return showDiff(s.diff);
+  if (!force && s.version === version) return showDiff(s);
   if (!force && unsaved()) {
     return notice(`${setup.file} changed on disk, and you have unsaved edits here.`, [
       ['Load the file', () => load(true)], ['Keep mine for now', () => notice('')],
@@ -688,15 +688,17 @@ function showEdits() {
   box.replaceChildren(...items);
 }
 
-function showDiff(text) {
+function showDiff({ diff, kept_files: kept }) {
   const box = $('diff');
-  const lines = text.split('\n').filter((l) => /^[+-](?![+-])/.test(l));
+  const lines = diff.split('\n').filter((l) => /^[+-](?![+-])/.test(l));
+  const scenes = [...new Set(kept.map((f) => f.replace(/^.*\/|\.\w+$/g, '')))];
+  const approved = scenes.length ? [`\nAlso commit motion_guard/baseline/, the versions kept for: ${scenes.join(', ')}`] : [];
   box.replaceChildren(...(lines.length ? lines.map((l) => {
     const s = document.createElement('span');
     s.className = l[0] === '+' ? 'add' : 'del';
     s.textContent = l + '\n';
     return s;
-  }) : [`Nothing: ${setup.file} is as last committed.`]));
+  }) : [`Nothing: ${setup.file} is as last committed.`]), ...approved);
 }
 
 function showNumbers() {
@@ -777,7 +779,7 @@ function showViews() {
 function select(name) { channel = name; hoverSlot = null; }
 
 function draw() {
-  if (!setup) return;
+  if (!setup || $('editor').hidden) return;
   const g = gaits[gait], p = wrap(clock / g.result.cycle_time);
   $('scrub').value = p;
   $('moment').textContent = `${Math.round(p * 100)}% of the stride, ${(p * g.result.cycle_time).toFixed(2)} s`;
@@ -801,12 +803,13 @@ function refresh() {
   showNumbers();
   showStats();
   showEdits();
+  showCheckState();
   draw();
 }
 
 /** After an edit: draw it at once, then let the game run it. */
 function changed(all) {
-  if (all) refresh(); else { showNumbers(); draw(); $('state').textContent = 'Unsaved edits'; }
+  if (all) refresh(); else { showNumbers(); draw(); $('state').textContent = 'Unsaved edits'; showCheckState(); }
   preview();
 }
 
@@ -861,6 +864,8 @@ function wire() {
   window.onbeforeunload = (e) => { if (unsaved()) e.preventDefault(); };
   window.onkeydown = (e) => {
     const cmd = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
+    // Typing in a field, or looking at the results of a check.
+    if (e.target.matches('#approve input') || (!cmd && $('editor').hidden)) return;
     if (cmd && key === 's') { e.preventDefault(); if (unsaved()) save(); }
     else if (cmd && key === 'z') { e.preventDefault(); if (e.shiftKey) restore(redo, undo); else restore(undo, redo); }
     else if (key === ' ' && !/BUTTON|INPUT/.test(e.target.tagName)) { e.preventDefault(); $('play').click(); }
@@ -887,7 +892,8 @@ function wire() {
     adopt(s.saved);
     wire();
     $('hint').textContent = DEFAULT_HINT;
-    document.querySelector('main').hidden = false;
+    $('editor').hidden = false;
+    wireCheck();
     setGait('sprint');
     preview();
     requestAnimationFrame(tick);

@@ -11,14 +11,16 @@
 <header>
   <h1>Motion editor</h1>
   <div class="group" id="gaits" role="tablist" aria-label="Run to edit"></div>
+  <button id="back" hidden>Back to editing</button>
   <div class="grow"></div>
   <span id="state" role="status">Loading</span>
   <button id="undo" title="Undo (Ctrl or Cmd + Z)">Undo</button>
   <button id="redo" title="Redo (Ctrl or Cmd + Shift + Z)">Redo</button>
+  <button id="show-check" title="Compare every movement with its approved version">Check for regressions</button>
   <button id="save" class="main" title="Save (Ctrl or Cmd + S)" disabled>Save to file</button>
 </header>
 <div id="notice" hidden></div>
-<main hidden>
+<main id="editor" hidden>
   <section id="stage-box">
     <canvas id="stage"></canvas>
     <div id="missing" hidden></div>
@@ -73,6 +75,27 @@
     <p id="credit"></p>
   </aside>
 </main>
+<div id="check" hidden>
+  <div id="check-top">
+    <div class="grow">
+      <h2 id="check-title" role="status"></h2>
+      <p id="check-about"></p>
+    </div>
+    <button id="check-stop">Stop</button>
+    <button id="check-again">Check again</button>
+  </div>
+  <div id="check-notes"></div>
+  <div id="check-cards"></div>
+  <form id="approve" hidden>
+    <label>Your name <input id="approve-by" autocomplete="name" required></label>
+    <label class="grow">Why it changed (optional) <input id="approve-note"></label>
+    <button id="approve-go" class="main"></button>
+    <span id="approve-why"></span>
+  </form>
+  <div id="check-rest"></div>
+  <p id="check-credit" class="small"></p>
+</div>
 <script src="/editor.js"></script>
+<script src="/check.js"></script>
 </body>
 </html>

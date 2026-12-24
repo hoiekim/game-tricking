@@ -24,7 +24,8 @@ Our character is not a preview: after each change the tool runs the game's own s
 
 1. Drag a joint of our character, or a point on a curve. The back has two handles between the hips and the neck, one third and two thirds of the way up: drag them to change how it curves, or use the "Lower back", "Middle back" and "Upper back" curves. Both sides of the body change alike. "Neighbours that follow" sets how wide the change is.
 2. Use the sliders for the time each foot stays down, the steps per second, the landing spot and the distance between the feet.
-3. **Save to file** writes `assets/motion/run_edits.csv`. Nothing else is written.
+3. **Check for regressions** shows what the edit does to every other movement (see below).
+4. **Save to file** writes `assets/motion/run_edits.csv`. Nothing else is written.
 
 ```bash
 git diff assets/motion/run_edits.csv
@@ -33,6 +34,35 @@ git commit -am "Lift the heel higher in the sprint"
 ```
 
 `Space` plays and pauses, the left and right arrows step through the stride, `Ctrl`/`Cmd` + `Z` undoes and `Ctrl`/`Cmd` + `S` saves.
+
+## Checking for regressions
+
+The running motion is part of more than running: a jog edit also reaches turns, stepping off a ledge and the run-up of tricks. **Check for regressions** runs the [motion guard](MOTION_GUARD.md) on the edits on screen, saved or not, and shows the result in the page.
+
+![Results of a check](screenshots/motion_editor_check.png)
+
+*Green figure: The 100STYLE Dataset - Ian Mason, CC BY 4.0.*
+
+- **First the numbers,** for every scene in `motion_guard/requirements.md`, in a second or two. Nothing is compiled: the editor already holds the guard.
+- **Then a video of each movement that changed,** one after the other, the ones that break a limit first. You can keep editing meanwhile or stop them. "Show" makes one for a movement that stayed the same.
+- **What it compares with:** the version kept in `motion_guard/baseline/`. A scene that has none yet is compared with the same game under the edits of the last commit, so a change shows there too.
+- **`CHANGED` isn't wrong by itself.** An edit to the jog changes the jog. Look for what you didn't mean to change, undo or adjust, and press "Check again".
+
+If you did mean a change, tick "I watched it, and this change is meant" on that movement, enter your name and press **Approve**. That writes its new version to `motion_guard/baseline/` under your name, and later checks compare with it. Only the movements you ticked are written, and only after the edits are saved, so that the approved motion is the one you commit. Commit both together:
+
+```bash
+git add assets/motion/run_edits.csv motion_guard/baseline
+```
+
+`git checkout motion_guard/baseline` takes back approvals that aren't committed. An AI agent must not press Approve or call its address on its own: it takes a person's word about that motion.
+
+What can be missing:
+
+- **ffmpeg:** the results show still pictures of the same eight moments instead of videos.
+- **A graphics driver** (Vulkan, Metal or DirectX): the videos show the stick figures without the game's own graphics.
+- **The editor's program is older than the code:** after a pull or a change in `src/`, the check asks you to start the editor again, because it would judge a motion that the game no longer has.
+
+The results are in `target/motion-editor/`, which git ignores, and are replaced by the next check.
 
 ## The file
 

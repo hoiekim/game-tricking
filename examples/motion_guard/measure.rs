@@ -3,8 +3,8 @@
 use bevy::math::Vec3;
 use game_tricking::character::spine_thirds;
 
-use crate::scenario::{Kind, Name, Played, Scenario};
-use crate::track::*;
+use super::scenario::{Kind, Name, Played, Scenario};
+use super::track::*;
 
 /// A number: its key, name, unit, decimals, and how much it may differ before it counts as a
 /// change even when the scene repeats exactly.

@@ -9,15 +9,15 @@ use std::process::{Command, Stdio};
 use bevy::math::{Quat, Vec3};
 use game_tricking::get_up::BonePose;
 
-use crate::compare::{limit_words, words, Align, Baseline, Outcome, Row, Verdict};
-use crate::cycle::Cycle;
-use crate::draw::{fit, text_width, Area, Canvas, Color};
-use crate::game::{self, Block};
-use crate::list::Requirement;
-use crate::measure::{self, hips};
-use crate::player_view::Eye;
-use crate::scenario::{Kind, Scenario, View};
-use crate::track::*;
+use super::compare::{limit_words, words, Align, Baseline, Outcome, Row, Verdict};
+use super::cycle::Cycle;
+use super::draw::{fit, text_width, Area, Canvas, Color};
+use super::game::{self, Block};
+use super::list::Requirement;
+use super::measure::{self, hips};
+use super::player_view::Eye;
+use super::scenario::{Kind, Scenario, View};
+use super::track::*;
 
 const W: usize = 1280;
 const HEAD: usize = 84;
@@ -76,7 +76,7 @@ impl Stick {
         let n = c.joints.len();
         let x = phase.rem_euclid(1.0) * n as f32;
         let i = x as usize % n;
-        let f = crate::cycle::mix(&c.joints[i], &c.joints[(i + 1) % n], x.fract());
+        let f = super::cycle::mix(&c.joints[i], &c.joints[(i + 1) % n], x.fract());
         // Right, up and forward, where the scene runs along -Z.
         let p = |k: usize| Vec3::new(f[k][0], f[k][1], -f[k][2]) * (leg / c.leg);
         Self {
@@ -89,7 +89,7 @@ impl Stick {
     }
 }
 
-const HEAD_JOINT: usize = crate::track::HEAD;
+const HEAD_JOINT: usize = super::track::HEAD;
 
 /// Where a point in the scene lands in a panel.
 struct Lens {
@@ -390,8 +390,11 @@ impl<'a> Scene<'a> {
         };
         if let Some(b) = self.m.base {
             let own = self.then(t);
-            let name = if b.approved { "Approved" } else { "Before," };
-            let name = format!("{name} {}", short_date(&b.date));
+            let name = match (b.approved, b.stand_in) {
+                (true, _) => format!("Approved {}", short_date(&b.date)),
+                (_, true) => "Before the edits".into(),
+                _ => format!("Before, {}", short_date(&b.date)),
+            };
             let s = Self::stick(&b.track, own);
             let eyes = b.track.eye(own).map(|e| (e, APPROVED)).into_iter().collect();
             let center = Self::center(&b.track, own);
@@ -500,6 +503,15 @@ impl<'a> Scene<'a> {
                 c.text(x + 10.0, y + 20.0, &format!("({})", limit_words(r.key, l)), 13.0, false, if r.breaks { RED } else { SOFT });
             }
         }
+    }
+}
+
+/// Whether the program that packs the videos is there.
+pub fn ffmpeg_starts() -> Result<(), String> {
+    let quiet = Command::new("ffmpeg").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status();
+    match quiet {
+        Ok(s) if s.success() => Ok(()),
+        _ => Err("ffmpeg, which makes them, isn't installed or doesn't start".into()),
     }
 }
 
