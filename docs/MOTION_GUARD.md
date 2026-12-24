@@ -95,3 +95,4 @@ and doesn't hold them up.
   warehouse, on a computer without a graphics card.
 - **Part of the camera.** The camera scenes use the game's own code for following and turning over, but
   repeat the distance and easing from `src/main.rs`. A change to those numbers there isn't seen.
+  They play in the open: `tests/camera_room_tests.rs` covers the camera near walls and containers.

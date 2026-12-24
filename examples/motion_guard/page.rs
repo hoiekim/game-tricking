@@ -27,7 +27,7 @@ fn meaning(v: Verdict) -> &'static str {
         Verdict::Changed => "moves differently from the approved version, within the limits",
         Verdict::New => "has nothing to compare with yet",
         Verdict::KnownFault => "breaks a limit, as it did when it was recorded",
-        Verdict::Same => "moves as approved",
+        Verdict::Same => "moves as before",
     }
 }
 
@@ -143,7 +143,7 @@ pub fn html(entries: &[Entry], commit: &str) -> String {
         );
     }
     s += "</div>";
-    s += "<p class=hint>In every video: blue is the approved character, orange the current one, green a real person's recorded motion. The left side of the body is dark, the right side light, and a dot is a planted foot. Each scene plays at normal speed and then slowed 4x.</p>";
+    s += "<p class=hint>In every video: blue is the approved character, orange the current one, green a real person's recorded motion. The left side of the body is dark, the right side light, and a dot is a planted foot. Each scene plays at normal speed and then slowed 4x. The recorded jog is from <a href=\"https://www.ianxmason.com/100style/\">The 100STYLE Dataset by Ian Mason</a> (<a href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY 4.0</a>), fitted to this skeleton.</p>";
     let mut group = "";
     for e in entries {
         if e.req.group != group {
