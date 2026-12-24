@@ -5,6 +5,7 @@ pub mod environment;
 pub mod falling;
 pub mod foot_lock;
 pub mod gait_metrics;
+pub mod gait_profile;
 pub mod get_up;
 pub mod hud;
 pub mod mocap_reference;

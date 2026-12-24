@@ -16,6 +16,17 @@ python3 scripts/bake_mocap_run.py Neutral_FR.bvh assets/mocap/run_neutral \
     --max-turn 1.2 --speed-band 0.25 --track all --symmetrize --harmonics 6
 ```
 
+`../gait/jog.csv` (the jog's gait profile) is also derived from `Neutral_FR.bvh`: four steady
+strides between 1.4 and 2.2 m/s, measured as side-view joint angles and timing, averaged in
+phase and resampled to 40 phase samples. Produced with `scripts/bake_gait_profile.py`:
+
+```bash
+python3 scripts/bake_gait_profile.py Neutral_FR.bvh assets/gait/jog.csv jog
+```
+
+`../gait/sprint.csv` is not derived from any recording: it is authored by hand with
+`scripts/author_gait_profile.py`.
+
 Citation for academic use:
 
 > Ian Mason, Sebastian Starke, and Taku Komura. 2022. Real-Time Style Modelling of Human
