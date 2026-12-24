@@ -449,6 +449,9 @@ fn pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault() {
     let mut rolled = false;
     let mut roll_max_fwd = 0.0_f32;
     let mut worst_clear = f32::MAX;
+    // How upright the trunk is over the last quarter second (a single frame lands anywhere in a
+    // sprint stride, whose lean swings by several degrees).
+    let mut end_ups = Vec::new();
 
     // 3.5 s keeps the run-out clear of the back plinth: the jump now carries the run-up speed farther.
     for i in 0..210 {
@@ -482,6 +485,9 @@ fn pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault() {
         };
         let telem = world.step(DT, input);
         detector.update(DT, DT, &telem, &input);
+        if i >= 210 - 15 {
+            end_ups.push(telem.torso_up_dot);
+        }
         if telem.just_rolled {
             rolled = true;
         }
@@ -491,15 +497,14 @@ fn pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault() {
             worst_clear = worst_clear.min(sc.worst_clearance);
         }
     }
-    let end = world.compute_telemetry();
+    let end_up = end_ups.iter().sum::<f32>() / end_ups.len().max(1) as f32;
     let tricks: Vec<_> = detector
         .completed_history
         .iter()
         .map(|c| c.trick.clone())
         .collect();
     println!(
-        "[Pilot P17 Parkour Roll] rolled={rolled}, roll_max_fwd={roll_max_fwd:.2}m/s, worst_clear={worst_clear:+.3}m, end_up={:.2}, tricks={tricks:?}",
-        end.torso_up_dot
+        "[Pilot P17 Parkour Roll] rolled={rolled}, roll_max_fwd={roll_max_fwd:.2}m/s, worst_clear={worst_clear:+.3}m, end_up={end_up:.2}, tricks={tricks:?}"
     );
     assert!(rolled, "Holding Bend (I) on container drop landing must trigger Parkour Safety Roll");
     assert!(
@@ -514,10 +519,10 @@ fn pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault() {
         worst_clear >= -0.005,
         "Parkour Safety Roll must stay free of limb self-collision (worst={worst_clear:+.3}m)"
     );
+    // A settled sprint leans the trunk about 25-30 degrees (asked for on Dec 24).
     assert!(
-        end.torso_up_dot > 0.75,
-        "Character must exit Parkour Safety Roll cleanly upright into sprint (end_up={:.2})",
-        end.torso_up_dot
+        end_up > 0.75,
+        "Character must exit Parkour Safety Roll cleanly upright into sprint (end_up={end_up:.2})"
     );
 }
 
