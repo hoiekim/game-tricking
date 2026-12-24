@@ -51,37 +51,61 @@ fn smoothstep(u: f32) -> f32 {
 /// than that).
 pub const TOUCHDOWN_AHEAD: f32 = 0.02;
 pub const MAX_BEHIND: f32 = 0.68;
+/// Earliest share of the swing at which the foot is furthest ahead of the hip (about 0.8 in the
+/// recorded jog).
+pub const SWING_ARRIVE: f32 = 0.8;
+/// Fastest the planned landing spot of a swinging foot may move over the ground (m/s).
+pub const LAND_SHIFT_SPEED: f32 = 4.0;
 /// Late in swing the leg reaches out to this share of its length, with the foot this high.
 pub const SWING_REACH: f32 = 1.0;
-pub const REACH_HEIGHT: f32 = 0.07;
+pub const REACH_HEIGHT: f32 = 0.025;
+/// How far the swinging foot clears the floor as it comes through under the body (m).
+pub const BRUSH_HEIGHT: f32 = 0.025;
 /// How much higher the visible pelvis rides than the simulated one while running (m).
 pub const RUN_LIFT: f32 = 0.09;
 
-/// Peak pelvis dip at mid-stance while running at `v` m/s (about 5 cm at a slow jog, 7 cm at a
-/// jog and 8.5 cm from 3.4 m/s): the body rises off each push and drops into the next landing.
+/// Rise and fall of the hips over each step while running at `v` m/s: about 9 cm in a jog (the
+/// recorded jog bobs 9 cm at 1.6 m/s), easing to 7 cm at a sprint, whose steps are flatter.
 pub fn bob_amplitude(v: f32) -> f32 {
-    (0.03 + 0.016 * v).clamp(0.0, 0.085)
+    (0.09 - 0.005 * (v - 1.8).max(0.0)).clamp(0.07, 0.09)
 }
 
-/// Ground contact time (s) of a jogging runner at `v` m/s: about 0.33 s at 1.5 m/s and 0.23 s at
-/// 2.3 m/s, which leaves a short hop between steps even in a slow jog (the 100STYLE jog barely
-/// leaves the ground, so this is shorter than its 0.40 s), and about 0.24 s from 3 m/s
-/// (Burns et al. 2021).
+/// Shape of the hips' bob over a step, from -1 (lowest) to 1 (highest), at gait cycle phase
+/// `cycle_phase` with stance share `duty` (each foot lands at phase 0 or 0.5): lowest a third of
+/// the way into each stance, highest at toe-off, falling through the flight.
+pub fn bob_shape(cycle_phase: f32, duty: f32) -> f32 {
+    let u = (2.0 * cycle_phase).rem_euclid(1.0);
+    let d = (2.0 * duty).clamp(0.2, 0.95);
+    let low = 0.32 * d;
+    let rise = d - low;
+    if u >= low && u <= d {
+        -(std::f32::consts::PI * (u - low) / rise).cos()
+    } else {
+        let t = (u - d).rem_euclid(1.0);
+        (std::f32::consts::PI * t / (1.0 - rise)).cos()
+    }
+}
+
+/// Ground contact time (s) of a runner at `v` m/s: about 0.32 s at 1.4 m/s, which with the
+/// cadence leaves the short hop of the recorded jog (both feet off the ground for about 80 ms),
+/// 0.30 s at 2.2 m/s, 0.20 s at 3.7 m/s and 0.11 s at a sprint, where the flight is longer.
 pub fn jog_contact_time(v: f32) -> f32 {
     // Faster runners spend less time on the ground: about 0.17 s at 3.7 m/s and 0.11 s at a
     // sprint, which keeps the stance short enough to stay under and behind the hips.
-    (0.20 + 0.13 * (-(v - 1.5).max(0.0) / 0.5).exp() - 0.03 * (v - 2.5).max(0.0)).max(0.11)
+    if v < 2.5 {
+        0.36 - 0.028 * v
+    } else if v < 3.74 {
+        0.29 - 0.073 * (v - 2.5)
+    } else {
+        (0.20 - 0.043 * (v - 3.74)).max(0.11)
+    }
 }
 
-/// Stance share of a gait cycle at running speed `v` (m/s): contact time over the jogging
-/// cycle time up to 3.9 m/s (0.22 there), then falling slowly toward a sprinter's (0.19).
+/// Stance share of a gait cycle at running speed `v` (m/s): contact time over the cycle time
+/// (0.40 at 1.5 m/s, 0.26 at 3.9 m/s and 0.20 at 6.4 m/s).
 pub fn duty_factor(v: f32) -> f32 {
-    if v <= 3.9 {
-        let cycle_hz = 1.26 + 0.10 * ((v - 1.55) / 2.35).clamp(0.0, 1.0);
-        (jog_contact_time(v) * cycle_hz).clamp(0.21, 0.55)
-    } else {
-        (duty_factor(3.9) - 0.012 * (v - 3.9)).clamp(0.19, 0.32)
-    }
+    let cycle_hz = 1.26 + 0.10 * ((v - 1.55) / 2.35).clamp(0.0, 1.0) + 0.17 * (v - 3.9).max(0.0);
+    (jog_contact_time(v) * cycle_hz).clamp(0.18, 0.55)
 }
 
 /// Share of full leg length beyond which the IK eases into extension.
@@ -177,8 +201,9 @@ struct FootPlan {
     fwd: V3,
     /// Where the swinging foot was planned last frame (it lands there, so it doesn't jump).
     last_swing: Option<V3>,
-    /// Share of this swing at which the leg reaches furthest forward (set at liftoff).
-    arrive: f32,
+    /// Landing spot the swinging foot is heading for (it moves no faster than LAND_SHIFT_SPEED
+    /// when the predicted spot jumps, as in a sharp turn or a change of pace).
+    land: Option<V3>,
     liftoff: V3,
     valid: bool,
 }
@@ -206,6 +231,9 @@ pub struct FootLockSolver {
     pub pelvis_drop: f32,
     residual_drop: f32,
     residual_drop_vel: f32,
+    /// Slowly followed height of the simulated hips while running, which the visible hips bob
+    /// about (the simulated body's own bounces are not shown).
+    base_y: Option<f32>,
 }
 
 impl Default for FootLockSolver {
@@ -223,6 +251,7 @@ impl Default for FootLockSolver {
             pelvis_drop: 0.0,
             residual_drop: 0.0,
             residual_drop_vel: 0.0,
+            base_y: None,
         }
     }
 }
@@ -310,62 +339,106 @@ impl FootLockSolver {
             } else {
                 if f.planted {
                     f.planted = false;
-                    f.liftoff = f.plant;
-                    f.arrive = 0.0;
+                    // Leave from where the foot was drawn last (heel up, on the ball of the foot).
+                    f.liftoff = match self.solves[k] {
+                        Some(sv) if sv.planted => sv.ankle,
+                        _ => f.plant,
+                    };
+                    f.land = None;
                 }
                 let s = ((p - duty) / (1.0 - duty)).clamp(0.0, 1.0);
                 let time_to_land = (1.0 - p) / rate;
-                // Late in swing the leg reaches out nearly straight in front of the hip (its
-                // furthest point forward), then the foot hangs there, barely moving over the
-                // ground, and comes down while the body catches up with it, so it lands close
-                // under the hip.
-                let hip_y = leg.hip[1] - self.drop;
+                // As in the recorded jog, the foot comes through low, reaches furthest ahead of
+                // the hip on a nearly straight leg about four fifths of the way through the swing
+                // (while the hips are high after the other foot's push), then pulls back a little
+                // over the ground and lands close under the hip as the body comes over it.
                 let low = body.ground_y + REACH_HEIGHT;
                 let straight = SWING_REACH * leg_len;
-                // The hip is near the bottom of its bob when the leg reaches out (the other foot is in
-                // mid-stance).
-                let rise = (hip_y - bob_amplitude(speed) - low).clamp(0.0, straight);
-                let straight_reach = (straight * straight - rise * rise).max(0.0).sqrt();
-                // The leg reaches out early enough in the swing that the body catches up with the
-                // hanging foot by touchdown, and the foot lands `ahead` of the hip.
-                if f.arrive <= 0.0 {
-                    let gap = (straight_reach - ahead).max(0.0);
-                    f.arrive = (1.0 - gap / (speed * swing_time).max(1e-3)).clamp(0.35, 0.85);
-                }
-                let arrive = f.arrive;
-                // The foot heads for its landing spot, which it reaches (on a nearly straight leg,
-                // furthest ahead of the hip) at `arrive`; then it hangs over that spot, still
-                // over the ground, and comes down while the body catches up.
+                // How far ahead a straight leg reaches with the foot low, given where the hips
+                // will be in their bob at that moment of the swing.
+                let base = self.base_y.unwrap_or(leg.hip[1]) + RUN_LIFT - self.residual_drop;
+                let straight_reach_at = |arrive: f32| {
+                    let p_reach = duty + arrive * (1.0 - duty);
+                    let phase = (p_reach - 0.5 * k as f32).rem_euclid(1.0);
+                    let hip_then = base + 0.5 * bob_amplitude(speed) * bob_shape(phase, duty);
+                    let rise = (hip_then - low).clamp(0.0, straight);
+                    (straight * straight - rise * rise).max(0.0).sqrt()
+                };
+                let arrive_for = |reach: f32| {
+                    (1.0 - (reach - ahead).max(0.0) / (speed * swing_time).max(1e-3)).clamp(SWING_ARRIVE, 0.95)
+                };
+                let straight_reach = straight_reach_at(arrive_for(straight_reach_at(SWING_ARRIVE)));
+                // It reaches its furthest point no earlier than four fifths of the way through
+                // the swing, and late enough that the landing spot is within a straight leg's
+                // reach by then (in a sprint the body covers a lot of ground in that time), so
+                // the foot never has to be held up high out in front.
+                let arrive = arrive_for(straight_reach);
+                let reach = straight_reach;
                 let mut land = add(add(hip_ground, scale(v, time_to_land)), half_stance);
                 land[1] = low;
-                let apex = (0.08 + 0.05 * speed).min(0.34);
+                if let Some(prev) = f.land {
+                    let d = sub(land, prev);
+                    let n = len(d);
+                    let most = LAND_SHIFT_SPEED * dt;
+                    if n > most {
+                        land = add(prev, scale(d, most / n));
+                    }
+                }
+                f.land = Some(land);
+                // Where the foot is furthest forward: `reach` ahead of where the hip will be then,
+                // which is never behind the landing spot.
+                let t_reach = (time_to_land - (1.0 - arrive) * swing_time).max(0.0);
+                let fwd_h = norm([v[0], 0.0, v[2]]);
+                let fwd_h = if speed > 0.3 { fwd_h } else { body.forward };
+                let mut reach_pt = add(add(hip_ground, scale(v, t_reach)), scale(fwd_h, reach));
+                if dot(sub(reach_pt, land), fwd_h) < 0.0 {
+                    reach_pt = land;
+                }
+                reach_pt[1] = low;
+                // The heel kicks up behind early in the swing (highest about a quarter of the way
+                // through, still behind the hip); the foot then comes through low, just clear of
+                // the floor, as if brushing it (in the recorded jog the toe passes under the hip
+                // about 1 cm up), and reaches forward low to land.
+                let kick = (0.10 + 0.015 * speed).min(0.18);
+                let kick_h = if s < 0.5 { kick * (2.0 * std::f32::consts::PI * s).sin().max(0.0).powf(1.5) } else { 0.0 };
+                let brush = BRUSH_HEIGHT * smoothstep(s / 0.15) * (1.0 - smoothstep((s - 0.85) / 0.15));
                 let mut pos;
                 if s < arrive {
                     // Smootherstep: the foot leaves the floor with no horizontal speed.
                     let h = s / arrive;
-                    let e = h * h * h * (h * (h * 6.0 - 15.0) + 10.0);
-                    pos = lerp(f.liftoff, land, e);
-                    // The heel folds up early in swing, then the foot comes forward and down.
-                    pos[1] = body.ground_y
-                        + REACH_HEIGHT * smoothstep(h)
-                        + apex * (std::f32::consts::PI * h.powf(0.75)).sin().powf(0.6) * (1.0 - 0.6 * smoothstep((h - 0.35) / 0.65));
+                    // In a fast run the foot comes away from the floor already moving forward, so
+                    // it isn't left far behind the body (where the leg could only reach it by
+                    // lifting it high).
+                    let slow = h * h * h * (h * (h * 6.0 - 15.0) + 10.0);
+                    let quick = h;
+                    let e = slow + (quick - slow) * smoothstep((speed - 2.5) / 3.0);
+                    pos = lerp(f.liftoff, reach_pt, e);
                 } else {
-                    // It stays up through most of the hang and drops in the last part, so the body is
-                    // still off the ground between steps.
-                    let u = smoothstep(((s - arrive) / (1.0 - arrive) - 0.45) / 0.55);
-                    pos = land;
-                    pos[1] = body.ground_y + REACH_HEIGHT * (1.0 - u);
+                    let u = smoothstep((s - arrive) / (1.0 - arrive));
+                    pos = lerp(reach_pt, land, u);
                 }
+                pos[1] = body.ground_y + brush + kick_h;
+                // The heel, already up at toe-off, carries on up into the kick.
+                let lift0 = (f.liftoff[1] - body.ground_y).max(0.0);
+                pos[1] = pos[1].max(body.ground_y + lift0 * (1.0 - smoothstep(s / 0.35)));
                 f.last_swing = Some(pos);
                 planned[k] = pos;
             }
         }
 
-        // The pelvis dips smoothly through each stance (lowest at mid-stance, as the knee
-        // flexes to take the weight) and rises through flight: a runner's vertical bob.
+        // The visible hips ride a runner's bob over a slowly followed height of the simulated
+        // hips, timed to the visible feet as in the recorded jog: lowest a third of the way into
+        // each stance (as the knee takes the weight), rising through the push to their highest
+        // at toe-off, and falling through the flight to the next landing.
+        let hip_phys = 0.5 * (legs[0].hip[1] + legs[1].hip[1]);
+        let base = match self.base_y {
+            Some(b) if w > 0.0 => b + (hip_phys - b) * (1.0 - (-dt / 1.0).exp()),
+            _ => hip_phys,
+        };
+        self.base_y = Some(base);
         let bob = if w > 0.0 {
-            let u = body.cycle_phase - 0.5 * duty;
-            0.5 * bob_amplitude(speed) * (1.0 + (4.0 * std::f32::consts::PI * u).cos()) * w
+            let target = base + RUN_LIFT + 0.5 * bob_amplitude(speed) * bob_shape(body.cycle_phase, duty);
+            (hip_phys - target) * w
         } else {
             0.0
         };
@@ -389,7 +462,7 @@ impl FootLockSolver {
                     ty += 0.9 * self.foot_length;
                 }
                 let max_h = (reach * reach - dh.min(reach) * dh.min(reach)).sqrt();
-                need = need.max((leg.hip[1] + RUN_LIFT * w - bob - ty) - max_h);
+                need = need.max((leg.hip[1] - bob - ty) - max_h);
             }
         }
         let need = need.clamp(0.0, self.max_drop) * w;
@@ -399,9 +472,9 @@ impl FootLockSolver {
         let acc = omega * omega * (need - self.residual_drop) - 2.0 * omega * self.residual_drop_vel;
         self.residual_drop_vel += acc * dt;
         self.residual_drop = (self.residual_drop + self.residual_drop_vel * dt).max(0.0);
-        // While running the visible pelvis rides RUN_LIFT higher than the supported body, which
-        // holds itself a little low, so the legs can be nearly straight at touchdown and reach.
-        self.drop = (bob + self.residual_drop).min(self.max_drop + 0.02) - RUN_LIFT * w;
+        // (While running the visible pelvis rides RUN_LIFT higher than the supported body, which
+        // holds itself a little low, so the legs can be nearly straight at touchdown and reach.)
+        self.drop = (bob + self.residual_drop).min(self.max_drop + 0.02);
         self.pelvis_drop = self.drop;
 
         let mut out = [LegSolve {
@@ -502,9 +575,9 @@ mod tests {
 
     #[test]
     fn duty_factor_matches_runner_data() {
-        assert!((duty_factor(1.5) - 0.42).abs() < 0.01);
-        assert!((duty_factor(3.9) - 0.22).abs() < 0.01);
-        assert!((duty_factor(6.4) - 0.19).abs() < 0.01);
+        assert!((duty_factor(1.5) - 0.40).abs() < 0.01);
+        assert!((duty_factor(3.9) - 0.26).abs() < 0.01);
+        assert!((duty_factor(6.4) - 0.20).abs() < 0.01);
     }
 
     /// Runs the planner on a body moving at `speed` and returns the max planted-foot slip (m) and
@@ -525,9 +598,10 @@ mod tests {
                 ground_y: 0.0,
                 forward: [0.0, 0.0, -1.0],
             };
+            // The simulated hips run about 0.75 m up (the visible ones ride higher).
             let leg = |x: f32| LegInput {
-                hip: [x, 0.83, z],
-                knee: [x, 0.43, z - 0.05],
+                hip: [x, 0.75, z],
+                knee: [x, 0.38, z - 0.05],
                 ankle: [x, 0.0, z + 0.3],
                 thigh_len: 0.40,
                 shin_len: 0.45,

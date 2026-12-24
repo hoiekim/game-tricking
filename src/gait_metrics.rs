@@ -265,6 +265,8 @@ pub struct SimRecording {
     /// Rendered foot contact points (ball of the foot while planted, else ankle) after visual
     /// foot planting `[left, right]` per frame.
     pub visible_feet: Vec<[[f32; 3]; 2]>,
+    /// Whether the visual foot planner has each rendered foot planted `[left, right]` per frame.
+    pub visible_planted: Vec<[bool; 2]>,
 }
 
 /// Runs the ragdoll straight ahead on an empty floor with `move_dir = [0, move_mag]` and records
@@ -300,6 +302,7 @@ pub fn record_steady_run_in(
         gait_phase: Vec::new(),
         body_weight,
         visible_feet: Vec::new(),
+        visible_planted: Vec::new(),
     };
     for i in 0..total {
         let telem = world.step(DT, input);
@@ -328,6 +331,10 @@ pub fn record_steady_run_in(
         rec.visible_feet.push(match world.foot_lock.solves {
             [Some(l), Some(r)] => [l.contact, r.contact],
             _ => [telem.left_foot_pos, telem.right_foot_pos],
+        });
+        rec.visible_planted.push(match world.foot_lock.solves {
+            [Some(l), Some(r)] => [l.planted, r.planted],
+            _ => [false, false],
         });
     }
     rec
@@ -364,6 +371,30 @@ impl SimRecording {
             .zip(&self.visible_feet)
             .map(|(f, v)| GaitFrame { foot_pos: *v, ..*f })
             .collect()
+    }
+
+    /// Skate of the rendered feet while the visual planner has them planted: mean horizontal
+    /// speed (m/s) and share of planted frames faster than [`SKATE_SPEED`]. (The swinging foot
+    /// brushes past within [`CONTACT_HEIGHT`] of the floor, so height alone can't tell a planted
+    /// rendered foot from one swinging through.)
+    pub fn visible_planted_skate(&self) -> (f32, f32) {
+        const DT: f32 = 1.0 / 60.0;
+        let (mut sum, mut n, mut fast) = (0.0_f32, 0usize, 0usize);
+        for i in 1..self.visible_feet.len() {
+            for k in 0..2 {
+                if self.visible_planted[i][k] && self.visible_planted[i - 1][k] {
+                    let (a, b) = (self.visible_feet[i - 1][k], self.visible_feet[i][k]);
+                    let v = ((b[0] - a[0]).powi(2) + (b[2] - a[2]).powi(2)).sqrt() / DT;
+                    sum += v;
+                    n += 1;
+                    fast += (v > SKATE_SPEED) as usize;
+                }
+            }
+        }
+        if n == 0 {
+            return (0.0, 0.0);
+        }
+        (sum / n as f32, fast as f32 / n as f32)
     }
 
     /// Share of frames where each shin has a Rapier floor contact, averaged over both legs.

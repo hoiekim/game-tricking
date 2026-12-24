@@ -412,6 +412,8 @@ pub struct ParkourWorld {
     /// Seconds of uninterrupted plain grounded running (no jumps, tricks, landings). The mocap
     /// reference is a steady-state cycle, so it only fades in once a run has settled.
     pub steady_run_time: f32,
+    /// How long a run has been off the ground without a jump (a bounce in a hard cut) (s).
+    pub run_bounce_time: f32,
     /// Visual foot locking for the rendered legs (issue #1). Updated every `step`; changes
     /// nothing in the simulation.
     pub foot_lock: crate::foot_lock::FootLockSolver,
@@ -571,6 +573,7 @@ impl ParkourWorld {
                 .and_then(|csv| crate::mocap_reference::RunCycle::parse(csv).ok()),
             locomotion_tuning: LocomotionTuning::default(),
             steady_run_time: 0.0,
+            run_bounce_time: 0.0,
             foot_lock: crate::foot_lock::FootLockSolver::default(),
             foot_lock_enabled: true,
             posture_authority: crate::posture::PostureAuthority::default(),
@@ -1215,7 +1218,24 @@ impl ParkourWorld {
         let move_mag = (input.move_dir[0].powi(2) + input.move_dir[1].powi(2))
             .sqrt()
             .min(1.0);
-        let wants_run = telem.feet_grounded && move_mag > 0.08;
+        // A run that bounces briefly off the ground (a hard cut, a bump) keeps its stride, its
+        // gait clock and its run blend, so the legs don't drop out of the run for a moment.
+        let bouncing = !telem.feet_grounded
+            && move_mag > 0.08
+            && self.run_blend > 0.3
+            && self.gait_speed > SPRINT_TURN_FROM
+            && self.speed_vault_timer <= 0.0
+            && self.parkour_roll_timer <= 0.0
+            && self.landing_crouch < 0.05
+            && !input.push_off
+            && !telem.obstacle_vault_ready
+            && telem.pelvis_pos[1] - telem.ground_y < 1.1
+            && self.takeoff_drive.remaining <= 0.0
+            && !self.push.launched
+            && self.push.phase == PushPhase::Idle
+            && self.run_bounce_time < RUN_BOUNCE_MAX;
+        self.run_bounce_time = if telem.feet_grounded { 0.0 } else { self.run_bounce_time + dt };
+        let wants_run = (telem.feet_grounded || bouncing) && move_mag > 0.08;
 
         // Persistent smooth character heading (NO snap-back to -Z on key release!)
         if move_mag > 0.12 && telem.feet_grounded {
@@ -1231,7 +1251,13 @@ impl ParkourWorld {
             // moving sideways or backwards relative to its facing can square up at once.
             let fwd_now = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
             let v_fwd = (telem.pelvis_vel[0] * fwd_now.x + telem.pelvis_vel[2] * fwd_now.z).max(0.0);
-            let max_rate = turn_rate_limit(v_fwd);
+            // At speed the whole body's momentum has to be bent round, not just the part along
+            // the current facing: otherwise the facing races ahead of the travel direction (its
+            // forward share drops as it turns, which lets it turn faster still) and the legs
+            // whip round under a body still sliding the old way.
+            let sprint = ((self.gait_speed - SPRINT_TURN_FROM) / 2.0).clamp(0.0, 1.0);
+            let v_turn = v_fwd + (telem.speed_horiz.max(v_fwd) - v_fwd) * sprint;
+            let max_rate = turn_rate_limit(v_turn);
             // Turn no faster than lets the turn ease to a stop right at the new heading
             // (deceleration TURN_DECEL): a small change of direction or a thumbstick wobble
             // becomes a gentle turn, not a burst at the full turn rate.
@@ -1240,7 +1266,20 @@ impl ParkourWorld {
             // Ease into and out of the turn instead of snapping to full turn rate.
             let accel = TURN_ACCEL * dt;
             let rate = self.turn_rate + (wanted - self.turn_rate).clamp(-accel, accel);
-            let step_yaw = (rate * dt).clamp(-delta.abs(), delta.abs());
+            let mut step_yaw = (rate * dt).clamp(-delta.abs(), delta.abs());
+            // At speed the body faces along its curve: it leads the way it is travelling by no
+            // more than SPRINT_TURN_LEAD, so the feet keep stepping under it instead of
+            // crossing over to catch up with a body that has already turned.
+            if sprint > 0.0 && telem.speed_horiz > 1.5 {
+                let vel_yaw = (-telem.pelvis_vel[0]).atan2(-telem.pelvis_vel[2]);
+                let max_lead = SPRINT_TURN_LEAD + (std::f32::consts::PI - SPRINT_TURN_LEAD) * (1.0 - sprint);
+                let lead = wrap_pi(self.facing_yaw + step_yaw - vel_yaw);
+                if lead.abs() > max_lead {
+                    let excess = lead - lead.signum() * max_lead;
+                    // Never turn back against the turn; just hold until the path catches up.
+                    step_yaw = if step_yaw * (step_yaw - excess) < 0.0 { 0.0 } else { step_yaw - excess };
+                }
+            }
             self.facing_yaw = wrap_pi(self.facing_yaw + step_yaw);
             self.turn_rate = step_yaw / dt.max(1e-4);
             // Lean into the turn as much as the sideways acceleration calls for, built up over
@@ -1251,7 +1290,7 @@ impl ParkourWorld {
             let cut = cut * cut * (3.0 - 2.0 * cut);
             let share = 0.6 + 0.4 * cut;
             let bank_time = TURN_BANK_TIME + (0.12 - TURN_BANK_TIME) * cut;
-            let bank = (share * v_fwd * self.turn_rate / 9.81).atan().clamp(-TURN_MAX_BANK, TURN_MAX_BANK);
+            let bank = (share * v_turn * self.turn_rate / 9.81).atan().clamp(-TURN_MAX_BANK, TURN_MAX_BANK);
             self.turn_lean += (bank - self.turn_lean) * (1.0 - (-dt / bank_time).exp());
         } else {
             self.turn_rate *= (-dt * 10.0).exp();
@@ -1748,6 +1787,13 @@ impl ParkourWorld {
             // heading-aligned drive takes over as speed builds.
             let mut desired_vel = if cmd_speed > 1e-3 {
                 let align = (cmd.dot(&heading_fwd) / cmd_speed).max(0.0);
+                // A sprinter steers round a curve rather than braking to turn: speed drops only
+                // somewhat (to 75% for a quarter turn, half for a U-turn) while the heading
+                // bends, and the curve tightens as the speed comes off.
+                let sprint = ((self.gait_speed - SPRINT_TURN_FROM) / 2.0).clamp(0.0, 1.0);
+                let cos_d = cmd.dot(&heading_fwd) / cmd_speed;
+                let curve = 1.0 - 0.25 * (1.0 - cos_d);
+                let align = align + (curve - align) * sprint;
                 let along = heading_fwd * (cmd_speed * align);
                 let k = ((telem.speed_horiz - 0.5) / 2.5).clamp(0.0, 1.0);
                 cmd * (1.0 - k) + along * k
@@ -3094,6 +3140,13 @@ impl ParkourWorld {
     }
 }
 
+/// Most a sprinting body faces ahead of the way it is travelling while it steers (rad).
+pub const SPRINT_TURN_LEAD: f32 = 0.30;
+/// Longest bounce off the ground (s) that a run carries through as part of its stride.
+pub const RUN_BOUNCE_MAX: f32 = 0.3;
+/// Running speed (m/s) above which turns become curves bent at the turn's sideways
+/// acceleration (fully so 2 m/s faster), instead of slowing down to turn the facing.
+pub const SPRINT_TURN_FROM: f32 = 3.0;
 /// Sideways acceleration a runner holds through a turn (m/s^2, about 0.7 g).
 pub const TURN_LATERAL_ACCEL: f32 = 7.0;
 /// Fastest on-the-spot pivot (rad/s).
@@ -3131,7 +3184,7 @@ pub const SHOULDER_LEAD: f32 = 1.4;
 /// targets a little, so without this each foot would be furthest forward before the opposite
 /// hand peaked. Measured on the visible character.
 pub fn visible_leg_delay(v: f32) -> f32 {
-    const PTS: [(f32, f32); 4] = [(1.36, 0.32), (2.24, 0.35), (3.74, 0.32), (5.84, 0.30)];
+    const PTS: [(f32, f32); 4] = [(1.36, 0.12), (2.24, 0.16), (3.74, 0.17), (5.84, 0.09)];
     if v <= PTS[0].0 {
         return PTS[0].1 * (v / PTS[0].0).clamp(0.0, 1.0);
     }
