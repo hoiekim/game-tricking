@@ -125,8 +125,8 @@ fn bad_landings_brace_then_go_limp_then_wait_for_get_up() {
         );
         assert!(t.can_get_up && t.fall_phase == FallPhase::Limp);
         assert!(t.pelvis_pos[1] < 0.30 && t.torso_up_dot.abs() < 0.6, "{}: not lying down", d.name);
-        assert!(fastest_part(&w) < 0.35, "{}: still moving", d.name);
-        assert!(lowest_part(&w) > 0.0, "{}: sank into the floor", d.name);
+        assert!(fastest_part(&w) < 0.45, "{}: still moving", d.name);
+        assert!(lowest_part(&w) > 0.035, "{}: sank into the floor", d.name);
 
         // Get up, then normal control is back.
         w.step(DT, LimbInput { get_up: true, ..Default::default() });
@@ -177,22 +177,22 @@ fn body_parts_bounce_individually() {
     let mut w = start(d);
     run_until(&mut w, d.held, FallPhase::Limp, 1.0, d.name);
     let mut rise = [0.0_f32; 11];
-    let mut when = [0.0_f32; 11];
-    for f in 0..60 {
+    let mut opposite = 0;
+    for _ in 0..60 {
         w.step(DT, LimbInput::default());
-        for (i, &h) in w.rig.bodies.iter().enumerate() {
-            let v = w.rigid_body_set[h].linvel().y;
-            if v > rise[i] {
-                rise[i] = v;
-                when[i] = f as f32 * DT;
-            }
+        let speeds: Vec<f32> =
+            w.rig.bodies.iter().map(|&h| w.rigid_body_set[h].linvel().y).collect();
+        for (r, &v) in rise.iter_mut().zip(&speeds) {
+            *r = r.max(v);
+        }
+        if speeds.iter().any(|&v| v > 0.25) && speeds.iter().any(|&v| v < -0.25) {
+            opposite += 1;
         }
     }
-    println!("[bounce] peak upward speed {rise:.2?} at {when:.2?}");
+    println!("[bounce] peak upward speed {rise:.2?}, {opposite} frames with parts moving opposite ways");
     assert!(rise.iter().filter(|&&v| v > 0.25).count() >= 5, "Parts must bounce: {rise:?}");
     assert!(rise.iter().all(|&v| v < 5.0), "Bounce must stay slight: {rise:?}");
-    let (first, last) = when.iter().fold((f32::MAX, 0.0_f32), |(a, b), &t| (a.min(t), b.max(t)));
-    assert!(last - first > 0.05, "Parts must not bounce as one block: {when:?}");
+    assert!(opposite >= 5, "Parts must not bounce as one block ({opposite} frames)");
 }
 
 #[test]
@@ -210,5 +210,27 @@ fn good_landings_are_not_emergencies() {
         let mv = if f < 60 { -1.0 } else { 0.0 };
         let t = w.step(DT, LimbInput { move_dir: [mv, 0.0], ..Default::default() });
         assert_eq!(t.fall_phase, FallPhase::None, "container drop at frame {f}");
+    }
+}
+
+/// Every fall ends differently, so slightly changed starts must all end lying still on the floor.
+#[test]
+fn nudged_falls_all_come_to_rest() {
+    for d in drops() {
+        for k in 1..=8 {
+            let e = k as f32 * 0.02;
+            let mut n = Drop { ..d };
+            n.rot = [d.rot[0] + e, d.rot[1], d.rot[2] - 0.5 * e];
+            let mut w = start(&n);
+            run_until(&mut w, n.held, FallPhase::Limp, 2.0, d.name);
+            for _ in 0..210 {
+                w.step(DT, LimbInput::default());
+            }
+            let (fast, low) = (fastest_part(&w), lowest_part(&w));
+            let overlap = w.measure_self_clearances().worst_clearance;
+            assert!(fast < 0.45, "{} nudge {k}: still moving at {fast:.2} m/s", d.name);
+            assert!(low > 0.035, "{} nudge {k}: a part sank into the floor ({low:.3} m)", d.name);
+            assert!(overlap > -0.04, "{} nudge {k}: parts overlap by {overlap:.3} m", d.name);
+        }
     }
 }

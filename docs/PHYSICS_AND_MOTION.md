@@ -115,7 +115,7 @@ Once feet and hands leave support:
 
 - **Emergency**: each substep forecasts the landing on a ballistic path, with the body's rotation carried on at its current rate. A landing that is close and tipped over, or faster than 10.6 m/s, starts `Bracing`. A hard landing that ends on the trunk is a fall too, even if nothing saw it coming. A tuck that is held or still opening gets less warning, because opening it can still bring the feet round.
 - **Bracing**: the reaction is `CancelFlip`, `Stall` or `Reach`, and all of them end with the arms thrown at the floor. Only joint motors act, so angular momentum stays the same and the instinct often makes the landing worse. Feet down and upright still counts as a save.
-- **Limp**: muscle tone fades within about 0.1 s and body parts get a bouncy surface. Ball joints use soft motor stops that act on parent and child alike instead of the hard limits, so the body can lie still. Damping rises after 0.5 s. `can_get_up` turns on 1 to 2 s after the impact, later for a harder one.
+- **Limp**: muscle tone fades within about 0.1 s and body parts get a bouncy surface. Joint stops and contact between body parts run inside the solver instead of the hard limits and clearance pass, which move parts by hand and would push them into the floor. Damping rises after 0.5 s. `can_get_up` turns on 1 to 2 s after the impact, later for a harder one.
 - **Getting up**: keyframed joint targets with an upright assist, about 1.5 s.
 
 ## 6. Head-Centered Camera, Inversion Toggle & Camera-Relative Steering

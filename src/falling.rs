@@ -59,7 +59,7 @@ const NOTICE_TIME_HIGH: f32 = 0.60;
 /// Vertical touchdown speed (m/s) that legs can't absorb, even in an upright landing.
 pub const TOO_FAST_TO_LAND: f32 = 10.6;
 /// The trunk must be at least this upright (dot with +Y) at touchdown to be landable.
-const LANDABLE_UP: f32 = 0.25;
+const LANDABLE_UP: f32 = 0.45;
 /// Touching down slower than this (m/s) is no emergency at any angle.
 const HARMLESS_SPEED: f32 = 4.0;
 /// How long the first reaction lasts before the arms reach (s).
@@ -463,6 +463,7 @@ impl ParkourWorld {
     fn hit_the_ground(&mut self) {
         self.step_landed_speed = self.step_landed_speed.max(self.fall.impact_speed);
         self.begin_fall_phase(FallPhase::Limp);
+        self.set_limp_contacts(true);
         // The floor has no bounce of its own, and contacts use the average of both.
         self.set_body_surface(0.80, 0.75);
     }
@@ -472,6 +473,7 @@ impl ParkourWorld {
         let pelvis = *self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
         let torso = *self.rigid_body_set[self.part_handle(BodyPart::Torso)].position();
         self.begin_fall_phase(FallPhase::GettingUp);
+        self.set_limp_contacts(false);
         self.set_body_surface(0.0, 1.1);
         self.fall.start_pelvis = pelvis.rotation;
         self.fall.start_torso = torso.rotation;
@@ -494,6 +496,48 @@ impl ParkourWorld {
         self.prev_feet_grounded = true;
         self.air_momentum_latched = false;
         self.foot_push_cooldown = 0.25;
+    }
+
+    /// A limp body gets its hinge stops and its self-collision from the solver, which moves both
+    /// sides and respects the floor.
+    fn set_limp_contacts(&mut self, limp: bool) {
+        let (elbow, knee) = (self.joint_limits.elbow_x, self.joint_limits.knee_x);
+        let j = &self.rig.joints;
+        for (jh, limits) in
+            [(j.l_elbow, elbow), (j.r_elbow, elbow), (j.l_knee, knee), (j.r_knee, knee)]
+        {
+            if let Some(j) = self.impulse_joint_set.get_mut(jh) {
+                if limp {
+                    j.data.set_limits(JointAxis::AngX, limits);
+                } else {
+                    j.data.limit_axes.remove(JointAxesMask::ANG_X);
+                }
+            }
+        }
+        for jh in [j.neck, j.l_knee, j.r_knee] {
+            if let Some(j) = self.impulse_joint_set.get_mut(jh) {
+                j.data.set_contacts_enabled(!limp);
+            }
+        }
+        // Upper arms and pelvis overlap their neighbours by design, so they stay out of this.
+        for part in [
+            BodyPart::Torso,
+            BodyPart::Head,
+            BodyPart::LeftForearm,
+            BodyPart::RightForearm,
+            BodyPart::LeftThigh,
+            BodyPart::RightThigh,
+            BodyPart::LeftShin,
+            BodyPart::RightShin,
+        ] {
+            if let Some(col) = self.collider_set.get_mut(self.rig.colliders[part as usize]) {
+                let limb = if limp { Group::GROUP_3 } else { Group::empty() };
+                col.set_collision_groups(InteractionGroups::new(
+                    Group::GROUP_1 | limb,
+                    Group::ALL ^ Group::GROUP_1,
+                ));
+            }
+        }
     }
 
     fn set_body_surface(&mut self, restitution: f32, friction: f32) {
@@ -533,7 +577,9 @@ impl ParkourWorld {
             FallPhase::GettingUp => self.apply_getting_up(telem),
             FallPhase::None => {}
         }
-        self.apply_self_collision_repulsion();
+        if self.fall.phase != FallPhase::Limp {
+            self.apply_self_collision_repulsion();
+        }
     }
 
     fn apply_bracing(&mut self) {
@@ -609,8 +655,8 @@ impl ParkourWorld {
             &Tone {
                 trunk: [mix(26.0, 700.0, body), mix(7.0, 55.0, body)],
                 neck: [mix(60.0, 700.0, body), mix(11.0, 52.0, body)],
-                arms: [mix(9.0, 900.0, arms), mix(4.0, 60.0, arms)],
-                legs: [mix(9.0, 500.0, body), mix(4.0, 46.0, body)],
+                arms: [mix(1.0, 900.0, arms), mix(1.0, 60.0, arms)],
+                legs: [mix(1.0, 500.0, body), mix(1.0, 46.0, body)],
             },
         );
         self.push_off_joint_stops();
@@ -637,12 +683,18 @@ impl ParkourWorld {
     fn push_off_joint_stops(&mut self) {
         const MARGIN: f32 = 0.10;
         let l = self.joint_limits;
+        // Relaxed hips fall open and turn out farther than trained ones move by themselves.
+        // Without that a leg lying at its limit would hold itself up in the air.
+        let loose = |lim: [f32; 2], extra: f32| {
+            if lim[1] > -lim[0] { [lim[0], lim[1] + extra] } else { [lim[0] - extra, lim[1]] }
+        };
+        let turn = |lim: [f32; 2]| [lim[0] - 0.45, lim[1] + 0.45];
         let j = &self.rig.joints;
         let joints = [
             (j.spine, BodyPart::Pelvis, BodyPart::Torso, [l.spine_x, l.spine_y, l.spine_z]),
             (j.neck, BodyPart::Torso, BodyPart::Head, [l.neck_x, l.neck_y, l.neck_z]),
-            (j.l_hip, BodyPart::Pelvis, BodyPart::LeftThigh, [l.l_hip_x, l.l_hip_y, l.l_hip_z]),
-            (j.r_hip, BodyPart::Pelvis, BodyPart::RightThigh, [l.r_hip_x, l.r_hip_y, l.r_hip_z]),
+            (j.l_hip, BodyPart::Pelvis, BodyPart::LeftThigh, [l.l_hip_x, turn(l.l_hip_y), loose(l.l_hip_z, 0.45)]),
+            (j.r_hip, BodyPart::Pelvis, BodyPart::RightThigh, [l.r_hip_x, turn(l.r_hip_y), loose(l.r_hip_z, 0.45)]),
         ];
         for (joint, parent, child, lim) in joints {
             let rp = self.rigid_body_set[self.part_handle(parent)].position().rotation;
@@ -668,7 +720,7 @@ impl ParkourWorld {
         ] {
             let rot = self.rigid_body_set[self.part_handle(arm)].position().rotation;
             let dir = torso_inv * (rot * -Vector::y());
-            let inner = vector![out * (dir.x * out).max(-0.45), dir.y, dir.z.min(0.60)];
+            let inner = vector![out * (dir.x * out).max(-0.65), dir.y, dir.z.min(0.75)];
             if (inner - dir).norm() > 1e-3 {
                 if let Some(q) = Rotation::rotation_between(&dir, &inner) {
                     self.set_rotation_motor(joint, q.scaled_axis(), [420.0, 38.0]);

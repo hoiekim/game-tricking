@@ -117,7 +117,7 @@ All tests run automatically on every push and pull request via [`.github/workflo
 | `tests/pilot_launch_criteria_tests.rs` | 5 | Ramp big-air, steel rail vault, container climb, expanded tricks, organic XP/combo/grading, safety roll |
 | `tests/motion_naturalness_audit.rs` | 4 | 60 Hz LDJ smoothness, sprint knee-fold phase lag, full-speed Speed Vault, compact 360° Parkour Roll, trick landing silhouettes |
 | `tests/trick_playtests.rs` | 4 | Running non-slow-mo baseline, XP slow-mo scaling, Corkscrew playtest, Cart-Full playtest |
-| `tests/falling_tests.rs` | 4 | Bad landings brace, go limp, lie still and wait for get up; opening a flip keeps its momentum; parts bounce individually; good landings aren't falls |
+| `tests/falling_tests.rs` | 5 | Bad landings brace, go limp, lie still and wait for get up; opening a flip keeps its momentum; parts bounce individually; good landings aren't falls |
 | `tests/user_feedback_tests.rs` | 4 | 3-second `ARMS UP` stability & clearance, camera-relative `WASD`, head-turn pan & inversion orientation, natural hip-driven walk |
 
 ## Credits

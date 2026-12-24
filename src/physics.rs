@@ -2237,6 +2237,11 @@ impl ParkourWorld {
     /// range-of-motion bounds (`AnatomicalJointLimits`), preserving welded joint anchors and
     /// damping outward angular velocity whenever a hard anatomical stop is reached.
     fn enforce_anatomical_joint_limits(&mut self) {
+        // Moving parts by hand would push a limp body into the floor it lies on. It has joint stops
+        // of its own (`push_off_joint_stops` in falling.rs).
+        if self.fall.phase == crate::falling::FallPhase::Limp {
+            return;
+        }
         // First clear any non-adjacent limb self-penetration by pivoting arms at 3-DOF shoulders
         // and legs at 3-DOF hips, then strictly project all 10 joints into human anatomical ROM!
         self.project_self_collision_clearances();
@@ -2343,19 +2348,7 @@ impl ParkourWorld {
             ),
         ];
 
-        let limp = self.fall.phase == crate::falling::FallPhase::Limp;
         for (p_part, p_anchor, c_part, c_anchor, lx, ly, lz) in constraints {
-            // Limp ball joints have their own stops (`push_off_joint_stops` in falling.rs).
-            let hinge = matches!(
-                c_part,
-                BodyPart::LeftForearm
-                    | BodyPart::RightForearm
-                    | BodyPart::LeftShin
-                    | BodyPart::RightShin
-            );
-            if limp && !hinge {
-                continue;
-            }
             let p_iso = *self.rigid_body_set[self.part_handle(p_part)].position();
             let p_angvel = *self.rigid_body_set[self.part_handle(p_part)].angvel();
             let c_h = self.part_handle(c_part);
