@@ -98,6 +98,12 @@ cargo test --test motion_naturalness_audit -- --nocapture
 3. `test_corkscrew_playtest` — End-to-end Corkscrew playtest.
 4. `test_cart_full_playtest` — End-to-end Cart-Full playtest with Hand-Plant Slow-Mo entry.
 
+### `tests/chase_camera_tests.rs` (11 tests)
+The real character on an open floor with the camera's yaw simulated at 60 Hz: the camera ends up within a few degrees of behind after a side input either way (held, tapped, from a standstill and from a sprint); held side inputs of any strength never swing the camera back, spin it or make the curve waver for 12 s; a held side key goes all the way round; small steers and stick wobble stay small; running towards the camera, dragging the mouse, turning the head, tricks and falls each leave the camera as described in `PHYSICS_AND_MOTION.md`.
+
+### `tests/inversion_camera_tests.rs` (4 tests)
+The `INV CAM` roll through the moves of `INVERSION_CASES`: one full turn per inversion, all one way round, never faster than 460°/s; over and back once for a wobbly handstand; still while the body is only level. `--capture-demo-video DIR --inversion-review [CASE,...]` films the same moves from the player's camera and prints its roll.
+
 ### `tests/user_feedback_tests.rs` (4 tests)
 1. `test_arms_up_hold_stable_no_jumping_no_self_collision` — 3-second (180-frame) continuous `ARMS UP` hold verifying `>115°` elevation, `<2.5°/frame` settled step, `<5°` peak-to-peak drift, and strictly positive self-collision clearance.
 2. `test_camera_relative_movement_all_headings` — Unit + end-to-end physics verification of `camera_relative_move_dir` across `-Z`, `+X`, `-X`, `+Z`, and pitched camera directions.

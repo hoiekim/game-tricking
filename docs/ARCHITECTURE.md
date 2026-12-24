@@ -21,6 +21,8 @@ game-tricking/
 │   ├── environment.rs         # Sunlit graffiti warehouse geometry, volumetric sunbeams, dust motes
 │   ├── shaders.rs             # Custom PainterlyMaterial WGSL extension (rim light + shadow tint)
 │   ├── hud.rs                 # Clean HUD (XP/Rank, Score/Combo, INV CAM toggle, Trickbook, Telemetry)
+│   ├── chase_camera.rs        # Camera swinging behind the character, heading a held control steers
+│   ├── inversion_camera.rs    # INV CAM: when the camera turns upside down with the body, and which way round
 │   ├── touch_controls.rs      # Virtual thumbstick, multi-touch limb pads, quick bar, camera-relative math
 │   └── demo_scripts.rs        # Deterministic raw-LimbInput sequences (RunOnly, Corkscrew, CartFull)
 ├── assets/
@@ -52,9 +54,9 @@ game-tricking/
 1. `setup_rigged_character_system` — Binds the 21 glTF bone entities once the scene loads and upgrades character primitives with PBR normal + metallic-roughness maps.
 2. `animate_dust_motes_system` — Drifts sunlit dust motes smoothly inside the warehouse sunbeams.
 3. `update_touch_controls_system` — Performs physical-pixel hit-testing on the virtual thumbstick, multi-touch limb pads, and quick-action bar (`INV CAM` highlights when `HudState::follow_inversion` is active).
-4. `simulation_and_input_system` — Processes hotkeys (`[H]`, `[F3]`, `[C]`, `[V]`, `[M]`, `[F1/F2]`, `[R]`, `[[ / ]]`) and clicks on `InversionCamToggleBtn`; transforms interactive keyboard/touch movement through `camera_relative_move_dir(raw.move_dir, *cam_tf.forward())`; steps `ParkourWorld::step(sim_dt, input)` where `sim_dt = real_dt * detector.time_scale`; updates `TrickDetector`; triggers Web Audio cues on `wasm32`.
+4. `simulation_and_input_system` — Processes hotkeys (`[H]`, `[F3]`, `[C]`, `[V]`, `[M]`, `[F1/F2]`, `[R]`, `[[ / ]]`) and clicks on `InversionCamToggleBtn`; transforms interactive keyboard/touch movement through `ChaseCamera::steer` (relative to `cam_tf.forward()`); steps `ParkourWorld::step(sim_dt, input)` where `sim_dt = real_dt * detector.time_scale`; updates `TrickDetector`; triggers Web Audio cues on `wasm32`.
 5. `sync_visuals_and_hud_system` — Maps the 11 Rapier rigid bodies onto the 21 glTF character bones (`sync_character_visuals`), updates contact shadows and kinetic VFX trails, and refreshes HUD widgets.
-6. `camera_follow_system` — Updates the head-centered orbit camera, head-turn pan, dynamic FOV, landing cushion dip, and optional in-plane inversion-following roll.
+6. `camera_follow_system` — Updates the head-centered orbit camera, its swing behind the character (`ChaseCamera::follow`), head-turn pan, dynamic FOV, landing cushion dip, and optional in-plane inversion-following roll.
 7. `capture_demo_driver_system` — Deterministic headless screenshot/filmstrip/video capture state machine (no-op during interactive play).
 
 ---
