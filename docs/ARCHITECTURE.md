@@ -22,6 +22,7 @@ game-tricking/
 │   ├── shaders.rs             # Custom PainterlyMaterial WGSL extension (rim light + shadow tint)
 │   ├── hud.rs                 # Clean HUD (XP/Rank, Score/Combo, INV CAM toggle, Trickbook, Telemetry)
 │   ├── chase_camera.rs        # Camera swinging behind the character, heading a held control steers
+│   ├── camera_room.rs         # Camera kept out of walls and obstacles, with the character in view
 │   ├── inversion_camera.rs    # INV CAM: when the camera turns upside down with the body, and which way round
 │   ├── touch_controls.rs      # Virtual thumbstick, multi-touch limb pads, quick bar, camera-relative math
 │   └── demo_scripts.rs        # Deterministic raw-LimbInput sequences (RunOnly, Corkscrew, CartFull)

@@ -16,8 +16,9 @@ use game_tricking::{
         update_motion_trails, CharacterSkeletonRig, ContactShadow, MotionTrailOrb, TrailAssets,
         VfxParticle,
     },
+    camera_room::{CameraRoom, CAMERA_PRESETS},
     chase_camera::{ChaseCamera, Motion, PAN_PER_NECK},
-    demo_scripts::{DemoSequence, INVERSION_CASES, PUSH_CASES},
+    demo_scripts::{DemoSequence, INVERSION_CASES, PushScript, RoomCase, PUSH_CASES, ROOM_CASES},
     environment::{animate_dust_motes_system, spawn_warehouse_environment},
     falling::FallPhase,
     hud::{spawn_hud, update_hud, HudQueries, HudState, InversionCamToggleBtn},
@@ -85,6 +86,10 @@ struct CameraRigState {
     chase: ChaseCamera,
     /// `--fixed-camera`: the camera only moves by hand, as it used to (for before/after videos).
     fixed: bool,
+    /// Keeps the camera out of walls and obstacles.
+    room: CameraRoom,
+    /// `--through-walls`: it goes through them, as it used to (for before/after videos).
+    through_walls: bool,
 }
 
 impl Default for CameraRigState {
@@ -102,6 +107,8 @@ impl Default for CameraRigState {
             impact_dip: 0.0,
             chase: ChaseCamera::default(),
             fixed: false,
+            room: CameraRoom::default(),
+            through_walls: false,
         }
     }
 }
@@ -138,6 +145,9 @@ struct CaptureDemoConfig {
     /// `--inversion-review [CASE,CASE...]` (with `--capture-demo-video`): `INVERSION_CASES` from the
     /// player's own camera with inversion following on, 30 frames per second of play.
     inversion_review: Option<Vec<usize>>,
+    /// `--obstacles [CASE,CASE...]` (with `--capture-steer-video`): `ROOM_CASES`, near walls and
+    /// containers.
+    obstacles: Option<Vec<usize>>,
     mode: CaptureMode,
     stage: usize,
     stage_frames: u32,
@@ -247,6 +257,7 @@ fn main() {
         })
         .insert_resource(CameraRigState {
             fixed: std::env::args().any(|a| a == "--fixed-camera"),
+            through_walls: std::env::args().any(|a| a == "--through-walls" || a == "--fixed-camera"),
             ..default()
         })
         .insert_resource(CaptureDemoConfig {
@@ -254,6 +265,7 @@ fn main() {
             mode: capture_mode,
             no_foot_lock: std::env::args().any(|a| a == "--no-foot-lock"),
             gait_review: std::env::args().any(|a| a == "--gait-review"),
+            obstacles: named_cases("--obstacles", &ROOM_CASES.map(|c| c.name)),
             push_review: named_cases("--push-review", &PUSH_CASES.map(|c| c.0)),
             inversion_review: named_cases("--inversion-review", &INVERSION_CASES.map(|c| c.name))
                 .filter(|_| capture_mode == CaptureMode::DemoVideo),
@@ -831,12 +843,7 @@ fn camera_follow_system(
     // Head pivot (with floor clearance so handstands/rolls never push pivot below the concrete)
     let head_pivot = Vec3::new(head_pos.x, head_pos.y.max(0.42), head_pos.z);
 
-    // Camera presets around the head: 0 = Close Parkour Chase, 1 = Low Hero Skate-Style, 2 = Wide Arena
-    let (base_dist, pitch_bias, height_bias) = match rig.preset {
-        1 => (2.85, -0.06, 0.14),
-        2 => (6.6, 0.22, 1.75),
-        _ => (3.45, 0.02, 0.32),
-    };
+    let (base_dist, pitch_bias, height_bias) = CAMERA_PRESETS[rig.preset % CAMERA_PRESETS.len()];
 
     // Slight dramatic pull-in during mid-trick slow-motion
     let slowmo_t = if sim.detector.is_mid_trick() {
@@ -868,27 +875,33 @@ fn camera_follow_system(
     // Look directly around the head with subtle velocity lead
     let vel = Vec3::from_array(sim.telemetry.pelvis_vel);
     let look_ahead = Vec3::new(vel.x * 0.18, (vel.y * 0.08).clamp(-0.18, 0.35), vel.z * 0.18);
-    let desired_look = head_pivot + Vec3::new(0.0, -0.08 - rig.impact_dip * 0.35, 0.0) + look_ahead;
-
-    let mut target_pos = head_pivot + orbit_offset;
-    target_pos.x = target_pos.x.clamp(-9.2, 9.2);
-    target_pos.y = target_pos.y.clamp(0.68, 9.2);
-    target_pos.z = target_pos.z.clamp(-19.4, 5.9);
+    let mut desired_look = head_pivot + Vec3::new(0.0, -0.08 - rig.impact_dip * 0.35, 0.0) + look_ahead;
 
     let snap_demo_clip = if is_review {
         capture.clip_frame < 2
     } else {
         (is_demo_video && matches!(capture.stage, 0 | 1 | 70 | 71 | 144 | 145))
-            || (is_steer_video && steer_clip(capture.stage).1 <= 1)
+            || (is_steer_video && steer_clip(capture.stage, capture.obstacles.as_deref()).1 <= 1)
     };
+    let follow_alpha = if snap_demo_clip { 1.0 } else { (1.0 - (-dt * 8.5).exp()).clamp(0.05, 0.40) };
+    if rig.through_walls {
+        let mut target_pos = head_pivot + orbit_offset;
+        target_pos.x = target_pos.x.clamp(-9.2, 9.2);
+        target_pos.y = target_pos.y.clamp(0.68, 9.2);
+        target_pos.z = target_pos.z.clamp(-19.4, 5.9);
+        cam.translation = cam.translation.lerp(target_pos, follow_alpha);
+    } else {
+        let pelvis = Vec3::from_array(sim.telemetry.pelvis_pos);
+        let (at, ahead) =
+            rig.room.place(&sim.world, head_pivot, pelvis, orbit_offset, cam.translation, follow_alpha, dt);
+        cam.translation = at;
+        desired_look += ahead;
+    }
     if snap_demo_clip {
-        cam.translation = target_pos;
         rig.current_look = desired_look;
         rig.current_roll = 0.0;
         rig.inversion.reset();
     } else {
-        let follow_alpha = (1.0 - (-dt * 8.5).exp()).clamp(0.05, 0.40);
-        cam.translation = cam.translation.lerp(target_pos, follow_alpha);
         rig.current_look = rig
             .current_look
             .lerp(desired_look, (1.0 - (-dt * 12.5).exp()).clamp(0.06, 0.50));
@@ -1050,25 +1063,42 @@ const PUSH_REVIEW_FRAMES: usize = 84;
 
 /// Frame rate of `--capture-steer-video`: the game's 60 Hz step, every second picture kept.
 const STEER_FPS: f32 = 30.0;
-/// Clips of `--capture-steer-video`: name, start on the warehouse floor, seconds, and the
-/// `[right, forward]` control the player holds at time `t`.
-type SteerClip = (&'static str, [f32; 2], f32, fn(f32) -> [f32; 2]);
-const STEER_CLIPS: [SteerClip; 4] = [
+/// Clips of `--capture-steer-video`. The script's `move_dir` is the `[right, forward]` control the
+/// player holds. With `--obstacles` the clips are `ROOM_CASES` instead.
+const STEER_CLIPS: [RoomCase; 4] = [
     // Keyboard: run forward, hold D, let go of it and run on forward.
-    ("side_right", [-2.5, 1.5], 4.0, |t| if (1.0..2.6).contains(&t) { [1.0, 0.0] } else { [0.0, 1.0] }),
+    steer_case("side_right", [-2.5, 1.5], 4.0, |t| {
+        steer(if (1.0..2.6).contains(&t) { [1.0, 0.0] } else { [0.0, 1.0] })
+    }),
     // The same to the left.
-    ("side_left", [2.5, 4.5], 4.0, |t| if (1.0..2.6).contains(&t) { [-1.0, 0.0] } else { [0.0, 1.0] }),
+    steer_case("side_left", [2.5, 4.5], 4.0, |t| {
+        steer(if (1.0..2.6).contains(&t) { [-1.0, 0.0] } else { [0.0, 1.0] })
+    }),
     // Thumbstick held part way to the left until the run has gone all the way round.
-    ("full_turn", [2.0, -1.2], 10.5, |_| [-0.4, 0.0]),
+    steer_case("full_turn", [2.0, -1.2], 10.5, |_| steer([-0.4, 0.0])),
     // Sprint, then forward and left together.
-    ("sprint_curve", [2.5, 4.0], 4.0, |t| if t < 0.8 { [0.0, 1.0] } else { [-0.707, 0.707] }),
+    steer_case("sprint_curve", [2.5, 4.0], 4.0, |t| {
+        steer(if t < 0.8 { [0.0, 1.0] } else { [-0.707, 0.707] })
+    }),
 ];
 
+const fn steer_case(name: &'static str, start: [f32; 2], seconds: f32, script: PushScript) -> RoomCase {
+    RoomCase { name, start, seconds, preset: 0, tilt: 0.06, script }
+}
+
+fn steer(move_dir: [f32; 2]) -> LimbInput {
+    LimbInput { move_dir, ..Default::default() }
+}
+
 /// The clip and the frame in it that picture number `stage` belongs to.
-fn steer_clip(stage: usize) -> (Option<&'static SteerClip>, usize) {
+fn steer_clip(stage: usize, obstacles: Option<&[usize]>) -> (Option<&'static RoomCase>, usize) {
+    let clips: Vec<&'static RoomCase> = match obstacles {
+        Some(cases) => cases.iter().map(|&i| &ROOM_CASES[i]).collect(),
+        None => STEER_CLIPS.iter().collect(),
+    };
     let mut left = stage;
-    for clip in &STEER_CLIPS {
-        let frames = (clip.2 * STEER_FPS) as usize;
+    for clip in clips {
+        let frames = (clip.seconds * STEER_FPS) as usize;
         if left < frames {
             return (Some(clip), left);
         }
@@ -1144,7 +1174,7 @@ fn capture_demo_driver_system(
     }
 
     if cap.mode == CaptureMode::SteerVideo {
-        let (Some(&(name, start, _, control)), frame) = steer_clip(cap.stage) else {
+        let (Some(case), frame) = steer_clip(cap.stage, cap.obstacles.as_deref()) else {
             cap.stage_frames += 1;
             if cap.stage_frames > 12 {
                 exit.send(AppExit::Success);
@@ -1152,23 +1182,34 @@ fn capture_demo_driver_system(
             return;
         };
         if frame == 0 {
-            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(start[0], 0.94, start[1]));
+            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(case.start[0], 0.94, case.start[1]));
             sim.detector = TrickDetector::new(55.0);
             sim.active_demo = None;
             sim.telemetry = sim.world.compute_telemetry();
-            *cam_rig = CameraRigState { orbit_yaw: 0.0, fixed: cam_rig.fixed, ..default() };
+            *cam_rig = CameraRigState {
+                preset: case.preset,
+                orbit_yaw: 0.0,
+                orbit_pitch: case.tilt,
+                fixed: cam_rig.fixed,
+                through_walls: cam_rig.through_walls,
+                ..default()
+            };
         }
         let cam_fwd = cam_q.get_single().map_or(Vec3::NEG_Z, |tf| if frame == 0 { Vec3::NEG_Z } else { *tf.forward() });
         for i in 0..2 {
-            let raw = control((frame as f32 + 0.5 * i as f32) / STEER_FPS);
-            let move_dir = steer_with_camera(&mut cam_rig, &sim, raw, cam_fwd, 0.5 / STEER_FPS);
-            let input = LimbInput { move_dir, ..Default::default() };
-            sim.telemetry = sim.world.step(0.5 / STEER_FPS, input);
+            let raw = (case.script)((frame as f32 + 0.5 * i as f32) / STEER_FPS);
+            let dt = 0.5 / STEER_FPS;
+            let move_dir = steer_with_camera(&mut cam_rig, &sim, raw.move_dir, cam_fwd, dt);
+            let input = LimbInput { move_dir, ..raw };
+            // At full speed throughout: no slow motion, so both videos keep in step.
+            sim.telemetry = sim.world.step(dt, input);
+            let telem = sim.telemetry.clone();
+            sim.detector.update(dt, dt, &telem, &input);
             sim.last_input = input;
         }
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(dir.join(format!("{name}_{frame:04}.png"))));
+            .observe(save_to_disk(dir.join(format!("{}_{frame:04}.png", case.name))));
         cap.stage += 1;
         cap.stage_frames = 0;
         return;
