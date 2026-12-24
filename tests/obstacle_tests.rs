@@ -1,0 +1,406 @@
+//! Running into things: every kind of outcome of the named runs in `obstacle_cases`.
+
+use game_tricking::{
+    character::RigBone,
+    falling::FallPhase,
+    obstacle_cases::{ObstacleCase, Pace, COURSES, DT},
+    physics::{BodyPart, LimbInput, ParkourWorld},
+    walls::{AtWall, SQUARE_ON},
+};
+use rapier3d::prelude::Vector;
+
+/// What becomes of a run into an obstacle.
+#[derive(Debug)]
+struct Outcome {
+    /// Fastest movement towards the obstacle before the hit, and away from it afterwards (m/s).
+    speed: f32,
+    rebound: f32,
+    stumbled: bool,
+    fell: bool,
+    /// Deepest that any visible part went into anything (m).
+    depth: f32,
+    /// Most that the hips rose above where they were (m).
+    rise: f32,
+    /// Farthest that the hips got past the obstacle's face (m).
+    past: f32,
+    end_up: f32,
+    end_speed: f32,
+    /// Highest a hand was in front of the shoulders right before the hit (m above the hips).
+    hands: f32,
+}
+
+fn run(name: &str) -> Outcome {
+    let case = ObstacleCase::find(name).unwrap_or_else(|| panic!("no case {name}"));
+    let c = case.course;
+    let mut w = case.start();
+    let mut o = Outcome {
+        speed: 0.0, rebound: 0.0, stumbled: false, fell: false, depth: 0.0, rise: 0.0, past: f32::MIN,
+        end_up: 0.0, end_speed: 0.0, hands: f32::MIN,
+    };
+    let start = w.compute_telemetry().pelvis_pos[1];
+    for _ in 0..(case.seconds() / DT) as usize {
+        let t = w.step(DT, case.input());
+        // Towards the face of the obstacle.
+        let v = -(t.pelvis_vel[0] * c.normal[0] + t.pelvis_vel[2] * c.normal[1]);
+        let gone = -((t.pelvis_pos[0] - c.at[0]) * c.normal[0] + (t.pelvis_pos[2] - c.at[1]) * c.normal[1]);
+        if w.collisions.hit.is_none() {
+            o.speed = o.speed.max(v);
+            let j = w.rendered_bones().joints();
+            let hands = j[RigBone::LeftHand as usize].y.min(j[RigBone::RightHand as usize].y);
+            o.hands = hands - j[RigBone::Pelvis as usize].y;
+        } else {
+            o.rebound = o.rebound.max(-v);
+        }
+        o.stumbled |= t.fall_phase == FallPhase::Recovering;
+        o.fell |= matches!(t.fall_phase, FallPhase::Bracing | FallPhase::Limp);
+        o.depth = o.depth.max(w.visible_depth_in_obstacles());
+        o.rise = o.rise.max(t.pelvis_pos[1] - start);
+        o.past = o.past.max(gone);
+        (o.end_up, o.end_speed) = (t.torso_up_dot, t.speed_horiz);
+    }
+    println!("{name}: {o:.2?}");
+    o
+}
+
+/// Tall things that nobody gets over.
+const SOLID: [&str; 5] = ["crate", "container", "wall", "column", "rail"];
+
+#[test]
+fn a_walk_into_something_tall_stops_on_its_feet() {
+    for course in SOLID.into_iter().chain(["barrel"]) {
+        let o = run(&format!("{course}-walk"));
+        assert!(!o.stumbled && !o.fell, "{course}: nobody loses balance at a walk");
+        assert!(o.end_up > 0.98 && o.end_speed < 0.15, "{course}: stands still at it");
+        assert!(o.past < 0.0, "{course}: stays in front of it");
+    }
+}
+
+#[test]
+fn a_jog_into_something_tall_bumps_back_and_is_caught() {
+    for course in SOLID.into_iter().chain(["barrel"]) {
+        let o = run(&format!("{course}-jog"));
+        assert!(o.speed > 1.8, "{course}: comes in at a jog");
+        assert!(o.rebound > 0.05, "{course}: is pushed back");
+        assert!(o.stumbled && !o.fell, "{course}: a few steps to find its feet, no fall");
+        assert!(o.end_up > 0.9, "{course}: stands again");
+    }
+}
+
+#[test]
+fn a_sprint_hits_hard() {
+    let mut falls = 0;
+    for course in SOLID.into_iter().chain(["barrel"]) {
+        let o = run(&format!("{course}-sprint"));
+        assert!(o.speed > 5.0, "{course}: comes in at a sprint");
+        assert!(o.stumbled || o.fell, "{course}: nobody stays steady at that speed");
+        assert!(o.end_speed < 1.4, "{course}: that is the end of the run");
+        falls += o.fell as usize;
+    }
+    assert!((1..SOLID.len() + 1).contains(&falls), "some of them end on the floor and some don't: {falls}");
+}
+
+#[test]
+fn low_things_trip() {
+    for name in ["pallet-jog", "ramp_side-jog", "pallets-jog", "plinth-jog", "ramp_side-sprint", "pallets-sprint", "plinth-sprint"] {
+        let o = run(name);
+        assert!(o.fell, "{name}: a leg caught at a run ends in a fall");
+        // Onto the plinth it goes with the chest, and the hips stay at its edge.
+        let past = if name.starts_with("plinth") { -0.3 } else { 0.2 };
+        assert!(o.past > past, "{name}: forward, over what caught it");
+    }
+}
+
+#[test]
+fn most_walkers_get_over_a_pallet() {
+    // The foot is somewhere else in its stride from every distance.
+    let c = COURSES.iter().find(|c| c.name == "pallet").unwrap();
+    let input = LimbInput { move_dir: [c.dir[0] * 0.25, -c.dir[1] * 0.25], ..Default::default() };
+    let mut over = 0;
+    for i in 0..8 {
+        let back = 1.2 + 0.09 * i as f32;
+        let from = [c.at[0] - c.dir[0] * back, c.at[1] - c.dir[1] * back];
+        let mut w = ParkourWorld::with_running_start(from, input, 2.5);
+        let mut fell = false;
+        for _ in 0..(3.0 / DT) as usize {
+            fell |= matches!(w.step(DT, input).fall_phase, FallPhase::Bracing | FallPhase::Limp);
+        }
+        over += !fell as usize;
+    }
+    println!("{over} of 8 walk on");
+    assert!(over >= 6, "only {over} of 8 walk on over one pallet");
+}
+
+#[test]
+fn a_trip_tips_the_body_over_and_speeds_nothing_up() {
+    for name in ["pallet-jog", "ramp_side-jog", "pallet-sprint", "ramp_side-sprint"] {
+        let case = ObstacleCase::find(name).unwrap();
+        let mut w = case.start();
+        let body = |w: &ParkourWorld| {
+            let (mut m, mut p) = (0.0, Vector::zeros());
+            for b in BodyPart::ALL {
+                let rb = &w.rigid_body_set[w.part_handle(b)];
+                m += rb.mass();
+                p += rb.linvel() * rb.mass();
+            }
+            (p / m).xz().norm()
+        };
+        let (mut came_in, mut fastest, mut snap) = (0.0_f32, 0.0_f32, 0.0_f32);
+        let mut since = 0.0;
+        while since < 0.7 {
+            w.step(DT, case.input());
+            if w.collisions.hit.is_none() {
+                came_in = came_in.max(body(&w));
+                continue;
+            }
+            since += DT;
+            if w.fall.phase == FallPhase::Limp {
+                break; // Whatever happens on the floor is another matter.
+            }
+            fastest = fastest.max(body(&w));
+            snap = snap.max(w.rigid_body_set[w.part_handle(BodyPart::Torso)].angvel().norm());
+        }
+        assert!(fastest < came_in + 0.5, "{name}: comes in at {came_in:.1} m/s and leaves at {fastest:.1}");
+        assert!(snap < 16.0, "{name}: the trunk goes over, it doesn't snap: {snap:.0} rad/s");
+    }
+}
+
+#[test]
+fn nobody_rises_from_the_floor_without_getting_up() {
+    for case in ObstacleCase::all() {
+        let mut w = case.start();
+        let mut low = 0.0;
+        for _ in 0..(3.0 / DT) as usize {
+            let t = w.step(DT, case.input());
+            if w.fall.phase == FallPhase::Recovering {
+                let hips = t.pelvis_pos[1] - w.floor_stood_on(w.fall.floor);
+                low = if hips < 0.50 { low + DT } else { 0.0 };
+                assert!(low < 0.05, "{}: still fights for balance with the hips at {hips:.2} m", case.name());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_neck_never_bends_too_far() {
+    for case in ObstacleCase::all() {
+        let mut w = case.start();
+        for _ in 0..(3.0 / DT) as usize {
+            w.step(DT, case.input());
+            if w.fall.phase == FallPhase::Limp {
+                let (neck, lim) = (w.measure_joint_angles().neck, &w.joint_limits);
+                let past = |v: f32, l: [f32; 2]| (l[0] - v).max(v - l[1]).to_degrees();
+                let past = past(neck[0], lim.neck_x).max(past(neck[2], lim.neck_z));
+                assert!(past < 16.0, "{}: the neck is {past:.0} degrees past its limit", case.name());
+            }
+        }
+    }
+}
+
+#[test]
+fn nobody_staggers_on_for_long() {
+    for case in ObstacleCase::all() {
+        let mut w = case.start();
+        let mut fast = 0.0;
+        for _ in 0..(3.0 / DT) as usize {
+            let t = w.step(DT, case.input());
+            let staggers = w.fall.phase == FallPhase::Recovering && t.speed_horiz > 1.8;
+            fast = if staggers { fast + DT } else { 0.0 };
+            assert!(fast < 1.2, "{}: has staggered on at speed for {fast:.1} s", case.name());
+        }
+    }
+}
+
+#[test]
+fn hands_come_up_in_front_of_something_tall() {
+    for course in ["wall", "container", "column"] {
+        for pace in ["jog", "sprint"] {
+            let o = run(&format!("{course}-{pace}"));
+            assert!(o.hands > 0.06, "{course}-{pace}: both hands are up at the hit, not {:.2}", o.hands);
+        }
+    }
+}
+
+#[test]
+fn a_glancing_hit_turns_and_staggers() {
+    let o = run("column_glancing-jog");
+    assert!(o.stumbled && !o.fell && o.end_up > 0.9, "a shoulder against a column costs balance, no more");
+    let o = run("column_glancing-sprint");
+    assert!(o.stumbled || o.fell, "at a sprint it may well end on the floor");
+}
+
+#[test]
+fn nothing_is_passed_through_or_slid_up() {
+    for case in ObstacleCase::all() {
+        let o = run(&case.name());
+        // A soft body and a wrist give a few centimetres.
+        assert!(o.depth < 0.15, "{}: {:.0} cm inside", case.name(), o.depth * 100.0);
+        let tall = !["pallet", "ramp_side", "pallets"].contains(&case.course.name);
+        assert!(!tall || o.rise < 0.12, "{}: rose {:.2} m", case.name(), o.rise);
+    }
+}
+
+#[test]
+fn brushing_past_costs_nothing() {
+    // Along the wall with the shoulder nearly touching it.
+    for (z, stick) in [(6.30, 0.4), (6.30, 1.0)] {
+        let mut w = ParkourWorld::with_running_start([-6.0, z], LimbInput { move_dir: [stick, 0.0], ..Default::default() }, 2.5);
+        for _ in 0..180 {
+            let t = w.step(DT, LimbInput { move_dir: [stick, 0.0], ..Default::default() });
+            assert_eq!(t.fall_phase, FallPhase::None, "no fall and no stumble from brushing a wall");
+        }
+    }
+}
+
+#[test]
+fn the_same_run_ends_the_same_way() {
+    let play = || {
+        let case = ObstacleCase::find("crate-sprint").unwrap();
+        let mut w = case.start();
+        for _ in 0..200 {
+            w.step(DT, case.input());
+        }
+        w.compute_telemetry().pelvis_pos
+    };
+    assert_eq!(play(), play());
+}
+
+#[test]
+fn a_vault_made_in_time_is_no_collision() {
+    // The key pressed at the last moment, from a sprint.
+    for x in [-5.5, -5.2] {
+        let mut w = ParkourWorld::new_at(Vector::new(x, 0.94, 1.6));
+        let mut vaulted = false;
+        for _ in 0..170 {
+            let ready = w.compute_telemetry().obstacle_vault_ready && !vaulted;
+            let keys = LimbInput {
+                move_dir: [0.0, 1.0],
+                arm_raise: if ready { -1.0 } else { 0.0 },
+                push_off: ready,
+                ..Default::default()
+            };
+            let t = w.step(1.0 / 60.0, keys);
+            vaulted |= t.just_vaulted;
+        }
+        let t = w.compute_telemetry();
+        assert!(vaulted && t.pelvis_pos[2] < -3.0, "over the crate, z {:.2}", t.pelvis_pos[2]);
+    }
+}
+
+/// Holds the stick towards the front wall at `degrees` from straight at it.
+struct WallRun {
+    does: AtWall,
+    changes: usize,
+    /// Mean angle between where the body faces and where it goes (rad), while it moves.
+    slip: f32,
+    /// In the last second: speed of the feet (m/s) and of the body.
+    feet: f32,
+    speed: f32,
+    /// Largest distance from a palm to the wall (m), and how many hands are on it.
+    palm: f32,
+    hands: usize,
+    facing: f32,
+    calm: bool,
+}
+
+fn up_to_wall(degrees: f32, stick: f32) -> WallRun {
+    let a = degrees.to_radians();
+    let keys = LimbInput { move_dir: [stick * a.sin(), -stick * a.cos()], ..Default::default() };
+    let back = 1.8 / a.cos().max(0.35);
+    let mut w = ParkourWorld::with_running_start([-3.0 - back * a.sin(), 6.65 - back * a.cos()], keys, 2.5);
+    let mut r = WallRun {
+        does: AtWall::Free, changes: 0, slip: 0.0, feet: 0.0, speed: 0.0, palm: 0.0, hands: 0, facing: 0.0, calm: true,
+    };
+    let (mut moving, mut last) = (0, None);
+    let total = 540;
+    for i in 0..total {
+        let t = w.step(DT, keys);
+        r.calm &= t.fall_phase == FallPhase::None;
+        if std::mem::discriminant(&w.walls.does) != std::mem::discriminant(&r.does) {
+            r.changes += 1;
+        }
+        r.does = w.walls.does;
+        if t.speed_horiz > 0.35 {
+            let way = (-t.pelvis_vel[0]).atan2(-t.pelvis_vel[2]);
+            r.slip += (way - t.facing_yaw).sin().atan2((way - t.facing_yaw).cos()).abs();
+            moving += 1;
+        }
+        let j = w.rendered_bones().joints();
+        let feet = [j[RigBone::LeftFoot as usize], j[RigBone::RightFoot as usize]];
+        if let (Some(l), true) = (last, i >= total - 120) {
+            let l: [bevy::math::Vec3; 2] = l;
+            r.feet += ((feet[0] - l[0]).length() + (feet[1] - l[1]).length()) / 2.0;
+            r.speed = r.speed.max(t.speed_horiz);
+        }
+        last = Some(feet);
+        r.hands = 0;
+        for (hand, palm) in [RigBone::LeftHand, RigBone::RightHand].into_iter().zip(w.walls.palms()) {
+            if palm.is_some_and(|(_, weight)| weight > 0.99) {
+                // The palm is 3 cm in front of the wrist.
+                r.palm = r.palm.max((j[hand as usize].z + 0.03 - 6.65).abs());
+                r.hands += 1;
+            }
+        }
+        // 0 faces the wall.
+        r.facing = t.facing_yaw.sin().atan2(-t.facing_yaw.cos());
+    }
+    r.slip /= moving.max(1) as f32;
+    r
+}
+
+#[test]
+fn facing_a_wall_the_legs_stop_and_a_hand_catches_it() {
+    for degrees in [0.0f32, 10.0, 20.0, 27.0] {
+        assert!(degrees.to_radians() < SQUARE_ON);
+        for side in [-1.0, 1.0] {
+            let r = up_to_wall(degrees * side, Pace::Walk.stick());
+            let what = format!("{} degrees", degrees * side);
+            assert!(r.does == AtWall::Stops && r.changes == 1, "{what}: stops, and only once");
+            assert!(r.feet < 0.10 && r.speed < 0.10, "{what}: feet {:.2} m, body {:.2} m/s", r.feet, r.speed);
+            assert!(r.hands >= 1, "{what}: a hand on the wall");
+            assert!(r.palm < 0.02, "{what}: palm {:.1} cm off the wall", r.palm * 100.0);
+            assert!(r.slip < 0.12, "{what}: no sliding sideways, {:.2}", r.slip);
+            assert!(r.calm);
+        }
+    }
+}
+
+#[test]
+fn at_a_slant_it_turns_along_the_wall() {
+    for degrees in [33.0f32, 45.0, 60.0, 80.0] {
+        for (side, pace) in [(-1.0, Pace::Walk), (1.0, Pace::Walk), (1.0, Pace::Jog)] {
+            let r = up_to_wall(degrees * side, pace.stick());
+            let what = format!("{} degrees at a {}", degrees * side, pace.name());
+            assert!(matches!(r.does, AtWall::Along([x, _]) if x * side > 0.99), "{what}: along it, the way it was going");
+            assert_eq!(r.changes, 1, "{what}: and doesn't change its mind");
+            assert!((r.facing.abs().to_degrees() - 90.0).abs() < 3.0, "{what}: faces along it, {:.0}", r.facing.to_degrees());
+            assert!(r.slip < 0.10, "{what}: the body goes where it faces, {:.2}", r.slip);
+            assert!(r.speed > 0.8 * pace.speed(), "{what}: keeps its pace");
+            assert!(r.calm);
+        }
+    }
+}
+
+#[test]
+fn a_corner_stops_it_and_the_end_of_a_wall_lets_go() {
+    // Along the front wall into the corner with the left one.
+    let a = 50.0f32.to_radians();
+    let keys = LimbInput { move_dir: [-0.25 * a.sin(), -0.25 * a.cos()], ..Default::default() };
+    let mut w = ParkourWorld::with_running_start([-8.4, 5.6], keys, 2.5);
+    for _ in 0..600 {
+        w.step(DT, keys);
+    }
+    let t = w.compute_telemetry();
+    assert_eq!(w.walls.does, AtWall::Stops, "stands in the corner");
+    assert!(t.speed_horiz < 0.08, "still, {:.2}", t.speed_horiz);
+
+    // Past the end of the container the stick counts again.
+    let keys = LimbInput { move_dir: [0.4 * 0.5, 0.4 * 0.866], ..Default::default() };
+    let (mut w, mut along) = (ParkourWorld::with_running_start([3.0, -3.0], keys, 2.5), false);
+    for _ in 0..900 {
+        w.step(DT, keys);
+        along |= matches!(w.walls.does, AtWall::Along(_));
+    }
+    let t = w.compute_telemetry();
+    assert!(along, "follows the container's side");
+    assert!(t.pelvis_pos[0] > 4.4 && t.pelvis_pos[2] < -6.0, "and turns round its end: {:?}", t.pelvis_pos);
+}

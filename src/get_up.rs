@@ -253,6 +253,18 @@ impl BonePose {
         self.keep_each_above(floor, [floor; 4]);
     }
 
+    /// Bends the legs as far as it takes to keep the feet out of the floor, `share` of the way.
+    pub(crate) fn keep_feet_above(&mut self, floors: [f32; 2], share: f32) {
+        for ((root, mid, end), floor) in LIMBS[2..].iter().copied().zip(floors) {
+            let joints = self.joints();
+            let depth = floor - SKIN_GIVE - self.lowest(&joints, &[end, end + 1]).0;
+            if depth > 0.0 {
+                let ahead = joints[mid] + self.rot[0] * Vec3::NEG_Z * 0.05;
+                self.reach(root, mid, end, ahead, joints[end] + Vec3::Y * depth * share);
+            }
+        }
+    }
+
     /// `keep_above` with a floor of its own for each limb.
     fn keep_each_above(&mut self, floor: f32, limb_floors: [f32; 4]) {
         let (low, _) = self.lowest(&self.joints(), &[0, 1, 2, 3, 4]);
@@ -478,6 +490,13 @@ impl ParkourWorld {
     /// The bones as rendered right now. The simulated body is a set of capsules, so in a fall
     /// whatever the skin has below the floor is lifted out of it.
     pub fn rendered_bones(&self) -> BonePose {
+        let mut pose = self.bones_without_hands();
+        self.hands_on_wall(&mut pose);
+        pose
+    }
+
+    /// `rendered_bones` before the hands are put on a wall.
+    pub(crate) fn bones_without_hands(&self) -> BonePose {
         let rot = bone_rotations(self);
         let p = Vec3::from_array(self.part_pose(BodyPart::Pelvis).translation);
         let pelvis = p + rot[0] * Vec3::new(0.0, -0.02, 0.0) - Vec3::Y * self.foot_lock.pelvis_drop;
@@ -487,8 +506,13 @@ impl ParkourWorld {
             self.edit_run_pose(moment.weight, &mut pose);
         }
         if matches!(self.fall.phase, FallPhase::Bracing | FallPhase::Limp) && p.y < 3.0 + self.fall.floor {
-            let floor = self.fall.floor - SKIN_GIVE;
             let joints = pose.joints();
+            // The trunk may hang over the edge of what the legs lie on.
+            let under = [0, 2, 4]
+                .map(|b| self.sample_surface_y(joints[b].x, joints[b].y + 0.1, joints[b].z, 6.0))
+                .into_iter()
+                .fold(0.0, f32::max);
+            let floor = self.fall.floor.min(under) - SKIN_GIVE;
             // An arm or leg that hangs over an edge stays there.
             let limb_floors = LIMBS.map(|(_, _, end)| {
                 let p = joints[end];
@@ -660,7 +684,8 @@ impl ParkourWorld {
         self.get_up = Some(g);
     }
 
-    fn pose_bodies(&mut self, pose: &BonePose, before: [Isometry<Real>; 11], dt: f32) -> [Isometry<Real>; 11] {
+    /// Where the simulated bodies are when the character is posed like this.
+    pub(crate) fn bodies_of_pose(pose: &BonePose) -> [Isometry<Real>; 11] {
         use RigBone as B;
         let na_q = |b: RigBone| {
             let q = pose.rot[b as usize];
@@ -687,6 +712,11 @@ impl ParkourWorld {
             let at = placed[parent] * point![on_parent[0], on_parent[1], 0.0];
             placed[part] = Isometry::from_parts((at.coords + q * vector![0.0, to_center, 0.0]).into(), q);
         }
+        placed
+    }
+
+    fn pose_bodies(&mut self, pose: &BonePose, before: [Isometry<Real>; 11], dt: f32) -> [Isometry<Real>; 11] {
+        let placed = Self::bodies_of_pose(pose);
         for ((h, iso), was) in self.rig.bodies.into_iter().zip(placed).zip(before) {
             let rb = &mut self.rigid_body_set[h];
             let v = (iso.translation.vector - was.translation.vector) / dt.max(1e-4);

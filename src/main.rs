@@ -23,6 +23,7 @@ use game_tricking::{
     falling::FallPhase,
     hud::{spawn_hud, update_hud, HudQueries, HudState, InversionCamToggleBtn},
     inversion_camera::{trunk_up, InversionCamera},
+    obstacle_cases::{self, ObstacleCase},
     physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry},
     shaders::PainterlyMaterial,
     touch_controls::{
@@ -142,6 +143,10 @@ struct CaptureDemoConfig {
     /// `--push-review [CASE,CASE...]` (with `--capture-run-video`): the scripted push-offs of
     /// `PUSH_CASES`, 48 frames per simulated second (so 24 fps playback is half speed).
     push_review: Option<Vec<usize>>,
+    /// `--obstacle-review [CASE,CASE...]` (with `--capture-run-video`): the runs into obstacles of
+    /// `obstacle_cases`, 30 pictures per simulated second and 120 around the contact. A picture's
+    /// number is its simulation step.
+    obstacle_review: Option<Vec<usize>>,
     /// `--inversion-review [CASE,CASE...]` (with `--capture-demo-video`): `INVERSION_CASES` from the
     /// player's own camera with inversion following on, 30 frames per second of play.
     inversion_review: Option<Vec<usize>>,
@@ -235,7 +240,11 @@ fn main() {
             | CaptureMode::FallVideo
             | CaptureMode::SteerVideo
     ) {
-        (854.0_f32, 480.0_f32)
+        if std::env::args().any(|a| a == "--obstacle-review") {
+            (560.0_f32, 420.0_f32)
+        } else {
+            (854.0_f32, 480.0_f32)
+        }
     } else {
         (1280.0_f32, 720.0_f32)
     };
@@ -267,6 +276,10 @@ fn main() {
             gait_review: std::env::args().any(|a| a == "--gait-review"),
             obstacles: named_cases("--obstacles", &ROOM_CASES.map(|c| c.name)),
             push_review: named_cases("--push-review", &PUSH_CASES.map(|c| c.0)),
+            obstacle_review: named_cases(
+                "--obstacle-review",
+                &ObstacleCase::all().iter().map(|c| c.name()).collect::<Vec<_>>(),
+            ),
             inversion_review: named_cases("--inversion-review", &INVERSION_CASES.map(|c| c.name))
                 .filter(|_| capture_mode == CaptureMode::DemoVideo),
             ..default()
@@ -656,6 +669,11 @@ fn camera_follow_system(
                     (Vec3::new(p.x - 3.9, look.y + 0.2, p.z + 0.3), look)
                 }
             }
+            CaptureMode::RunVideo if capture.obstacle_review.is_some() => {
+                let case = capture.obstacle_review.as_ref().and_then(|c| c.get(capture.stage)).copied();
+                let (eye, look) = ObstacleCase::all()[case.unwrap_or(0)].camera(sim.telemetry.pelvis_pos);
+                (Vec3::from_array(eye), Vec3::from_array(look))
+            }
             CaptureMode::RunVideo if capture.gait_review => {
                 match gait_review_clip(capture.stage).0 {
                     // Side view tracking the runner.
@@ -830,8 +848,7 @@ fn camera_follow_system(
     }
 
     // Measure Head world pose + relative neck yaw so turning the head (Q/E) smoothly pans the camera!
-    let head_pose = sim.world.part_pose(BodyPart::Head);
-    let head_pos = Vec3::from_array(head_pose.translation);
+    let head_pos = Vec3::from_array(sim.world.head_for_camera());
     let neck_yaw = sim.world.measure_joint_angles().neck[1];
     let neck_alpha = (1.0 - (-dt * 9.0).exp()).clamp(0.05, 0.45);
     rig.smoothed_neck_yaw += (neck_yaw - rig.smoothed_neck_yaw) * neck_alpha;
@@ -1114,12 +1131,12 @@ fn steer_clip(stage: usize, obstacles: Option<&[usize]>) -> (Option<&'static Roo
 }
 
 /// Indices of the review cases named after `flag` on the command line, all of them when none is named.
-fn named_cases(flag: &str, names: &[&str]) -> Option<Vec<usize>> {
+fn named_cases(flag: &str, names: &[impl AsRef<str>]) -> Option<Vec<usize>> {
     let args: Vec<String> = std::env::args().collect();
     let at = args.iter().position(|a| a == flag)?;
     let named: Vec<usize> = args
         .get(at + 1)
-        .map(|list| list.split(',').filter_map(|n| names.iter().position(|c| *c == n)).collect())
+        .map(|list| list.split(',').filter_map(|n| names.iter().position(|c| c.as_ref() == n)).collect())
         .unwrap_or_default();
     Some(if named.is_empty() { (0..names.len()).collect() } else { named })
 }
@@ -1204,6 +1221,7 @@ fn capture_demo_driver_system(
     mut cap: ResMut<CaptureDemoConfig>,
     mut cam_rig: ResMut<CameraRigState>,
     cam_q: Query<&Transform, With<MainCamera>>,
+    mut hud_q: Query<&mut Visibility, (With<Node>, Without<Parent>)>,
 ) {
     let Some(dir) = cap.output_dir.clone() else {
         return;
@@ -1253,6 +1271,50 @@ fn capture_demo_driver_system(
             .observe(save_to_disk(dir.join(format!("{}_{frame:04}.png", case.name))));
         cap.stage += 1;
         cap.stage_frames = 0;
+        return;
+    }
+
+    // Runs into obstacles. `stage` counts the clips and `clip_frame` the simulation steps.
+    if let (CaptureMode::RunVideo, Some(cases)) = (cap.mode, cap.obstacle_review.clone()) {
+        let Some(case) = cases.get(cap.stage).map(|&i| ObstacleCase::all()[i]) else {
+            cap.stage_frames += 1;
+            if cap.stage_frames > 12 {
+                exit.send(AppExit::Success);
+            }
+            return;
+        };
+        for mut hud in &mut hud_q {
+            *hud = Visibility::Hidden;
+        }
+        if cap.clip_frame == 0 {
+            sim.world = case.start();
+            sim.detector = TrickDetector::new(55.0);
+            sim.active_demo = None;
+            sim.telemetry = sim.world.compute_telemetry();
+        }
+        let near = |step: u32| {
+            let t = step as f32 * obstacle_cases::DT - case.arrival();
+            (-0.25..0.95).contains(&t)
+        };
+        // The camera system runs before this one: it needs a picture's pose one update ahead, so
+        // the first one of a clip is dropped.
+        if cap.clip_frame > 0 {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(dir.join(format!("{}_{:04}.png", case.name(), cap.clip_frame))));
+        }
+        let steps = if near(cap.clip_frame) { 1 } else { 4 - cap.clip_frame % 4 };
+        for _ in 0..steps {
+            let input = case.input();
+            sim.last_input = input;
+            sim.telemetry = sim.world.step(obstacle_cases::DT, input);
+        }
+        cap.clip_frame += steps;
+        if cap.clip_frame as f32 * obstacle_cases::DT >= case.seconds() {
+            cap.stage += 1;
+            cap.clip_frame = 0;
+            cap.stage_frames = 0;
+        }
         return;
     }
 

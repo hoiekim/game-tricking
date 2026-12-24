@@ -10,6 +10,23 @@ use crate::shaders::{
     PainterlyMaterial,
 };
 
+/// Barrels standing on the floor (x, z, teal instead of ochre), 0.92 m tall and 0.60 m wide. The
+/// collision shapes in `physics.rs` stand in the same places.
+pub const BARREL_SPOTS: [(f32, f32, bool); 5] = [
+    (-8.6, -18.8, true),
+    (-7.9, -19.2, false),
+    (8.6, -18.5, false),
+    (8.7, -10.8, true),
+    (-8.8, 4.6, false),
+];
+
+/// Every wooden pallet (1.25 x 0.14 x 1.05 m), as (x, y, z, turn about the vertical).
+pub fn pallets() -> impl Iterator<Item = (f32, f32, f32, f32)> {
+    [(-8.2_f32, -16.8, 2), (8.2, -16.2, 3), (-8.4, -6.4, 1)].into_iter().flat_map(|(x, z, stack)| {
+        (0..stack).map(move |s| (x, 0.07 + s as f32 * 0.15, z, 0.18 * (s as f32 + x)))
+    })
+}
+
 /// Floating golden sunlit dust mote drifting gently through the warehouse light shafts.
 #[derive(Component)]
 pub struct DustMote {
@@ -646,14 +663,7 @@ pub fn spawn_warehouse_environment(
     // 7. Environmental Storytelling Props (safely tucked along perimeter corners, clear of play lanes)
     let barrel_mesh = meshes.add(Cylinder::new(0.30, 0.92));
     let pallet_mesh = meshes.add(Cuboid::new(1.25, 0.14, 1.05));
-    let barrel_spots: [(f32, f32, bool); 5] = [
-        (-8.6, -18.8, true),
-        (-7.9, -19.2, false),
-        (8.6, -18.5, false),
-        (8.7, -10.8, true),
-        (-8.8, 4.6, false),
-    ];
-    for (bx, bz, is_teal) in barrel_spots {
+    for (bx, bz, is_teal) in BARREL_SPOTS {
         commands.spawn((
             Mesh3d(barrel_mesh.clone()),
             MeshMaterial3d(if is_teal {
@@ -665,15 +675,12 @@ pub fn spawn_warehouse_environment(
         ));
     }
     // Stacked weathered wooden pallets tucked near back corners
-    for (px, pz, stack) in [(-8.2_f32, -16.8, 2usize), (8.2, -16.2, 3), (-8.4, -6.4, 1)] {
-        for s in 0..stack {
-            commands.spawn((
-                Mesh3d(pallet_mesh.clone()),
-                MeshMaterial3d(pallet_mat.clone()),
-                Transform::from_xyz(px, 0.07 + s as f32 * 0.15, pz)
-                    .with_rotation(Quat::from_rotation_y(0.18 * (s as f32 + px))),
-            ));
-        }
+    for (x, y, z, yaw) in pallets() {
+        commands.spawn((
+            Mesh3d(pallet_mesh.clone()),
+            MeshMaterial3d(pallet_mat.clone()),
+            Transform::from_xyz(x, y, z).with_rotation(Quat::from_rotation_y(yaw)),
+        ));
     }
 
     // 8. Tapered Curved Grass Tufts & Pointed Ivy Fronds (ZERO blocky rectangles!)

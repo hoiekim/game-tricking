@@ -75,6 +75,9 @@ pub const NUMBERS: &[Number] = &[
     n("camera_rolled", "Picture turns round by", "°", 0, 3.0),
     n("camera_rate", "Fastest turn of the picture", "°/s", 0, 15.0),
     n("limb_gap", "Limbs' closest gap (negative: inside)", "cm", 1, 1.0),
+    n("into_obstacle", "Deepest inside the obstacle", "cm", 1, 1.5),
+    n("sideways", "Goes sideways to where it faces", "°", 1, 2.0),
+    n("end_speed", "Speed at the end", "m/s", 2, 0.05),
     n("into_floor", "Skin below the floor", "cm", 1, 0.7),
     n("worst_jolt", "Sharpest jolt of a joint", "m/s", 1, 1.0),
 ];
@@ -245,6 +248,19 @@ pub fn measure(scene: &Scenario, played: &Played) -> Values {
             put("face_to_ground", face_off(&frames[i], &joints[i], live[i].telemetry.pelvis_vel));
             put("rest_speed", live[last].fastest_part);
             put("lying_height", 100.0 * hips(&joints[last]).y);
+        }
+        Kind::Obstacle => {
+            put("fell", frames.iter().any(|f| f.phase == LIMP) as u8 as f32);
+            put("balance_time", time(frames.iter().filter(|f| f.phase == RECOVERING).count()));
+            put("into_obstacle", 100.0 * top(live.iter().map(|l| l.in_obstacle)));
+            let off = (0..count).filter(|&i| frames[i].phase == NOT_FALLING).filter_map(|i| {
+                let [x, _, z] = live[i].telemetry.pelvis_vel;
+                let way = Vec3::new(x, 0.0, z);
+                (way.length() > 0.35).then(|| way.angle_between(ahead(live[i].facing)).to_degrees())
+            });
+            put("sideways", mean(&off.collect::<Vec<_>>()));
+            put("end_speed", live[last].telemetry.speed_horiz);
+            put("end_tilt", tilt(&joints[last]));
         }
         Kind::Camera { turns_over, at } => camera(played, turns_over, at, &mut put),
         Kind::GetUp => {

@@ -321,6 +321,9 @@ fn segment_distance(p1: Vector<Real>, q1: Vector<Real>, p2: Vector<Real>, q2: Ve
 pub struct ArticulatedRig {
     pub bodies: [RigidBodyHandle; 11],
     pub colliders: [ColliderHandle; 11],
+    /// Toes of both feet, which catch on obstacles right before a collision. Off otherwise: the
+    /// feet stand and run on the ends of the shins.
+    pub toes: [ColliderHandle; 2],
     pub joints: RigJoints,
 }
 
@@ -461,6 +464,10 @@ pub struct ParkourWorld {
     /// How practised the character is (0 to 100, the trick detector's experience). Experience
     /// keeps a body calmer in the air and saves shakier landings.
     pub experience: f32,
+    /// Running into things: hands up in time, and what a hit does to balance.
+    pub collisions: crate::collisions::Collisions,
+    /// Walking or running up to a wall: hands on it, or along it.
+    pub walls: crate::walls::Walls,
     /// The recording that brings the character back to its feet, while one plays.
     pub get_up: Option<crate::get_up::GetUp>,
 }
@@ -616,12 +623,35 @@ impl ParkourWorld {
             fall: crate::falling::FallState::default(),
             recovery: crate::balance::Recovery::default(),
             experience: 55.0,
+            collisions: crate::collisions::Collisions::default(),
+            walls: crate::walls::Walls::default(),
             get_up: None,
         }
     }
 
     pub fn reset(&mut self) {
         *self = Self::new();
+    }
+
+    /// Swaps the empty runway for the warehouse, with the body set down unchanged so that the
+    /// pelvis is over `(x, z)`.
+    pub(crate) fn move_to_warehouse(&mut self, [x, z]: [f32; 2]) {
+        let floor: Vec<_> =
+            self.collider_set.iter().filter(|(_, c)| c.parent().is_none()).map(|(h, _)| h).collect();
+        for h in floor {
+            self.collider_set.remove(h, &mut self.island_manager, &mut self.rigid_body_set, true);
+        }
+        Self::build_environment_colliders(&mut self.collider_set);
+        let from = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position().translation.vector;
+        let shift = vector![x - from.x, 0.0, z - from.z];
+        for &h in &self.rig.bodies {
+            let rb = &mut self.rigid_body_set[h];
+            let t = rb.position().translation.vector + shift;
+            rb.set_translation(t, true);
+        }
+        self.rigid_body_set.propagate_modified_body_positions_to_colliders(&mut self.collider_set);
+        self.query_pipeline.update(&self.collider_set);
+        self.foot_lock.reset();
     }
 
     fn build_environment_colliders(collider_set: &mut ColliderSet) {
@@ -701,6 +731,31 @@ impl ParkourWorld {
             .collision_groups(env_groups)
             .build();
         collider_set.insert(ledge);
+
+        // Barrels and pallets, where `environment.rs` draws them.
+        for (x, z, _) in crate::environment::BARREL_SPOTS {
+            collider_set.insert(
+                ColliderBuilder::cylinder(0.46, 0.30)
+                    .translation(vector![x, 0.46, z])
+                    .friction(0.6)
+                    .restitution(0.0)
+                    .collision_groups(env_groups)
+                    .build(),
+            );
+        }
+        for (x, y, z, yaw) in crate::environment::pallets() {
+            collider_set.insert(
+                ColliderBuilder::cuboid(0.625, 0.07, 0.525)
+                    .position(Isometry::from_parts(
+                        Translation::new(x, y, z),
+                        Rotation::from_axis_angle(&Vector::y_axis(), yaw),
+                    ))
+                    .friction(0.9)
+                    .restitution(0.0)
+                    .collision_groups(env_groups)
+                    .build(),
+            );
+        }
 
         // Warehouse perimeter walls (exact match with environment.rs visual walls!)
         // Left & right walls (inner faces at x = -10.2 and x = +10.2)
@@ -1049,7 +1104,20 @@ impl ParkourWorld {
             true,
         );
 
+        let toes = [l_shin, r_shin].map(|shin| {
+            let toe = ColliderBuilder::ball(0.04)
+                .translation(vector![0.0, -0.20, -0.13])
+                .density(0.0)
+                .friction(0.3)
+                .restitution(0.0)
+                .collision_groups(char_groups)
+                .enabled(false)
+                .build();
+            colliders.insert_with_parent(toe, shin, bodies)
+        });
+
         ArticulatedRig {
+            toes,
             bodies: [
                 pelvis, torso, head, l_uarm, l_farm, r_uarm, r_farm, l_thigh, l_shin, r_thigh,
                 r_shin,
@@ -1107,6 +1175,7 @@ impl ParkourWorld {
         let steps = ((clamped_dt / sub_dt).round() as usize).max(1);
         let actual_dt = clamped_dt / steps as f32;
         self.integration_parameters.dt = actual_dt;
+        self.meet_obstacle(clamped_dt, &input);
 
         for _ in 0..steps {
             self.sim_time += actual_dt;
@@ -1118,6 +1187,9 @@ impl ParkourWorld {
 
             let pre = self.compute_telemetry();
             // During a fall no conscious input gets through except get up.
+            let mut input = input;
+            input.move_dir = self.collisions.steer(input.move_dir, &pre);
+            input.move_dir = self.mind_walls(actual_dt, input.move_dir, &input, &pre);
             let held = input;
             let input = self.update_fall(actual_dt, input, &pre);
             let input = self.finish_rotation(input);
@@ -1125,6 +1197,8 @@ impl ParkourWorld {
             if pre.hands_grounded {
                 self.recent_hand_plant_timer = 0.22;
             }
+            let velocity_before = self.compute_com_state().1;
+            self.look_ahead(actual_dt, &input, &pre);
             if self.fall.phase == crate::falling::FallPhase::None {
                 self.apply_limb_controls(actual_dt, input, &pre);
             } else {
@@ -1163,6 +1237,8 @@ impl ParkourWorld {
                 && (self.push.launched || (!pre.feet_grounded && !pre.hands_grounded));
             self.hold_flight_momentum(airborne, actual_dt, input.head_turn);
             self.step_get_up(actual_dt);
+            let on_feet = pre.feet_grounded || self.foot_lock_grace > 0.0;
+            self.feel_collisions(actual_dt, velocity_before, on_feet);
 
             self.prev_feet_grounded = pre.feet_grounded;
             self.prev_push_off = input.push_off;
@@ -1170,6 +1246,7 @@ impl ParkourWorld {
         }
 
         self.update_foot_lock(clamped_dt, prev_gait_phase);
+        self.place_hands(clamped_dt, &input);
         self.familiar_motion_cap = 1.0;
         self.compute_telemetry()
     }
@@ -1259,7 +1336,9 @@ impl ParkourWorld {
         self.parkour_roll_timer = (self.parkour_roll_timer - dt).max(0.0);
         self.parkour_roll_cooldown = (self.parkour_roll_cooldown - dt).max(0.0);
         self.speed_vault_timer = (self.speed_vault_timer - dt).max(0.0);
-        if telem.feet_grounded && self.takeoff_drive.remaining <= 0.0 && self.speed_vault_timer < 0.62 {
+        // (Feet that brush the obstacle on the way up over it haven't landed.)
+        let landed = telem.feet_grounded && telem.pelvis_vel[1] < 0.5;
+        if landed && self.takeoff_drive.remaining <= 0.0 && self.speed_vault_timer < 0.62 {
             self.speed_vault_timer = 0.0;
         }
 
@@ -1368,12 +1447,16 @@ impl ParkourWorld {
         } else {
             0.0
         };
-        let wall_blocked = telem.wall_contact && !telem.obstacle_vault_ready && moving_into_wall > 0.35;
-        let wall_brace = if telem.wall_contact && !telem.obstacle_vault_ready {
+        let wall_blocked = telem.wall_contact && moving_into_wall > 0.35;
+        let wall_brace = if matches!(self.walls.does, crate::walls::AtWall::Along(_)) {
+            0.0
+        } else if telem.wall_contact && !telem.obstacle_vault_ready {
             (0.45 + 0.55 * moving_into_wall).clamp(0.0, 1.0)
         } else {
             0.0
         };
+        // Something tall is coming up fast: the hands are up before the body gets there.
+        let wall_brace = wall_brace.max(self.collisions.brace).max(self.walls.catching);
 
         // Smoothly ramp run_blend (0 = calm idle, 0.45 = jog/walk, 1.0 = full sprint).
         let effective_run_mag = if wall_blocked {
@@ -1507,6 +1590,14 @@ impl ParkourWorld {
             (self.push.coil(), self.push.extension())
         };
 
+        let at_wall = self.arms_at_wall();
+        let (brace_reach, brace_elbow) = if self.walls.catching > 0.05 {
+            at_wall
+        } else if self.collisions.brace > 0.05 {
+            (self.collisions.reach, 0.82)
+        } else {
+            (1.22, 0.82)
+        };
         let pose_ctx = PoseContext {
             gait_phase: self.gait_phase,
             run_blend: self.run_blend,
@@ -1522,6 +1613,8 @@ impl ParkourWorld {
             jump_launch,
             kick_windup: self.push.kick_windup(),
             wall_brace,
+            brace_reach,
+            brace_elbow,
             airborne_neutral,
             feet_reach: (airborne_neutral && !self.fall.vaulted).then(|| self.feet_reach()),
             breath_phase: self.sim_time * 1.9,
@@ -1597,7 +1690,8 @@ impl ParkourWorld {
         // The flight phase of a settled run is as familiar as its stance.
         let run_flight = !telem.feet_grounded && self.foot_lock_grace > 0.0 && self.run_blend > 0.15;
         let familiar = if (telem.feet_grounded || run_flight)
-            && !telem.hands_grounded
+            // (Hands held up against a crate or a rail are over its top, not leaning on it.)
+            && (!telem.hands_grounded || self.collisions.brace > 0.0)
             && (!airborne_neutral || run_flight)
             && !in_trick_pose
             && !input.arm_tuck
@@ -1619,9 +1713,12 @@ impl ParkourWorld {
         } else {
             0.0
         };
-        let familiar = familiar.min(self.familiar_motion_cap.clamp(0.0, 1.0));
+        let physical = if self.collisions.physical > 0.0 { 1.0 } else { 0.0 };
+        let familiar = familiar.min(self.familiar_motion_cap.clamp(0.0, 1.0)) * (1.0 - physical);
         let arm_yield = (pose.active_subconscious_arms / self.subconscious.arms.max(1e-3)).clamp(0.0, 1.0);
-        self.posture_authority.step(dt, familiar, [arm_yield, arm_yield]);
+        // An arm held up by an obstacle is where the obstacle leaves it, not where it wants to be.
+        let free = self.collisions.free_arms;
+        self.posture_authority.step(dt, familiar, free.map(|f| arm_yield * f));
         let auth = self.posture_authority;
         // Stiffer motors only at walking and jogging speeds for now: at a run or sprint the
         // stiffer arms and spine bounce the supported body off the floor. The rendered body
@@ -1783,7 +1880,8 @@ impl ParkourWorld {
         // Leg motors stiffen too, under the same walking/jogging-speed fade (stiffer legs at a
         // run or sprint bounce the supported body off the floor).
         let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) = {
-            let g = gain(auth.legs[0].min(auth.legs[1]));
+            // About to hit something, the legs only swing on.
+            let g = gain(auth.legs[0].min(auth.legs[1])) * (1.0 - 0.9 * physical);
             (hip_stiff * g, hip_damp * g.sqrt(), hip_z_stiff * g, knee_stiff * g, knee_damp * g.sqrt())
         };
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.l_hip) {
@@ -1877,12 +1975,20 @@ impl ParkourWorld {
             } else {
                 cmd
             };
-            if telem.wall_contact && wall_n.norm_squared() > 0.5 {
+            let going_along = matches!(self.walls.does, crate::walls::AtWall::Along(_));
+            if telem.wall_contact && wall_n.norm_squared() > 0.5 && !going_along {
                 let into = desired_vel.dot(&wall_n);
-                if into < 0.0 {
-                    desired_vel -= wall_n * into;
+                // A walk stops short of the wall with a step. A run carries into it.
+                let closing = -pelvis_linvel.dot(&wall_n);
+                if into < 0.0 && (closing < crate::collisions::STOPS_IN_A_STEP || self.collisions.let_go > 0.0) {
+                    // Right up to something low, and to a wall as far as the hands reach.
+                    let stop = if telem.obstacle_vault_ready { 0.34 } else { crate::walls::AT_ARMS_LENGTH };
+                    // Closer than that, a step back makes room for the hands.
+                    let room = (3.0 * (self.gap_ahead(-wall_n, telem) - stop)).max(-0.6);
+                    desired_vel -= wall_n * (into + room).min(0.0);
                 }
             }
+            desired_vel += self.lean_on_wall();
             let horiz_gain = if move_mag > 0.05 {
                 175.0 + 55.0 * self.run_blend
             } else {
@@ -1954,6 +2060,14 @@ impl ParkourWorld {
                 vector![fx * torso_h_share, vertical_support * 0.42, fz * torso_h_share],
             ];
             let mut torques = [tilt_torque, torso_tilt];
+            // Hitting something, nobody keeps running and standing as if nothing had happened: the
+            // legs still carry some weight, the rest is up to the impact.
+            let held = 1.0 - self.collisions.let_go;
+            if held < 1.0 {
+                forces = forces.map(|f| vector![f.x * held, f.y * (0.4 + 0.6 * held), f.z * held]);
+                let tip = self.tipped_over_feet(forces[0].y + forces[1].y);
+                torques = torques.map(|t| t * held + tip * 0.5);
+            }
             // A landing gets no more help than the ground can give through the feet.
             if self.fall.is_landing() {
                 (forces, torques) = self.limit_to_soles(forces, torques);
@@ -2998,12 +3112,15 @@ impl ParkourWorld {
         const FOOT_LOCK_GRACE: f32 = 0.3;
         let settled = (self.steady_run_time > 0.15 || self.fall.is_running_on() && !self.fall.vaulted)
             && self.run_blend > 0.15
-            && telem.feet_grounded;
+            && telem.feet_grounded
+            && self.collisions.physical <= 0.0;
         let interrupted = self.takeoff_drive.remaining > 0.0
             || self.push.phase != crate::push_off::PushPhase::Idle
             || self.push.launched
             || self.parkour_roll_timer > 0.0
             || self.speed_vault_timer > 0.0
+            // Off a ledge there is no floor for the next step.
+            || telem.height_above_ground > 1.25
             || self.run_blend <= 0.15;
         self.foot_lock_grace = if settled {
             FOOT_LOCK_GRACE
@@ -3026,6 +3143,13 @@ impl ParkourWorld {
         let ground_y = pelvis_y + self.foot_lock_floor;
         let running = self.foot_lock_grace > 0.0;
         let cycle_rate = if dt > 0.0 { dphi / std::f32::consts::TAU / dt } else { 0.0 };
+        let at_obstacle = self.at_obstacle() && !self.stepped_off;
+        if !at_obstacle {
+            self.collisions.forget_shown(ground_y, cycle_rate);
+        }
+        // Blocked, the gait clock stops while the shown stride fades out. The feet still land where
+        // that stride was going.
+        let cycle_rate = if at_obstacle { self.collisions.shown_stride_rate(cycle_rate) } else { cycle_rate };
         let body = crate::foot_lock::BodyInput {
             running,
             // The visible feet run a little behind the gait clock, so each foot is furthest
@@ -3036,7 +3160,7 @@ impl ParkourWorld {
             .rem_euclid(1.0),
             cycle_rate,
             velocity: [telem.pelvis_vel[0], 0.0, telem.pelvis_vel[2]],
-            ground_y,
+            ground_y: if at_obstacle { self.collisions.shown_floor(ground_y, dt) } else { ground_y },
             forward: [-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()],
             bank: self.visible_bank,
         };
@@ -3048,6 +3172,10 @@ impl ParkourWorld {
             -self.visible_bank
                 * crate::gait_profile::turn_lean_shares(telem.speed_horiz, self.foot_lock.leg_len).0,
         );
+        // Out of a stumble the legs find back into the stride more slowly.
+        if self.foot_lock.pelvis_drop == 0.0 && self.foot_lock.solves.iter().flatten().all(|s| s.weight <= 0.0) {
+            self.foot_lock.blend_time = if self.collisions.since_hit < 3.0 { 0.35 } else { 0.15 };
+        }
         let leg = |k: usize, thigh: BodyPart, shin: BodyPart| {
             let side = if k == 0 { -0.11 } else { 0.11 };
             let centre = pelvis.translation.vector;

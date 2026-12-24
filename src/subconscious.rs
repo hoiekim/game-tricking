@@ -224,6 +224,10 @@ pub struct PoseContext {
     pub kick_windup: [bool; 2],
     /// Proximity brace intensity `[0.0, 1.0]` when running directly into a wall/tall obstacle
     pub wall_brace: f32,
+    /// Shoulder angle at which bracing hands meet the obstacle (rad)
+    pub brace_reach: f32,
+    /// And how far their elbows are bent (rad)
+    pub brace_elbow: f32,
     /// True when airborne in a normal jump/drop (not actively twisting/flipping in a trick)
     pub airborne_neutral: bool,
     /// Hip pitch and knee of each leg that bring the feet to where a landing needs them.
@@ -265,6 +269,8 @@ impl Default for PoseContext {
             jump_launch: 0.0,
             kick_windup: [false; 2],
             wall_brace: 0.0,
+            brace_reach: 1.22,
+            brace_elbow: 0.82,
             airborne_neutral: false,
             feet_reach: None,
             breath_phase: 0.0,
@@ -569,14 +575,14 @@ pub fn compute_coordinated_pose(
 
     // Wall bracing: reach both hands clearly forward at chest height outside torso (zero chest clip!)
     if brace > 0.05 {
-        sub_l_sh_x = sub_l_sh_x * (1.0 - brace) + 1.22 * brace;
-        sub_r_sh_x = sub_r_sh_x * (1.0 - brace) + 1.22 * brace;
+        sub_l_sh_x = sub_l_sh_x * (1.0 - brace) + ctx.brace_reach * brace;
+        sub_r_sh_x = sub_r_sh_x * (1.0 - brace) + ctx.brace_reach * brace;
         sub_l_sh_y *= 1.0 - brace;
         sub_r_sh_y *= 1.0 - brace;
         sub_l_sh_z = sub_l_sh_z * (1.0 - brace) - 0.22 * brace;
         sub_r_sh_z = sub_r_sh_z * (1.0 - brace) + 0.22 * brace;
-        sub_l_el_x = sub_l_el_x * (1.0 - brace) + 0.82 * brace;
-        sub_r_el_x = sub_r_el_x * (1.0 - brace) + 0.82 * brace;
+        sub_l_el_x = sub_l_el_x * (1.0 - brace) + ctx.brace_elbow * brace;
+        sub_r_el_x = sub_r_el_x * (1.0 - brace) + ctx.brace_elbow * brace;
     }
 
     let arm_demand = if proll > 0.15 || svault > 0.15 {

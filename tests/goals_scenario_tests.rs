@@ -1,3 +1,4 @@
+use game_tricking::falling::FallPhase;
 use game_tricking::{
     physics::{LimbInput, ParkourWorld},
     subconscious::AnatomicalJointLimits,
@@ -46,7 +47,8 @@ fn assert_rom(world: &ParkourWorld, ctx: &str) {
     };
     // A get up plays a recorded person, whose joints twist in ways these Euler ranges don't describe.
     // Elbows and knees still must not visibly bend the wrong way.
-    if world.fall.phase == game_tricking::falling::FallPhase::GettingUp {
+    // A limp body hitting the floor bends its neck and hips farther than a trained one moves them.
+    if matches!(world.fall.phase, FallPhase::GettingUp | FallPhase::Limp) {
         let slack = 0.28;
         check("l_elbow", a.l_elbow_x, [lim.elbow_x[0] - slack, lim.elbow_x[1] + slack]);
         check("r_elbow", a.r_elbow_x, [lim.elbow_x[0] - slack, lim.elbow_x[1] + slack]);
@@ -531,14 +533,16 @@ fn test_goal3_warehouse_wall_containment_and_bracing() {
         ("front_wall", vector![0.0, 0.94, 4.0], "S"),
     ];
 
-    for (label, start, key) in wall_tests {
+    // At a walk the hands catch the body. Whoever sprints into a wall is knocked back and may fall.
+    for ((label, start, key), pace) in wall_tests.into_iter().flat_map(|w| [(w, 0.25), (w, 1.0)]) {
         let mut world = ParkourWorld::new_at(start);
         let mut detector = TrickDetector::new(80.0);
         let mut saw_wall_contact = false;
         let mut max_arm_brace = 0.0_f32;
 
-        for _ in 0..105 {
-            let inp = keys_to_input(&[key]);
+        for _ in 0..if pace < 1.0 { 240 } else { 105 } {
+            let mut inp = keys_to_input(&[key]);
+            inp.move_dir = inp.move_dir.map(|d| d * pace);
             let telem = world.step(dt, inp);
             detector.update(dt, dt, &telem, &inp);
             assert_rom(&world, label);
@@ -571,7 +575,8 @@ fn test_goal3_warehouse_wall_containment_and_bracing() {
             detector.is_mid_trick()
         );
         assert!(saw_wall_contact, "[{label}] Must sense wall contact");
-        assert!(end.torso_up_dot > 0.70, "[{label}] Must stay upright bracing against wall");
+        let fell = matches!(world.fall.phase, FallPhase::Bracing | FallPhase::Limp | FallPhase::GettingUp);
+        assert!(end.torso_up_dot > 0.70 || (pace == 1.0 && fell), "[{label}] Must stay upright bracing against wall");
         assert!(!detector.is_mid_trick(), "[{label}] Bracing upright against wall must NOT falsely trigger slow-mo");
     }
 }

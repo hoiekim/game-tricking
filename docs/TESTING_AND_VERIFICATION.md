@@ -133,6 +133,15 @@ Plays `ROOM_CASES` in the warehouse with the real physics, steering and camera, 
 4. `an_unstable_landing_falls_at_once_and_stays_down`: fall mode within 0.1 s of touchdown, no support from then on, and only the get up raises the body.
 5. `a_shaky_landing_is_saved_by_the_legs`: steps bring it back; every push goes through a foot on the floor, never pulls and stays within the grip of shoes.
 
+### `tests/obstacle_tests.rs` (18 tests)
+Plays the runs of `src/obstacle_cases.rs` (14 courses at walk, jog and sprint).
+- A walk into something tall stops on its feet, a jog bumps back and is caught, a sprint costs balance and sometimes ends on the floor; low things trip; hands are up before the hit; a glancing hit staggers.
+- A trip tips the trunk over evenly and never speeds the body up.
+- Nothing is passed through or slid up, brushing past costs nothing, a vault made in time is no collision, and a run repeats exactly.
+- Up to a wall: within 30 degrees the feet stop and a palm lies on it (within 2 cm); at a slant the character turns along it without sliding; corners and ends.
+
+`cargo run --release --example obstacle_report` prints a table of all runs, and with a name (`rail-sprint`) one run step by step.
+
 ### `tests/gait_contact_tests.rs` (2 tests, 1 ignored)
 1. `gait_report_records_contacts_and_steps` — Sanity check that the gait recorder finds foot contacts and alternating strikes on the empty runway floor.
 2. `sprint_feet_stay_planted_and_timing_is_human` (`#[ignore]` until mocap tracking lands, issue #1) — Gait gate: planted-foot skate, step frequency, duty factor and flight time against motion-capture practice and published runner data. Run with `cargo test --release --test gait_contact_tests -- --ignored --nocapture`.
@@ -176,6 +185,9 @@ WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=/path/to/game-tricking \
 | `--capture-demo-video <dir>` | 24 fps sequence frames | Full gameplay montage frames ready for `ffmpeg` MP4 encoding |
 
 ---
+
+### Runs into obstacles
+`--capture-run-video <dir> --obstacle-review [CASE,...]` films the runs of `src/obstacle_cases.rs` from close by: 30 pictures per second, and 120 around the contact. A picture's number is its simulation step (1/120 s).
 
 ## 4. CI & Deployment Workflows (`.github/workflows/`)
 

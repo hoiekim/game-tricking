@@ -251,6 +251,13 @@ enum Foot {
     Loose,
 }
 
+impl Foot {
+    /// By how much of its duration a step is overdue.
+    fn late(&self) -> f32 {
+        if let Foot::Swinging(_, _, t, _) = self { (t - 0.9).max(0.0) } else { 0.0 }
+    }
+}
+
 /// State of the fight for balance.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Recovery {
@@ -330,7 +337,7 @@ impl ParkourWorld {
             })
             .sum();
         let spin = flat(l) / across.max(1.0);
-        let floor = self.sample_surface_y(com.x, com.y, com.z, 6.0);
+        let floor = self.floor_stood_on(self.sample_surface_y(com.x, com.y, com.z, 6.0));
         let h = (com.y - floor).clamp(0.4, 1.1);
         let catch = com
             + flat(vel) * (h / -self.gravity.y).sqrt()
@@ -357,7 +364,7 @@ impl ParkourWorld {
         m.com + vector![-(l.z * share + h * brake.x), 0.0, l.x * share - h * brake.z] / up
     }
 
-    fn sole(&self, side: usize) -> V {
+    pub(crate) fn sole(&self, side: usize) -> V {
         let shin = [BodyPart::LeftShin, BodyPart::RightShin][side];
         self.distal_point(shin, vector![0.0, -0.24, 0.0])
     }
@@ -600,7 +607,7 @@ impl ParkourWorld {
                 return Some(false);
             }
         }
-        if lean > GIVE_UP_LEAN || pelvis_y - m.floor < GIVE_UP_HEIGHT || time > GIVE_UP_TIME {
+        if lean > GIVE_UP_LEAN || pelvis_y - m.floor < self.lost_below(GIVE_UP_HEIGHT) || time > GIVE_UP_TIME || self.staggers_on(m.vel) {
             return Some(false);
         }
 
@@ -646,7 +653,7 @@ impl ParkourWorld {
         let planted = r.feet.iter().filter(|f| matches!(f, Foot::Planted(_))).count();
 
         // Both legs take the impact before one lifts for a step.
-        let absorbing = m.vel.y < ABSORBED && r.steps == 0;
+        let absorbing = m.vel.y < ABSORBED && r.steps == 0 && self.collisions.stunned <= 0.0;
         if !swinging && planted > 0 && out > OUT_OF_BALANCE && !absorbing {
             if r.steps >= MAX_STEPS {
                 return Some(false);
@@ -749,7 +756,7 @@ impl ParkourWorld {
             there = hold + flat(stop - hold) * ((time + STEP_DELAY) * pace).exp();
             let ahead = flat(there - hold);
             let past = if ahead.norm() > 1e-3 { ahead.normalize() } else { fwd };
-            to = there + past * STEP_MARGIN;
+            to = there + past * self.step_margin(STEP_MARGIN);
             // Keep the feet from crossing.
             let apart = (to - self.sole(1 - side)).dot(&right) * out;
             to += right * (out * (FEET_APART - apart).max(0.0));
@@ -776,6 +783,9 @@ impl ParkourWorld {
         let g = -self.gravity.y;
         let time = self.fall.time;
 
+        // Knocked back, the body stays low and leans against the way it is thrown.
+        let (toward, low) = self.leans_into_knock(m.vel);
+
         // Push of the ground through the planted soles.
         let planted =
             self.recovery.feet.iter().filter(|f| matches!(f, Foot::Planted(_))).count();
@@ -794,7 +804,8 @@ impl ParkourWorld {
                 })
                 .fold(0.0, f32::max);
             let stepping = planted < 2;
-            let target = STAND_HEIGHT
+            // Knocked back, it stays lower.
+            let target = (STAND_HEIGHT - low)
                 .min(0.09 + (LEG_REACH.powi(2) - far * far).max(0.09).sqrt() - if stepping { STEP_CROUCH } else { 0.0 });
             let strength = if planted == 2 { LEGS_FORCE } else { LEG_FORCE }
                 * (0.55 + 0.45 * ((height - 0.42) / 0.25).clamp(0.0, 1.0));
@@ -814,13 +825,16 @@ impl ParkourWorld {
                 let throw = if m.vel.y < -1.0 { THROW_FALLING } else { THROW_FORCE };
                 let push = push.min((throw * (m.com.y - cop.y).max(0.3) / away.max(1e-3)).max(LEAST_PUSH * mass * g));
                 let inertia = 9.0;
-                let upright = m.up.cross(&Vector::y());
+                let upright = m.up.cross(&toward);
                 let torque = upright * (inertia * RIGHTING[0]) - m.spin * (inertia * RIGHTING[1]);
                 let brake = (want_vel - flat(m.vel)) * (mass * BRAKE);
                 // Upright again, the legs brake the drift.
                 let tipping = (m.up.y.clamp(-1.0, 1.0).acos() / UPRIGHT_LEAN).max(m.spin.norm() / UPRIGHT_SPIN);
                 let righting = RIGHTING_SHARE - BRAKE_UPRIGHT * smooth(1.0 - tipping);
                 let (force, torque) = ground_reaction(cop - m.com, push, torque, brake, righting, m.vel, self.recovery.top_speed);
+                let slower = self.no_faster_than_knocked(force, m.vel);
+                let torque = torque + (cop - m.com).cross(&(slower - force));
+                let force = slower;
                 self.recovery.peak_push = self.recovery.peak_push.max(force.y);
                 let mut missing = force - contact.0;
                 missing.y = missing.y.max(0.0);
@@ -868,7 +882,8 @@ impl ParkourWorld {
                     let p = a + (b - a) * s;
                     let height = STEP_LIFT * (0.5 + flat(b - a).norm()).min(1.2);
                     let lift = height * smooth(t / 0.3) * (1.0 - smooth((t - 0.62) / 0.38));
-                    p + vector![0.0, lift - 0.02 * s, 0.0]
+                    let late = self.reaches_down(self.recovery.feet[i].late());
+                    p + vector![0.0, lift - 0.02 * s - late, 0.0]
                 }
                 // Not down yet: reach for where the body needs it.
                 Foot::Loose => {
@@ -888,7 +903,7 @@ impl ParkourWorld {
             (hip[i], knee[i]) = self.leg_to(i, target - lead);
         }
         let rot = self.rigid_body_set[torso_h].position().rotation;
-        let up = rot.inverse() * Vector::y();
+        let up = rot.inverse() * toward;
         // Trunk and head work against the lean.
         let (tip_x, tip_z) = (-up.z, up.x);
         let trouble = self.recovery.trouble;
@@ -1008,7 +1023,8 @@ impl ParkourWorld {
         const FASTEST: f32 = 14.0;
         let now = [0, 1].map(|i| [hip[i][0], hip[i][2], knee[i]]);
         let last = self.recovery.leg_targets.replace(now).unwrap_or(now);
-        let [k, d] = stiffness;
+        let tense = self.collisions.tense();
+        let (k, d) = (stiffness[0] * tense, stiffness[1] * tense.sqrt());
         let j = &self.rig.joints;
         for (i, (hj, kj)) in [(j.l_hip, j.l_knee), (j.r_hip, j.r_knee)].into_iter().enumerate() {
             let swinging = matches!(self.recovery.feet[i], Foot::Swinging(..));

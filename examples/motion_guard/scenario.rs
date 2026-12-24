@@ -4,6 +4,7 @@
 
 use bevy::math::{Quat, Vec3};
 use game_tricking::demo_scripts::DemoSequence;
+use game_tricking::obstacle_cases::ObstacleCase;
 use game_tricking::motion_edits::RunEdits;
 use game_tricking::move_edits::MoveMoment;
 use game_tricking::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
@@ -36,6 +37,8 @@ pub enum Place {
     Warehouse([f32; 3]),
     /// An endless empty floor, for steady running.
     Runway,
+    /// In full stride on the way to an obstacle: a name from `obstacle_cases`.
+    RunUp(&'static str),
 }
 
 /// The body thrown into the air: hips, turn (rad about x, y, z), speed and spin.
@@ -64,6 +67,8 @@ pub enum Kind {
     Fall,
     GetUp,
     Trick(Name),
+    /// Walking, jogging or sprinting into something.
+    Obstacle,
     /// The player's camera, which turns over with the body if `turns_over`. The keys are relative
     /// to the picture. `at` is when the player steers to the side (s).
     Camera { turns_over: bool, at: f32 },
@@ -132,6 +137,8 @@ pub struct Live {
     pub facing: f32,
     /// Speed of the fastest body part (m/s).
     pub fastest_part: f32,
+    /// Deepest visible part inside a wall or an obstacle (m).
+    pub in_obstacle: f32,
     /// The jump, trick or other single move under way, for the motion editor.
     pub moment: Option<MoveMoment>,
 }
@@ -601,6 +608,95 @@ pub const SCENARIOS: &[Scenario] = &[
         view: view(90.0, 6.0, 3.0),
         focus: (0.4, 2.0),
     },
+    // --- Obstacles ---
+    Scenario {
+        id: "wall-walk",
+        place: Place::RunUp("wall-walk"),
+        throw: None,
+        warm: 0.0,
+        seconds: 3.0,
+        keys: |_| run_up("wall-walk").input(),
+        kind: Kind::Obstacle,
+        view: view(270.0, 6.0, 3.0),
+        focus: (0.6, 2.4),
+    },
+    Scenario {
+        id: "wall-slant-walk",
+        place: Place::RunUp("wall_slant-walk"),
+        throw: None,
+        warm: 0.0,
+        seconds: 3.0,
+        keys: |_| run_up("wall_slant-walk").input(),
+        kind: Kind::Obstacle,
+        view: view(270.0, 6.0, 3.0),
+        focus: (0.6, 2.4),
+    },
+    Scenario {
+        id: "wall-along-jog",
+        place: Place::RunUp("wall_angled-jog"),
+        throw: None,
+        warm: 0.0,
+        seconds: 3.0,
+        keys: |_| run_up("wall_angled-jog").input(),
+        kind: Kind::Obstacle,
+        view: view(225.0, 6.0, 3.0),
+        focus: (0.2, 2.0),
+    },
+    Scenario {
+        id: "wall-hit-jog",
+        place: Place::RunUp("wall-jog"),
+        throw: None,
+        warm: 0.0,
+        seconds: 3.0,
+        keys: |_| run_up("wall-jog").input(),
+        kind: Kind::Obstacle,
+        view: view(270.0, 6.0, 3.0),
+        focus: (0.3, 1.9),
+    },
+    Scenario {
+        id: "wall-hit-sprint",
+        place: Place::RunUp("wall-sprint"),
+        throw: None,
+        warm: 0.0,
+        seconds: 3.0,
+        keys: |_| run_up("wall-sprint").input(),
+        kind: Kind::Obstacle,
+        view: view(270.0, 6.0, 3.0),
+        focus: (0.4, 2.0),
+    },
+    Scenario {
+        id: "crate-hit-sprint",
+        place: Place::RunUp("crate-sprint"),
+        throw: None,
+        warm: 0.0,
+        seconds: 3.0,
+        keys: |_| run_up("crate-sprint").input(),
+        kind: Kind::Obstacle,
+        view: view(90.0, 6.0, 3.0),
+        focus: (0.4, 2.0),
+    },
+    Scenario {
+        id: "trip-pallets-jog",
+        place: Place::RunUp("pallets-jog"),
+        throw: None,
+        warm: 0.0,
+        seconds: 3.0,
+        keys: |_| run_up("pallets-jog").input(),
+        kind: Kind::Obstacle,
+        view: view(180.0, 6.0, 3.0),
+        focus: (0.4, 2.0),
+    },
+    Scenario {
+        id: "trip-pallet-walk",
+        place: Place::RunUp("pallet-walk"),
+        throw: None,
+        warm: 0.0,
+        seconds: 3.0,
+        keys: |_| run_up("pallet-walk").input(),
+        kind: Kind::Obstacle,
+        view: view(90.0, 6.0, 3.0),
+        focus: (0.8, 2.2),
+    },
     // --- Camera ---
     Scenario {
         id: "camera-side-key",
@@ -641,6 +737,10 @@ pub const SCENARIOS: &[Scenario] = &[
     },
 ];
 
+fn run_up(case: &str) -> ObstacleCase {
+    ObstacleCase::find(case).expect("a case of obstacle_cases")
+}
+
 pub fn find(id: &str) -> Option<&'static Scenario> {
     SCENARIOS.iter().find(|s| s.id == id)
 }
@@ -672,6 +772,7 @@ impl Scenario {
         match self.place {
             Place::Warehouse(p) => ParkourWorld::new_at(Vector::from(p)),
             Place::Runway => ParkourWorld::new_runway_at(Vector::new(0.0, 0.94, 0.0)),
+            Place::RunUp(case) => run_up(case).start(),
         }
     }
 
@@ -726,6 +827,7 @@ impl Scenario {
                 out.live.push(Live {
                     telemetry: now.clone(),
                     facing: world.facing_yaw,
+                    in_obstacle: if self.kind == Kind::Obstacle { world.visible_depth_in_obstacles() } else { 0.0 },
                     fastest_part: world.rig.bodies.iter().map(fastest).fold(0.0, f32::max),
                     moment: world.move_clock.now,
                 });

@@ -583,18 +583,20 @@ impl ParkourWorld {
         input
     }
 
-    /// A knee is on the floor.
-    fn is_kneeling(&self) -> bool {
-        [BodyPart::LeftThigh, BodyPart::RightThigh].into_iter().any(|thigh| {
-            let knee = self.distal_point(thigh, vector![0.0, -0.21, 0.0]);
-            knee.y - self.sample_surface_y(knee.x, knee.y + 0.2, knee.z, 2.0) < 0.10
-        })
-    }
-
     fn trunk_on_floor(&self) -> bool {
         [BodyPart::Pelvis, BodyPart::Torso, BodyPart::Head]
             .into_iter()
             .any(|p| self.part_on_floor(p))
+    }
+
+    /// A knee is on the floor.
+    pub(crate) fn is_kneeling(&self) -> bool {
+        [BodyPart::LeftThigh, BodyPart::RightThigh].into_iter().any(|thigh| {
+            let knee = self.distal_point(thigh, vector![0.0, -0.21, 0.0]);
+            let under = self.sample_surface_y(knee.x, knee.y + 0.2, knee.z, 2.0);
+            // (A shin that stands in front of a stack of pallets has its knee over the top.)
+            knee.y - under < 0.10 && self.floor_stood_on(under) > under - 0.10
+        })
     }
 
     fn floor_contact_except_shins(&self) -> bool {
@@ -909,7 +911,10 @@ impl ParkourWorld {
                 Rotation::from_euler_angles(inside(x, lim[0]), inside(y, lim[1]), inside(z, lim[2]));
             let err = (inner * q_rel.inverse()).scaled_axis();
             if err.norm() > 1e-3 {
-                self.set_rotation_motor(joint, err, [3000.0, 120.0]);
+                // Thrown headlong by an obstacle, the neck has to hold the weight of the whole body.
+                let hold =
+                    if child == BodyPart::Head && self.collisions.since_hit < 5.0 { [60000.0, 700.0] } else { [3000.0, 120.0] };
+                self.set_rotation_motor(joint, err, hold);
             }
         }
 
@@ -955,6 +960,7 @@ impl ParkourWorld {
             [im.x, im.y, im.z].map(|c| 2.0 * c.clamp(-1.0, 1.0).asin())
         };
         let axes = [JointAxis::AngX, JointAxis::AngY, JointAxis::AngZ];
+        let tense = self.collisions.tense();
         let joints = [
             (self.rig.joints.spine, pose.spine, tone.trunk),
             (self.rig.joints.neck, pose.neck, tone.neck),
@@ -962,6 +968,7 @@ impl ParkourWorld {
             (self.rig.joints.r_hip, pose.hip[1], tone.legs),
         ];
         for (jh, euler, [k, d]) in joints {
+            let (k, d) = (k * tense, d * tense.sqrt());
             if let Some(j) = self.impulse_joint_set.get_mut(jh) {
                 for (axis, x) in axes.into_iter().zip(per_axis(euler)) {
                     j.data.set_motor(axis, x, 0.0, k, d);

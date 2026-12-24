@@ -553,27 +553,27 @@ fn criterion_07_alive_idle_stability_and_foot_grounding() {
 fn criterion_08_authentic_environment_contacts() {
     let dt = 1.0 / 60.0;
 
-    // 8a: Wall brace — no wall penetration, hands reach forward, legs stop running in place!
+    // 8a: Wall brace — no wall penetration, and with the stick still held into the wall after the
+    // sprint has bounced off it, hands on the wall and legs that don't run in place.
     let mut wall_w = ParkourWorld::new_at(vector![-7.5, 0.94, 2.0]);
     let mut brace_hip_min = f32::MAX;
     let mut brace_hip_max = f32::MIN;
-    let mut max_sh_brace = 0.0_f32;
-    for f in 0..120 {
+    let mut palms_on_wall = true;
+    for f in 0..240 {
         let telem = wall_w.step(dt, LimbInput { move_dir: [-1.0, 0.0], ..Default::default() });
         assert!(telem.pelvis_pos[0] > -10.2, "Character clipped into left wall!");
         let a = wall_w.measure_joint_angles();
-        if f >= 75 && telem.wall_contact {
+        if f >= 195 && telem.wall_contact {
             brace_hip_min = brace_hip_min.min(a.l_hip[0]);
             brace_hip_max = brace_hip_max.max(a.l_hip[0]);
-            max_sh_brace = max_sh_brace.max(a.l_shoulder[0].to_degrees());
+            palms_on_wall &= wall_w.walls.palms().iter().any(|p| p.is_some_and(|(_, weight)| weight > 0.9));
         }
     }
     let brace_leg_swing = (brace_hip_max - brace_hip_min).to_degrees();
     println!(
-        "[C8a Wall Brace] brace_arm={:.1}deg, braced_leg_swing={:.1}deg",
-        max_sh_brace, brace_leg_swing
+        "[C8a Wall Brace] palms_on_wall={palms_on_wall}, braced_leg_swing={brace_leg_swing:.1}deg"
     );
-    assert!(max_sh_brace >= 35.0, "Hands must raise forward to brace against brick wall");
+    assert!(palms_on_wall, "A hand must be on the brick wall to brace against it");
     assert!(brace_leg_swing < 18.0, "Legs must NOT pump in place while stopped against wall (got {:.1} deg)", brace_leg_swing);
 
     // 8b: Crate hand-vault — clears 1.10m crate top cleanly without self-collision

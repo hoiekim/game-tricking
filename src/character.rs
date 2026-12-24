@@ -540,6 +540,10 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
         let shin_dir = carry(ps, rs, sub3(sv.phys_ankle, sv.phys_knee));
         let thigh_fix = arc(thigh_dir, sub3(sv.knee, sv.hip));
         let shin_fix = arc(shin_dir, sub3(sv.ankle, sv.knee));
+        // After a collision the stride comes back from whatever pose the legs are in.
+        let on = if world.collisions.since_hit < 3.0 { (3.0 * sv.weight).min(1.0) } else { 1.0 };
+        let (thigh_fix, shin_fix) =
+            (Quat::IDENTITY.slerp(thigh_fix, on), Quat::IDENTITY.slerp(shin_fix, on));
         if k == 0 {
             q_lthigh = (thigh_fix * q_lthigh).normalize();
             q_lshin = (shin_fix * q_lshin).normalize();
@@ -913,7 +917,12 @@ fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Q
             set_leaning(&mut rot, foot, toe, 90.0 + flat + lift, f32::NAN, &[toe]);
         }
     }
-    std::array::from_fn(|i| bones[i].slerp(rot[i], w).normalize())
+    // Hands that come up to meet an obstacle leave the arm swing.
+    let arms = w * (1.0 - world.collisions.brace);
+    std::array::from_fn(|i| {
+        let w = if matches!(i, 6..=8 | 10..=12) { arms } else { w };
+        bones[i].slerp(rot[i], w).normalize()
+    })
 }
 
 /// Drives all 21 glTF armature bones every frame from the Rapier 3D articulated rigid bodies PLUS

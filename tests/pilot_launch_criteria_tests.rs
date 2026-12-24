@@ -453,8 +453,9 @@ fn pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault() {
     // sprint stride, whose lean swings by several degrees).
     let mut end_ups = Vec::new();
 
-    // 3.5 s keeps the run-out clear of the back plinth: the jump now carries the run-up speed farther.
-    for i in 0..210 {
+    // 3.3 s keeps the run-out clear of the back plinth, which trips whoever runs into it.
+    const FRAMES: usize = 198;
+    for i in 0..FRAMES {
         let t = i as f32 * DT;
         let pre = world.compute_telemetry();
         let input = if t < 0.35 {
@@ -485,7 +486,7 @@ fn pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault() {
         };
         let telem = world.step(DT, input);
         detector.update(DT, DT, &telem, &input);
-        if i >= 210 - 15 {
+        if i >= FRAMES - 15 {
             end_ups.push(telem.torso_up_dot);
         }
         if telem.just_rolled {

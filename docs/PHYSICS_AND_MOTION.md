@@ -135,6 +135,31 @@ What still holds the body up otherwise: standing, walking and running use a bala
   - *Gathering*: over 0.45 to 1.5 s, longer the further the limbs have to go, trunk and limbs move from the limp pose into the recording. Hands and feet travel straight between the two places, so they stay out of the floor; a leg with far to go passes with the knee out to the side.
   - *Playing*: the recording runs at 1.25 times its speed. The simulated bodies are set to it after each solver step, so the visible bones and the physics agree and nothing slides. Control returns when it ends in the idle stance, or as soon as the character stands if the player wants to move.
 
+## Running Into Things (`src/collisions.rs`)
+
+The solver's contacts decide what a hit does. The code adds what a person does about one.
+
+- **Seeing it come**: with something taller than 0.60 m in the way, the hands come up 0.42 s ahead. Anything lower goes unnoticed, and trips.
+- **One body**: while running, the visible limbs follow the gait and not the simulated ones. Right before anything visible touches the obstacle (45 ms), the simulated body takes on the visible pose and motion and is what is shown, so what is seen to hit is what hits. The feet get toes for that time.
+- **Letting go**: drive and upright support fade with the closing speed (from 1.0 to 1.8 m/s) for as long as the hit lasts. Nothing pushes the body back but the contact, with some bounce from flesh and bent arms.
+- **What's left**: when the hit is over, `react_to_knock` (`falling.rs`) judges the body as it moves then: it carries on, fights for balance or falls. A leg caught by something lower than the hips counts at once, so the hands go forward right away.
+- **Tripping**: with a leg caught, the floor carries the body from behind its center of mass and tips it over (`tipped_over_feet`), at no more than 4.5 rad/s. Trunk and legs tense again over 0.20 s. A knee on the floor is a fall, since only a get up rises from there.
+- **Stepping back**: knocked back, the body stays low and leans against the way it is thrown (`leans_into_knock`), like recorded people do. Still faster than 1.5 m/s after 1.0 s, it goes over (`staggers_on`).
+- **Never faster**: while fighting for balance after a hit, the legs can't push the body much beyond the speed that the hit left it (`no_faster_than_knocked`).
+- **Afterwards** the stick does nothing until the body stands again, and into the same obstacle it is no more than a walk.
+- **Moves made in time** (vault, wall kick, jump, roll) are none of this. A vault pressed after the body has taken over starts from the running body as it would have been.
+
+The camera doesn't see the moment of taking over (`head_for_camera`).
+
+## Walking Up to a Wall (`src/walls.rs`)
+
+With the stick held into a wall under control, the angle between the movement and straight at the wall decides:
+
+- **Within 30 degrees**: the character stops within reach, the legs stand still, and the hands lie on the wall (`place_hands`, two-bone reach to fixed spots). On things between 0.80 and 1.20 m high they lie on top.
+- **More than that**: it turns and goes along the wall, the way it was already heading. At speed it sees the turn coming up to 0.6 s ahead; in front of something that can be vaulted it turns only right at it.
+
+The choice holds until the angle is 4 degrees past the line. In a corner the second wall is judged by the same rule, and two walls that leave no way on stop the body. Past the end of a wall the stick counts again once the whole body is past. Whoever arrives faster than 1.7 m/s and square on can't stop in time, and hits the wall.
+
 ## 6. Head-Centered Camera, Inversion Toggle & Camera-Relative Steering
 
 ### Head-Centered Pivot & Head-Turn Pan (`src/main.rs`)

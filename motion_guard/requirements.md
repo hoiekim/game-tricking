@@ -216,7 +216,53 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 
 ## Obstacles
 
-Scenes of running and falling into things go here, once collisions are physical.
+### wall-walk: Walking up to a wall
+- **Wanted:** The character stops within reach, lets its legs be, and catches itself with its hands on the wall.
+- **Look for:** Legs that keep walking, hands that float in front of the wall, go into it or slide on it, a body that shakes or leans through.
+- **Limits:** `fell = 0`, `balance_time = 0`, `end_speed <= 0.1`, `end_tilt <= 12`, `into_obstacle <= 5`, `into_floor <= 5`
+- **Asked:** Dec 24, 2026: "the character should not move the legs and instead catch itself with hand on the wall" within 30 degrees of straight at it.
+
+### wall-slant-walk: Walking up to a wall, 20 degrees off
+- **Wanted:** The same as straight on: it stops with a hand on the wall.
+- **Look for:** Sliding sideways along the wall while the legs walk forward.
+- **Limits:** `fell = 0`, `balance_time = 0`, `end_speed <= 0.1`, `sideways <= 8`, `into_obstacle <= 5`
+- **Asked:** Dec 24, 2026, as above.
+
+### wall-along-jog: Jogging at a wall at 45 degrees
+- **Wanted:** The character turns to run along the wall, in the direction it was already heading.
+- **Look for:** A body that slides one way while the legs run another, a shoulder in the wall, turning back and forth.
+- **Limits:** `fell = 0`, `balance_time = 0`, `end_speed >= 1.8`, `sideways <= 8`, `into_obstacle <= 5`
+- **Asked:** Dec 24, 2026: "the character should turn toward the sheer direction of the wall."
+
+### wall-hit-jog: Jogging into a wall
+- **Wanted:** The hands come up, the wall stops the body, and it takes a step or two to find its balance.
+- **Look for:** Stopping as if by magic, no give in arms and trunk, limbs in the wall.
+- **Limits:** `fell = 0`, `balance_time >= 0.1`, `end_speed <= 0.3`, `into_obstacle <= 12`
+- **Asked:** Dec 24, 2026: "the physics should executed causing the character to collide, pushed off, or trip into falling or stumbling."
+
+### wall-hit-sprint: Sprinting into a wall
+- **Wanted:** A hard hit: the body folds against the wall, comes back off it and fights for balance or goes down.
+- **Look for:** Sticking to the wall, sliding up it, standing upright at once.
+- **Limits:** `balance_time >= 0.1`, `end_speed <= 0.5`, `into_obstacle <= 15`
+- **Asked:** Dec 24, 2026, as above.
+
+### crate-hit-sprint: Sprinting into the crate
+- **Wanted:** The hips stop at the crate, the chest goes on over it, and the body is thrown back.
+- **Look for:** Gliding up onto the crate without a vault, legs through it.
+- **Limits:** `balance_time >= 0.1`, `end_speed <= 0.5`, `into_obstacle <= 15`
+- **Asked:** Dec 24, 2026, as above.
+
+### trip-pallets-jog: Tripping over a stack of pallets
+- **Wanted:** A leg catches on the stack, the body goes over it with the hands thrown forward, and lies there.
+- **Look for:** Stepping up as if the stack weren't there, hands that stay back, a head that lands first.
+- **Limits:** `fell = 1`, `into_obstacle <= 12`, `into_floor <= 8`
+- **Asked:** Dec 24, 2026, as above.
+
+### trip-pallet-walk: Catching a foot on a pallet
+- **Wanted:** At a walk one catch of the foot is a stumble: the character steps on over it and keeps walking.
+- **Look for:** A fall from next to nothing, or no reaction at all.
+- **Limits:** `fell = 0`, `end_speed >= 0.8`, `end_tilt <= 20`, `into_obstacle <= 12`
+- **Asked:** Dec 24, 2026, as above.
 
 ## Camera
 
