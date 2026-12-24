@@ -404,11 +404,11 @@ pub fn spawn_hud(mut commands: Commands) {
             p.spawn((
                 Text::new(
                     "TRICK RECIPES (Combine timing & momentum):\n\
-                     - CORKSCREW:     Run [W] -> Swing Kick [2] + Arch [K]/[U] -> [Space] -> [Shift + Q]\n\
+                     - CORKSCREW:     Run [W] -> Kick [2] + Arch [K]/[U] + [Space] -> [Shift + Q]\n\
                      - CART-FULL:     Run [W] -> Plant [O + J/L] -> Push [Space] -> [Shift + Q]\n\
-                     - BACKFLIP:      Arch [K] + Arms Up [U] + [Space] -> Tuck [Shift]\n\
-                     - FRONTFLIP:     Run [W] -> Bend [I] + [Space] -> Tuck [Shift]\n\
-                     - SIDEFLIP:      Run [W] -> Roll [J/L] + [Space] -> Tuck [Shift]\n\
+                     - BACKFLIP:      [K] + [U] + [Space] together -> Tuck [Shift]\n\
+                     - FRONTFLIP:     Run [W] -> [I] + [Space] together -> Tuck [Shift]\n\
+                     - SIDEFLIP:      Run [W] -> [J/L] + [Space] together -> Tuck [Shift]\n\
                      - B-TWIST:       Run [W] -> Dip [I] + Head [Q/E] + [Space] -> Wrap [Shift + Q/E]\n\
                      - WALL-KICK FLIP:Jump at Wall -> [Space + K/Q] -> Tuck [Shift]\n\
                      - SPEED VAULT:   Sprint at Crate or Gold Rail -> Hold [O] + [Space]",

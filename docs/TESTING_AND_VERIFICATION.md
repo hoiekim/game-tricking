@@ -1,13 +1,13 @@
 # Testing, Visual Verification & CI Reference
 
-**STRIDE** enforces physics accuracy, biomechanical naturalness, and gameplay feel through **50 automated integration tests** across 8 suites plus 6 deterministic headless visual-capture modes.
+**STRIDE** enforces physics accuracy, biomechanical naturalness, and gameplay feel through **63 automated integration tests** across 9 suites plus 6 deterministic headless visual-capture modes.
 
 ---
 
 ## 1. Running the Automated Test Suite
 
 ```bash
-# Run all 50 tests
+# Run all 63 tests
 cargo test
 
 # Run with detailed biomechanical telemetry printouts
@@ -21,7 +21,7 @@ cargo test --test motion_naturalness_audit -- --nocapture
 
 ---
 
-## 2. Complete Inventory of All 50 Automated Tests
+## 2. Complete Inventory of All 63 Automated Tests
 
 ### `tests/motion_quality_criteria_tests.rs` (10 tests)
 1. `criterion_01_no_body_self_collision_across_all_motions` — Checks exact 3D capsule-segment clearances across 12 non-adjacent limb pairs through idle, walk, sprint, jump, crouch, vault, roll, Corkscrew, and Cart-Full.
@@ -44,7 +44,7 @@ cargo test --test motion_naturalness_audit -- --nocapture
 6. `test_goal3_elevated_obstacles_jump_stand_run_and_drop` — Jumping onto, standing steadily on, and dropping cleanly off the 0.70 m plinth and 1.50 m shipping container.
 7. `test_goal3_obstacle_hand_vault_and_airborne_wall_kick` — Vaulting the teal crate and airborne wall-kick rebounds.
 8. `test_goal2_and_3_mobile_single_thumb_cork_and_container_drop_trick` — Mobile 1-limb-at-a-time Corkscrew timing and container-drop Corkscrew.
-9. `test_biomechanical_realism_corkscrew_and_cartfull` — Strict quantitative audit of head clearance (`>= 0.36 m`), apex height (`1.75..2.45 m`), takeoff smoothness, tight wrap hand distance (`<= 0.36 m`), pinched feet (`<= 0.42 m`), and athletic landing height (`>= 0.68 m`).
+9. `test_biomechanical_realism_corkscrew_and_cartfull` — Strict quantitative audit of head clearance (`>= 0.36 m`), apex height (`1.75..2.45 m`), takeoff smoothness, tight wrap hand distance (`<= 0.40 m`), pinched feet (`<= 0.42 m`), and athletic landing height (`>= 0.68 m`).
 
 ### `tests/physical_fidelity_tests.rs` (8 tests)
 1. `fidelity_f1_conservation_of_angular_momentum_in_free_fall` — Verifies `Q`, `E`, and `Shift + Q` in a neutral jump create zero phantom helicopter spin (`dL/dt ≈ 0`).
@@ -55,6 +55,21 @@ cargo test --test motion_naturalness_audit -- --nocapture
 6. `fidelity_f6_ballistic_horizontal_trajectory_no_air_steering` — Verifies `WASD` produces zero horizontal CoM deflection in free fall.
 7. `fidelity_f7_no_magic_upside_down_midair_righting` — Verifies upside-down free-fall bodies follow ballistic rotation without magical mid-air flipping upright.
 8. `fidelity_f8_single_limb_honesty_matrix_ground_and_air` — Exhaustive matrix checking every single conscious input in isolation on ground and in air.
+
+### `tests/push_off_tests.rs` (13 tests)
+1. `a_standing_jump_coils_before_it_leaves_the_ground`: the center of mass dips before toe-off and the takeoff takes a real crouch.
+2. `a_push_in_midair_shakes_the_body_and_moves_it_nowhere`: joints twitch, the fall and the angular momentum stay the same.
+3. `holding_push_through_a_landing_does_not_jump` and
+4. `a_jump_right_after_a_drop_is_prepared_too`: a landing is cushioned, and the next jump gathers first.
+5. `one_foot_gives_a_smaller_jump_than_two`.
+6. `a_finished_bend_gives_a_small_hop_and_no_rotation`: bend, arch and roll, held and complete before the push.
+7. `a_bend_thrown_with_the_push_turns_the_body_its_own_way`: forward, back and to the side.
+8. `angular_momentum_stays_constant_in_the_air`, whatever is pressed.
+9. `a_flip_needs_a_tuck_to_come_around`.
+10. `the_lean_sets_the_direction`: forward, back, left and right.
+11. `crouching_first_saves_the_coil`.
+12. `a_runner_can_jump_from_any_part_of_the_stride`.
+13. `walking_off_a_ledge_mid_coil_cancels_the_jump`.
 
 ### `tests/player_behavior_tests.rs` (6 tests)
 1. `test_idle_standing_no_bounce` — Zero vertical pelvis bounce over extended idle standing.
@@ -122,6 +137,7 @@ WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=/path/to/game-tricking \
 | CLI Flag | Output | Purpose |
 | :--- | :--- | :--- |
 | `--capture-run-video <dir> [--no-foot-lock]` | 216 frames @ 24 fps | Side-view straight runs at slow jog, run and sprint input (issue #1); `--no-foot-lock` renders without visual foot planting for before/after comparison |
+| `--capture-run-video <dir> --push-review [CASE,...]` | 84 frames per case, 48 per second | Scripted push-offs (`PUSH_CASES`): standing, in midair, on one foot, from finished and unfinished bends; 24 fps playback is half speed |
 | `--capture-demo <dir>` | 6 hero PNGs | Character front, closeup, warehouse establishing, Cart-Full hand-plant, Cart-Full twist apex, Corkscrew apex |
 | `--capture-scenarios <dir>` | 6 scenario PNGs | Sprint stride, jump cushion, plinth stand, wall-brace, vault, container drop |
 | `--capture-filmstrips <dir>` | Multi-angle trick strips | 3/4 + side-view biomechanics frames for Corkscrew and Cart-Full |
@@ -133,5 +149,5 @@ WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=/path/to/game-tricking \
 
 ## 4. CI & Deployment Workflows (`.github/workflows/`)
 
-- **[`ci.yml`](../.github/workflows/ci.yml)**: Runs on every push and PR to `main` on `ubuntu-latest`, installing X11 build headers and executing `cargo test -- --nocapture` across all 50 tests.
+- **[`ci.yml`](../.github/workflows/ci.yml)**: Runs on every push and PR to `main` on `ubuntu-latest`, installing X11 build headers and executing `cargo test -- --nocapture` across all 63 tests.
 - **[`deploy-web.yml`](../.github/workflows/deploy-web.yml)**: Runs on every push to `main` (and `workflow_dispatch`), compiling the `wasm32-unknown-unknown` release bundle via `trunk build --release --public-url /game-tricking/` and publishing `dist/` directly to GitHub Pages.

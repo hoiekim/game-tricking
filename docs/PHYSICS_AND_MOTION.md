@@ -76,15 +76,35 @@ To avoid the "chest being pulled by an invisible rope" feel:
 
 ---
 
-## 5. Free-Fall Physical Fidelity (`F1–F8`)
+## 5. Push-Off & Free-Fall Physical Fidelity (`F1–F8`)
 
-Once feet and hands leave support (and `takeoff_drive.remaining <= 0`):
+### Push-off (`src/push_off.rs`)
+
+A push is a push against the ground. `PushOff` runs three phases:
+
+1. **Gather**: the body coils (hips, knees, arms back). It starts only with a foot on or close to the ground, and it is skipped as far as the body is already crouched. A fall is cushioned first.
+2. **Extend**: the legs straighten. Only now is there an outside force, the ground's reaction under the planted feet. Its line runs through the center of mass, so by itself it turns nothing. Its size and direction depend on:
+   - *stance*: one foot pushes with less than two (a leg still swinging up adds part of the difference);
+   - *posture*: the farther the trunk is bent, arched or rolled, or a leg is held up, the less stroke is left; feet that aren't under the body send the jump the way it leans;
+   - *run-up*: horizontal speed is kept.
+3. **Flight**: the outside force ends the moment the feet are off the floor. With no foot down a press only makes the body try (`AirAttempt`): it twitches, and the center of mass keeps falling.
+
+**Rotation comes from a limb that is still moving.** A bend, arch, roll, head turn or kick that begins with the push (held for at most `THROW_FRESH` before it) is drawn back in the coil and thrown during the extension, and the reaction to that throw is the only moment the feet put into the body. Once the motion is finished there is nothing left to throw, so a push from a held bend is a small hop without rotation. An untucked throw doesn't bring the body all the way round; tucking does.
+
+The hand-plant push (Cart-Full), the vault and the wall-kick still use their own `TakeoffDrive`.
+
+`cargo run --release --example push_report` prints what each scripted push in `demo_scripts::PUSH_CASES` does (takeoff time, height, angular momentum), and `--capture-run-video <dir> --push-review` renders them.
+
+### Free fall
+
+Once feet and hands leave support:
 - **Strict Conservation of Angular Momentum (`dL/dt = 0`)**: External vestibular head-righting and upright stabilization torques turn off (`0.0`). Turning the head (`Q/E`) in mid-air from a plain jump produces internal neck/hip counter-rotation only—never phantom helicopter spin.
 - **Orthogonal Grounded & Mid-Air Tuck (`Shift`)**:
   - On the ground, holding `Shift` bends both knees (~90°) and hips into a rock-steady athletic crouch (`~0.66 m`) without bouncing.
   - In mid-air, holding `Shift + Q/E` keeps both arms wrapped and knees tucked while turning the head cleanly (head turn never untucks the body).
-- **Inertia-Change Spin Acceleration (`L = I * omega`)**: Tucking lowers `air_inertia_factor` (`1.0 -> 0.62`), scaling **existing** takeoff angular velocity proportionally (`0 * ratio == 0` on plain jumps).
-- **Fröhlich Tilt-Twist Coupling**: Only when real takeoff angular momentum exists (`has_real_spin == true`), turning the head + wrapping tilts the longitudinal axis into `L`, converting flip momentum into longitudinal twist.
+- **Inertia-Change Spin Acceleration (`L = I * omega`)**: Whole-body angular momentum is measured at toe-off and held after every step (`hold_flight_momentum`), so tucking speeds up the spin only because the limbs really come closer to the axis.
+- **Fröhlich Tilt-Twist Coupling**: When the takeoff gave real angular momentum, turning the head + wrapping tilts the body's long axis away from `L` at a limited rate, which turns part of the flip into twist. The total stays the same.
+- **Opening for the Landing**: The subconscious opens a tuck in time to come down feet first, by posture alone.
 - **Ballistic Trajectory**: Zero mid-air horizontal steering (`WASD` does not push the CoM in free fall) and zero magic upside-down righting.
 
 ---

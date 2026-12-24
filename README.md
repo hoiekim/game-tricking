@@ -41,7 +41,7 @@ Every character movement emerges from three clearly separated layers:
 # Run interactive 3D game
 cargo run --release
 
-# Run all 50 automated CI tests across 8 test suites
+# Run all 63 automated CI tests across 9 test suites
 cargo test -- --nocapture
 
 # Capture 6 deterministic hero screenshots (Linux headless example)
@@ -75,7 +75,7 @@ trunk build --release
 | `U / O` | `ARMS UP / PLANT` | Raise Arms Overhead / Plant Hands (Cart-Full entry & Speed Vault) |
 | `Shift` | `TUCK` | Grounded Tuck Crouch / Airborne Tight Wrap (accelerates existing spin) |
 | `1 / 2` | `KICK L / R` | Kick Left / Right Leg |
-| `Space` | `PUSH` | Push Off (Jump / Kicker Launch / Speed Vault / Wall-Kick) |
+| `Space` | `PUSH` | Push Off the ground: crouch, then extend (Jump / Kicker Launch / Speed Vault / Wall-Kick). With no foot down it only makes the body twitch |
 | `Mouse Drag` | — | Orbit Camera Around Head |
 | `V` | `INV CAM` Button | Toggle Inversion-Following Camera (`OFF` = stay upright, `ON` = roll with head) |
 | `C` | — | Cycle Camera Distance Presets (Close Chase / Low Hero / Wide Arena) |
@@ -87,24 +87,27 @@ trunk build --release
 
 ### Trick Recipes (Work From Any Facing Direction)
 
-- **Corkscrew**: Run `[W]` -> Swing Kick `[2]` + Arch `[K]` / Arms Up `[U]` -> `[Space]` -> Wrap `[Shift + Q]` -> release `[Shift]` to land.
+A flip starts from a body part that is still moving when the feet push: press the bend, arch, roll, turn or kick **together with** `[Space]` (up to about 0.15 s before it), then tuck. If the bend is already finished and only held, the push gives a small hop with no rotation. Two feet, a run-up and an upright body jump highest; one foot or a folded body jump low, and a lean sends the jump that way.
+
+- **Corkscrew**: Run `[W]` -> Swing Kick `[2]` + Arch `[K]` / Arms Up `[U]` + `[Space]` -> Wrap `[Shift + Q]` -> release `[Shift]` to land.
 - **Cart-Full**: Run `[W]` -> Plant `[O + J/L]` (triggers Hand-Plant Slow-Mo) -> Push `[Space]` -> Wrap `[Shift + Q]` -> release `[Shift]` to land.
-- **Backflip / Frontflip / Sideflip**: Arch `[K]` / Bend `[I]` / Roll `[J/L]` + `[Space]` -> Tuck `[Shift]` -> release to land.
+- **Backflip / Frontflip / Sideflip**: Arch `[K]` / Bend `[I]` / Roll `[J/L]` pressed together with `[Space]` -> Tuck `[Shift]` in the air (without it the flip doesn't come all the way round) -> release to land.
 - **Butterfly Twist (B-Twist)**: Run `[W]` -> Dip `[I]` + Head `[Q/E]` + `[Space]` -> Wrap `[Shift + Q/E]`.
 - **Wall-Kick Flip**: Jump toward any brick wall -> Tap `[Space + K/Q]` on wall contact -> Tuck `[Shift]`.
 - **Speed Vault (1.0x Full Speed)**: Sprint at the teal crate or gold steel rail -> Hold `[O]` Plant + `[Space]`.
 - **Parkour Safety Roll (1.0x Full Speed)**: Jump or drop at speed -> Hold `[I]` Bend on touchdown to roll 360° smoothly back into a sprint.
 - **Kicker Ramp Big Air**: Sprint up the hazard-striped ramp on the left lane -> Press `[Space]` (+ flip input) at the lip.
 
-## Automated CI Suite (50 Tests)
+## Automated CI Suite (63 Tests)
 
-All 50 tests run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
+All 63 tests run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
 
 | Test Suite | Tests | Scope |
 | :--- | :---: | :--- |
 | `tests/motion_quality_criteria_tests.rs` | 10 | 3D self-collision clearance, ROM & smoothness, walk, sprint, jump, turns/braking, idle, contacts, transitions, trick flow |
 | `tests/goals_scenario_tests.rs` | 9 | Multi-heading human tricks, mobile single-thumb timing, wall containment, elevated obstacles, biomechanics realism |
 | `tests/physical_fidelity_tests.rs` | 8 | Free-fall `dL/dt = 0`, tuck+head orthogonality, grounded tuck, inertia conservation, Fröhlich tilt-twist, ballistic flight, single-limb honesty |
+| `tests/push_off_tests.rs` | 13 | Push needs ground contact and a crouch, midair and one-foot pushes, posture sets direction and height, rotation only from a limb still moving, constant angular momentum in flight |
 | `tests/player_behavior_tests.rs` | 6 | Zero-bounce idle, coordinated run, subconscious dominance hierarchy, ROM adversarial stress, full session, touch merging |
 | `tests/pilot_launch_criteria_tests.rs` | 5 | Ramp big-air, steel rail vault, container climb, expanded tricks, organic XP/combo/grading, safety roll |
 | `tests/motion_naturalness_audit.rs` | 4 | 60 Hz LDJ smoothness, sprint knee-fold phase lag, full-speed Speed Vault, compact 360° Parkour Roll, trick landing silhouettes |
