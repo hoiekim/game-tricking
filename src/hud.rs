@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 
 use crate::{
+    falling::FallPhase,
     physics::{LimbInput, PhysicsTelemetry},
     tricks::{StyleGrade, TrickDetector, TrickPhase},
 };
@@ -393,6 +394,7 @@ pub fn spawn_hud(mut commands: Commands) {
                      [W/A/S/D] Camera-Relative Move   [Space] Push Off (Jump / Vault / Wall-Kick)\n\
                      [Q / E] Turn Head (+Cam Pan)     [I / K] Torso Bend / Arch   [J / L] Torso Roll\n\
                      [U / O] Arms Up / Plant          [Shift] Tuck & Wrap         [1 / 2] Kick L / R Leg\n\
+                     [G] Get Up (after a fall)\n\
                      [Mouse Drag] Head-Orbit Cam      [V] Inversion Cam Toggle    [C] Preset  [F3] Telemetry",
                 ),
                 TextFont {
@@ -640,7 +642,15 @@ pub fn update_hud(
 
     // 4. Contextual Body-Flow Coaching Pill
     if let Ok(mut text) = q.texts.p6().get_single_mut() {
-        let hint = if detector.phase == TrickPhase::HandPlantEntry {
+        let hint = if telem.can_get_up {
+            "DOWN  ->  Press [G] to GET UP".to_string()
+        } else if telem.fall_phase == FallPhase::Bracing {
+            "FALLING!  Instinct has taken over".to_string()
+        } else if telem.fall_phase == FallPhase::Limp {
+            "DOWN  ->  Catching your breath...".to_string()
+        } else if telem.fall_phase == FallPhase::GettingUp {
+            "GETTING UP...".to_string()
+        } else if detector.phase == TrickPhase::HandPlantEntry {
             "HAND-PLANT!  ->  Push [Space]  ->  Wrap [Shift + Q/E] for CART-FULL".to_string()
         } else if detector.phase == TrickPhase::AirborneTrick {
             if input.arm_tuck {

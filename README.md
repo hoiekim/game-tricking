@@ -41,7 +41,7 @@ Every character movement emerges from three clearly separated layers:
 # Run interactive 3D game
 cargo run --release
 
-# Run all 63 automated CI tests across 9 test suites
+# Run all automated CI tests
 cargo test -- --nocapture
 
 # Capture 6 deterministic hero screenshots (Linux headless example)
@@ -76,6 +76,7 @@ trunk build --release
 | `Shift` | `TUCK` | Grounded Tuck Crouch / Airborne Tight Wrap (accelerates existing spin) |
 | `1 / 2` | `KICK L / R` | Kick Left / Right Leg |
 | `Space` | `PUSH` | Push Off the ground: crouch, then extend (Jump / Kicker Launch / Speed Vault / Wall-Kick). With no foot down it only makes the body twitch |
+| `G` | `GET UP` Button | Get Up after a fall (the only input that works while down; unlocks 1 to 2 s after impact) |
 | `Mouse Drag` | — | Orbit Camera Around Head |
 | `V` | `INV CAM` Button | Toggle Inversion-Following Camera (`OFF` = stay upright, `ON` = roll with head) |
 | `C` | — | Cycle Camera Distance Presets (Close Chase / Low Hero / Wide Arena) |
@@ -98,9 +99,13 @@ A flip starts from a body part that is still moving when the feet push: press th
 - **Parkour Safety Roll (1.0x Full Speed)**: Jump or drop at speed -> Hold `[I]` Bend on touchdown to roll 360° smoothly back into a sprint.
 - **Kicker Ramp Big Air**: Sprint up the hazard-striped ramp on the left lane -> Press `[Space]` (+ flip input) at the lip.
 
-## Automated CI Suite (63 Tests)
+### Falling
 
-All 63 tests run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
+A landing that can't work any more (upside down, on the side, or from too high) becomes a fall. Instinct takes the controls away: it cancels the flip, stalls, then reaches for the floor. The impact leaves the body limp. `[G]` / `GET UP` unlocks after 1 to 2 seconds and is the only way up. A flip lands only if it comes round to the feet: hold `[Shift]` long enough to finish the rotation.
+
+## Automated CI Suite
+
+All tests run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
 
 | Test Suite | Tests | Scope |
 | :--- | :---: | :--- |
@@ -112,6 +117,7 @@ All 63 tests run automatically on every push and pull request via [`.github/work
 | `tests/pilot_launch_criteria_tests.rs` | 5 | Ramp big-air, steel rail vault, container climb, expanded tricks, organic XP/combo/grading, safety roll |
 | `tests/motion_naturalness_audit.rs` | 4 | 60 Hz LDJ smoothness, sprint knee-fold phase lag, full-speed Speed Vault, compact 360° Parkour Roll, trick landing silhouettes |
 | `tests/trick_playtests.rs` | 4 | Running non-slow-mo baseline, XP slow-mo scaling, Corkscrew playtest, Cart-Full playtest |
+| `tests/falling_tests.rs` | 4 | Bad landings brace, go limp, lie still and wait for get up; opening a flip keeps its momentum; parts bounce individually; good landings aren't falls |
 | `tests/user_feedback_tests.rs` | 4 | 3-second `ARMS UP` stability & clearance, camera-relative `WASD`, head-turn pan & inversion orientation, natural hip-driven walk |
 
 ## Credits

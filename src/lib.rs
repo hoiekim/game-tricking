@@ -2,6 +2,7 @@ pub mod character;
 pub mod character_mesh;
 pub mod demo_scripts;
 pub mod environment;
+pub mod falling;
 pub mod foot_lock;
 pub mod gait_metrics;
 pub mod hud;

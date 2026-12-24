@@ -48,6 +48,11 @@ pub struct TouchLimbButton(pub LimbAction);
 #[derive(Component)]
 pub struct TouchQuickButton(pub QuickAction);
 
+/// Big GET UP button. Shown only while the character is down and can get up, with or without the
+/// touch pad, so it doubles as the prompt for keyboard players.
+#[derive(Component)]
+pub struct GetUpButton;
+
 #[derive(Resource)]
 pub struct TouchControlState {
     pub visible: bool,
@@ -55,6 +60,12 @@ pub struct TouchControlState {
     pub pending_action: Option<QuickAction>,
     pub stick_touch_id: Option<u64>,
     pub stick_mouse_active: bool,
+    /// Set by the simulation: the character is down and get up works now.
+    pub can_get_up: bool,
+    /// Set by the simulation: a fall is running, so the limb buttons do nothing.
+    pub limbs_disabled: bool,
+    /// The GET UP button is held.
+    pub get_up: bool,
 }
 
 impl Default for TouchControlState {
@@ -66,6 +77,9 @@ impl Default for TouchControlState {
             pending_action: None,
             stick_touch_id: None,
             stick_mouse_active: false,
+            can_get_up: false,
+            limbs_disabled: false,
+            get_up: false,
         }
     }
 }
@@ -91,6 +105,7 @@ pub fn merge_limb_inputs(kb: LimbInput, touch: LimbInput) -> LimbInput {
         kick_left: kb.kick_left || touch.kick_left,
         kick_right: kb.kick_right || touch.kick_right,
         push_off: kb.push_off || touch.push_off,
+        get_up: kb.get_up || touch.get_up,
     }
 }
 
@@ -178,6 +193,8 @@ pub fn spawn_touch_controls(mut commands: Commands) {
             TouchControlsRoot,
         ))
         .with_children(|root| {
+            spawn_get_up_button(root);
+
             // Compact quick-action bar tucked cleanly below the top-left Rank pill
             root.spawn((
                 Node {
@@ -353,6 +370,75 @@ pub fn spawn_touch_controls(mut commands: Commands) {
         });
 }
 
+fn spawn_get_up_button(root: &mut ChildBuilder) {
+    root.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Percent(17.0),
+            left: Val::Percent(50.0),
+            margin: UiRect::left(Val::Px(-95.0)),
+            width: Val::Px(190.0),
+            height: Val::Px(58.0),
+            border: UiRect::all(Val::Px(2.5)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(GET_UP_IDLE),
+        BorderColor(Color::srgb(0.98, 0.94, 0.84)),
+        BorderRadius::all(Val::Px(12.0)),
+        ZIndex(15),
+        Visibility::Hidden,
+        GetUpButton,
+    ))
+    .with_children(|btn| {
+        btn.spawn((
+            Text::new("GET UP  [G]"),
+            TextFont {
+                font_size: 21.0,
+                ..default()
+            },
+            TextColor(Color::srgb(0.08, 0.09, 0.11)),
+        ));
+    });
+}
+
+const GET_UP_IDLE: Color = Color::srgba(0.95, 0.68, 0.22, 0.94);
+const GET_UP_HELD: Color = Color::srgba(1.0, 0.86, 0.52, 1.0);
+
+/// Shows the GET UP button while it works and reads touches and clicks on it.
+pub fn update_get_up_button_system(
+    touches: Res<Touches>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
+    mut state: ResMut<TouchControlState>,
+    mut button: Query<
+        (&GlobalTransform, &ComputedNode, &mut Visibility, &mut BackgroundColor),
+        With<GetUpButton>,
+    >,
+) {
+    state.get_up = false;
+    let Ok((gtf, computed, mut vis, mut bg)) = button.get_single_mut() else {
+        return;
+    };
+    if !state.can_get_up {
+        *vis = Visibility::Hidden;
+        return;
+    }
+    *vis = Visibility::Visible;
+    let window = windows.get_single().ok();
+    let scale = window.map_or(1.0, |w| w.scale_factor());
+    let clicked = window
+        .and_then(|w| w.cursor_position())
+        .filter(|_| mouse_buttons.pressed(MouseButton::Left));
+    state.get_up = touches
+        .iter()
+        .map(|t| t.position())
+        .chain(clicked)
+        .any(|p| point_in_node(p * scale, gtf, computed));
+    bg.0 = if state.get_up { GET_UP_HELD } else { GET_UP_IDLE };
+}
+
 fn point_in_node(pos: Vec2, gtf: &GlobalTransform, computed: &ComputedNode) -> bool {
     let center = gtf.translation().truncate();
     let half = computed.size() * 0.5;
@@ -510,7 +596,10 @@ pub fn update_touch_controls_system(
                 break;
             }
         }
-        if pressed {
+        if state.limbs_disabled {
+            // Greyed out during a fall: only GET UP works.
+            *bg = BackgroundColor(Color::srgba(0.08, 0.10, 0.12, 0.28));
+        } else if pressed {
             apply_limb_action(&mut state.limb_input, btn.0);
             *bg = BackgroundColor(bg_active);
         } else {

@@ -323,6 +323,10 @@ fn test_realistic_joint_range_of_motion_limits() {
         let inp = keys_to_input(keys);
         for _ in 0..60 {
             world.step(dt, inp);
+            if world.fall.phase.is_down() {
+                // Crashed: limp arms on the floor have their own stops (`falling.rs`).
+                break;
+            }
             let angles = world.measure_joint_angles();
             assert_anatomical_rom(&angles, &world.joint_limits, label);
         }
@@ -429,22 +433,22 @@ fn test_full_player_session_sequence() {
     assert!(rec_angles.l_shoulder[0].abs().to_degrees() < 18.0, "Phase 5 subconscious must relax arms back to sides");
 
     // Phase 6: Execute Cart-Full using clean, human-playable keyboard chords!
-    //   0.00..0.50s: [W]                          (sprint forward)
-    //   0.50..0.85s: [W + I + J + O]              (bend forward-left & reach hands down -> hand-plant slow-mo!)
-    //   0.85..1.08s: [W + I + J + O + 1 + 2 + Q + Space] (kick legs & push off hands -> launch!)
-    //   1.08..1.95s: [Q + Shift]                  (turn head left + tuck tight -> full 360+ twist!)
-    //   1.95..3.30s: Release all keys             (open up, spot ground, land!)
+    //   0.00..0.50s: [W]             (sprint forward)
+    //   0.50..0.79s: [I + J + O]     (bend forward-left & reach hands down -> hand-plant slow-mo!)
+    //   0.79..0.94s: [2 + Q + Space] (kick & push off hands -> launch!)
+    //   0.94..1.40s: [Q + Shift]     (turn head left + tuck tight -> full 360+ twist!)
+    //   1.40..3.30s: Release all keys (open up, spot ground, land!)
     let mut saw_hand_plant = false;
     let mut min_time_scale = 1.0_f32;
     for f in 0..198 {
         let t = f as f32 * dt;
         let inp = if t < 0.50 {
             keys_to_input(&["W"])
-        } else if t < 0.85 {
-            keys_to_input(&["W", "I", "J", "O"])
-        } else if t < 1.08 {
-            keys_to_input(&["W", "I", "J", "O", "1", "2", "Q", "Space"])
-        } else if t < 1.95 {
+        } else if t < 0.79 {
+            keys_to_input(&["I", "J", "O"])
+        } else if t < 0.94 {
+            keys_to_input(&["2", "Q", "Space"])
+        } else if t < 1.40 {
             keys_to_input(&["Q", "Shift"])
         } else {
             LimbInput::default()
@@ -514,6 +518,7 @@ fn test_touch_joystick_and_input_merging() {
         kick_left: true,
         kick_right: false,
         push_off: false,
+        get_up: false,
     };
     let touch = LimbInput {
         move_dir: [0.9, 0.8],
@@ -525,6 +530,7 @@ fn test_touch_joystick_and_input_merging() {
         kick_left: false,
         kick_right: true,
         push_off: true,
+        get_up: true,
     };
     let merged = merge_limb_inputs(kb, touch);
     let merged_mag = (merged.move_dir[0].powi(2) + merged.move_dir[1].powi(2)).sqrt();
@@ -534,5 +540,6 @@ fn test_touch_joystick_and_input_merging() {
     assert_eq!(merged.torso_roll, -1.0);
     assert_eq!(merged.arm_raise, -1.0);
     assert!(merged.arm_tuck && merged.kick_left && merged.kick_right && merged.push_off);
+    assert!(merged.get_up);
 }
 

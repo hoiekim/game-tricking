@@ -18,12 +18,13 @@ use game_tricking::{
     },
     demo_scripts::{DemoSequence, PUSH_CASES},
     environment::{animate_dust_motes_system, spawn_warehouse_environment},
+    falling::FallPhase,
     hud::{spawn_hud, update_hud, HudQueries, HudState, InversionCamToggleBtn},
     physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry},
     shaders::PainterlyMaterial,
     touch_controls::{
         camera_relative_move_dir, merge_limb_inputs, spawn_touch_controls,
-        update_touch_controls_system, QuickAction, TouchControlState,
+        update_get_up_button_system, update_touch_controls_system, QuickAction, TouchControlState,
     },
     tricks::TrickDetector,
 };
@@ -109,6 +110,8 @@ enum CaptureMode {
     DemoVideo,
     /// Side-view 24 fps frames of straight-line jog, run and sprint (issue #1).
     RunVideo,
+    /// 24 fps frames of falls from several heights and orientations, each ending in get up.
+    FallVideo,
 }
 
 #[derive(Resource, Default)]
@@ -145,6 +148,10 @@ fn main() {
             .windows(2)
             .find(|w| w[0] == "--capture-run-video")
             .map(|w| PathBuf::from(&w[1]));
+        let fall_vid = args
+            .windows(2)
+            .find(|w| w[0] == "--capture-fall-video")
+            .map(|w| PathBuf::from(&w[1]));
         let phys_audit = args
             .windows(2)
             .find(|w| w[0] == "--capture-physics-audit")
@@ -167,6 +174,8 @@ fn main() {
             .map(|w| PathBuf::from(&w[1]));
         let (dir, mode) = if let Some(d) = run_vid {
             (Some(d), CaptureMode::RunVideo)
+        } else if let Some(d) = fall_vid {
+            (Some(d), CaptureMode::FallVideo)
         } else if let Some(d) = demo_vid {
             (Some(d), CaptureMode::DemoVideo)
         } else if let Some(d) = phys_audit {
@@ -188,7 +197,10 @@ fn main() {
     #[cfg(target_arch = "wasm32")]
     let (capture_dir, capture_mode): (Option<PathBuf>, CaptureMode) = (None, CaptureMode::Demo);
 
-    let win_res = if capture_mode == CaptureMode::DemoVideo || capture_mode == CaptureMode::RunVideo {
+    let win_res = if matches!(
+        capture_mode,
+        CaptureMode::DemoVideo | CaptureMode::RunVideo | CaptureMode::FallVideo
+    ) {
         (854.0_f32, 480.0_f32)
     } else {
         (1280.0_f32, 720.0_f32)
@@ -253,6 +265,7 @@ fn main() {
                 setup_rigged_character_system,
                 animate_dust_motes_system,
                 update_touch_controls_system,
+                update_get_up_button_system,
                 simulation_and_input_system,
                 sync_visuals_and_hud_system,
                 camera_follow_system,
@@ -341,6 +354,7 @@ fn read_keyboard_limb_input(keys: &ButtonInput<KeyCode>) -> LimbInput {
     input.kick_left = keys.pressed(KeyCode::Digit1);
     input.kick_right = keys.pressed(KeyCode::Digit2);
     input.push_off = keys.pressed(KeyCode::Space);
+    input.get_up = keys.pressed(KeyCode::KeyG);
     input
 }
 
@@ -435,6 +449,7 @@ fn simulation_and_input_system(
             .map(|tf| *tf.forward())
             .unwrap_or(Vec3::NEG_Z);
         raw.move_dir = camera_relative_move_dir(raw.move_dir, cam_fwd);
+        raw.get_up |= touch.get_up;
         raw
     };
 
@@ -497,6 +512,7 @@ fn sync_visuals_and_hud_system(
     rig: Res<CharacterSkeletonRig>,
     sim: Res<SimState>,
     hud_state: Res<HudState>,
+    mut touch: ResMut<TouchControlState>,
     transform_q: Query<
         &mut Transform,
         (Without<MotionTrailOrb>, Without<VfxParticle>, Without<ContactShadow>),
@@ -515,6 +531,8 @@ fn sync_visuals_and_hud_system(
     >,
     hud_q: HudQueries,
 ) {
+    touch.can_get_up = sim.telemetry.can_get_up;
+    touch.limbs_disabled = sim.telemetry.fall_phase != FallPhase::None;
     sync_character_visuals(&sim.world, &rig, transform_q);
     update_motion_trails(
         commands,
@@ -586,6 +604,11 @@ fn camera_follow_system(
                 // Fixed-height side view that tracks the runner, low enough to see the floor.
                 Vec3::new(p.x - 3.6, 1.05, p.z + 0.2),
                 Vec3::new(p.x, 0.7, p.z),
+            ),
+            CaptureMode::FallVideo => (
+                // Fixed-height 3/4 side view, wide enough for the drop and low enough for the floor.
+                Vec3::new(p.x - 3.3 - (p.y - 1.8).max(0.0), 1.25, p.z - 1.6),
+                Vec3::new(p.x, (p.y * 0.62 + 0.30).max(0.45), p.z),
             ),
             CaptureMode::PhysicsAudit | CaptureMode::DemoVideo => {
                 let pass = capture.stage / 6;
@@ -969,6 +992,38 @@ fn push_review_cases() -> Option<Vec<usize>> {
     Some(if named.is_empty() { (0..PUSH_CASES.len()).collect() } else { named })
 }
 
+/// Start of one clip of `--capture-fall-video`: the body in the air and the keys held.
+struct FallScene {
+    pos: rapier3d::prelude::Vector<f32>,
+    rot: rapier3d::prelude::Rotation<f32>,
+    vel: rapier3d::prelude::Vector<f32>,
+    spin: rapier3d::prelude::Vector<f32>,
+    held: LimbInput,
+}
+
+fn fall_scenes() -> Vec<FallScene> {
+    use rapier3d::prelude::{Rotation, Vector};
+    let scene = |pos: [f32; 3], rot: [f32; 3], vel: [f32; 3], spin: [f32; 3], held: LimbInput| FallScene {
+        pos: Vector::from(pos),
+        rot: Rotation::from_euler_angles(rot[0], rot[1], rot[2]),
+        vel: Vector::from(vel),
+        spin: Vector::from(spin),
+        held,
+    };
+    let tuck = LimbInput { arm_tuck: true, ..Default::default() };
+    let run = LimbInput { move_dir: [0.0, 1.0], ..Default::default() };
+    vec![
+        // Backflip that runs out of height
+        scene([0.0, 1.9, 0.0], [0.5, 0.0, 0.0], [0.0, 2.6, 0.8], [5.0, 0.0, 0.0], tuck),
+        // Tripping forward off the container
+        scene([0.0, 2.5, 0.0], [-1.1, 0.0, 0.0], [0.0, 0.0, -2.6], [-3.0, 0.0, 0.0], run),
+        // Off-axis side flip
+        scene([0.0, 2.0, 0.0], [0.0, 0.3, 0.7], [0.8, 2.4, 0.0], [1.0, 0.8, 4.2], tuck),
+        // Upright drop from far too high
+        scene([0.0, 6.0, 0.0], [-0.05, 0.0, 0.0], [0.0, 0.0, -0.8], [0.0; 3], run),
+    ]
+}
+
 /// Automated deterministic screenshot capture driver for `--capture-demo <dir>` and `--capture-scenarios <dir>`.
 fn capture_demo_driver_system(
     mut commands: Commands,
@@ -1095,6 +1150,55 @@ fn capture_demo_driver_system(
             sim.telemetry = telem;
             sim.last_input = input;
             cap.sim_elapsed += 0.5 / FPS;
+        }
+        let out_path = dir.join(format!("frame_{:04}.png", cap.stage));
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(out_path));
+        cap.stage += 1;
+        cap.stage_frames = 0;
+        return;
+    }
+
+    // Falls in real time at 24 fps. The player keeps holding keys all the way down; get up is
+    // pressed half a second after it unlocks.
+    if cap.mode == CaptureMode::FallVideo {
+        const FPS: f32 = 24.0;
+        const CLIP: usize = 120;
+        let scenes = fall_scenes();
+        if cap.stage >= CLIP * scenes.len() {
+            cap.stage_frames += 1;
+            if cap.stage_frames > 12 {
+                exit.send(AppExit::Success);
+            }
+            return;
+        }
+        let (scene, frame) = (&scenes[cap.stage / CLIP], cap.stage % CLIP);
+        if frame == 0 {
+            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(0.0, 0.94, 0.0));
+            for _ in 0..10 {
+                sim.world.step(1.0 / 60.0, scene.held);
+            }
+            sim.world.launch_body(scene.pos, scene.rot, scene.vel, scene.spin);
+            sim.detector = TrickDetector::new(55.0);
+            sim.active_demo = None;
+            cap.sim_elapsed = 0.0;
+        }
+        for _ in 0..2 {
+            let mut input = scene.held;
+            // `sim_elapsed` counts the time since get up unlocked.
+            input.get_up = cap.sim_elapsed > 0.5;
+            if sim.world.fall.get_up_ready {
+                cap.sim_elapsed += 0.5 / FPS;
+            } else if sim.telemetry.fall_phase == FallPhase::GettingUp {
+                cap.sim_elapsed = -100.0;
+            }
+            if cap.sim_elapsed < 0.0 {
+                input = LimbInput::default();
+            }
+            let telem = sim.world.step(0.5 / FPS, input);
+            sim.telemetry = telem;
+            sim.last_input = input;
         }
         let out_path = dir.join(format!("frame_{:04}.png", cap.stage));
         commands
@@ -1235,7 +1339,10 @@ fn capture_demo_driver_system(
         CaptureMode::Scenarios => scenario_stages.len(),
         CaptureMode::Filmstrips => 40,
         CaptureMode::MotionAudit => 60,
-        CaptureMode::PhysicsAudit | CaptureMode::DemoVideo | CaptureMode::RunVideo => 30,
+        CaptureMode::PhysicsAudit
+        | CaptureMode::DemoVideo
+        | CaptureMode::RunVideo
+        | CaptureMode::FallVideo => 30,
     };
 
     if cap.stage >= total_stages {
@@ -1261,7 +1368,10 @@ fn capture_demo_driver_system(
     }
 
     let (filename, target_t, film_seq, is_new_pass) = match cap.mode {
-        CaptureMode::PhysicsAudit | CaptureMode::DemoVideo | CaptureMode::RunVideo => {
+        CaptureMode::PhysicsAudit
+        | CaptureMode::DemoVideo
+        | CaptureMode::RunVideo
+        | CaptureMode::FallVideo => {
             let pass = cap.stage / 6;
             let idx = cap.stage % 6;
             let (prefix, seq, times) = match pass {
@@ -1350,7 +1460,8 @@ fn capture_demo_driver_system(
             | CaptureMode::Filmstrips
             | CaptureMode::PhysicsAudit
             | CaptureMode::DemoVideo
-            | CaptureMode::RunVideo => {
+            | CaptureMode::RunVideo
+            | CaptureMode::FallVideo => {
                 sim.world.reset();
                 sim.active_demo = film_seq.map(|s| (s, 0.0));
             }
@@ -1384,7 +1495,10 @@ fn capture_demo_driver_system(
                 CaptureMode::Scenarios => {
                     sample_scenario_stage_input(cap.stage, cap.sim_elapsed, &pre)
                 }
-                CaptureMode::PhysicsAudit | CaptureMode::DemoVideo | CaptureMode::RunVideo => {
+                CaptureMode::PhysicsAudit
+        | CaptureMode::DemoVideo
+        | CaptureMode::RunVideo
+        | CaptureMode::FallVideo => {
                     let pass = cap.stage / 6;
                     let t = cap.sim_elapsed;
                     match pass {

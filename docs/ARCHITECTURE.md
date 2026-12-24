@@ -13,6 +13,7 @@ game-tricking/
 │   ├── main.rs                # Bevy App wiring, input mapping, head-orbit camera, capture modes
 │   ├── physics.rs             # Rapier 3D 11-body/10-joint ragdoll, motors, conservation laws, contacts
 │   ├── subconscious.rs        # Procedural animation, dominance blending, anatomical ROM limits
+│   ├── falling.rs             # Falls: emergency detection, instinct, limp body, get up
 │   ├── tricks.rs              # Motion-based slow-mo detector, 12-trick classifier, XP/combo/grading
 │   ├── character.rs           # 21-bone glTF skeleton binder, visual sync, trails, wind ribbons, shadows
 │   ├── character_mesh.rs      # Fallback procedural capsule/mesh helpers

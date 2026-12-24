@@ -1,3 +1,4 @@
+use crate::falling::FallPhase;
 use crate::physics::{LimbInput, PhysicsTelemetry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,6 +256,12 @@ impl TrickDetector {
                 self.combo_count = 0;
                 self.combo_score = 0;
             }
+        }
+
+        // A fall ends the trick without a score, and nothing counts until standing again.
+        if telem.fall_phase != FallPhase::None {
+            self.reset_active();
+            return;
         }
 
         // Track tactile parkour events (vaults, safety rolls, wall-kicks, ramp launches)

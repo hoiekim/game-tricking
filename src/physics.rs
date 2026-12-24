@@ -115,6 +115,8 @@ pub struct LimbInput {
     pub kick_right: bool,
     /// Push off ground with whichever limbs (feet or hands) are currently in contact
     pub push_off: bool,
+    /// Get up after a fall. The only input that works while the character is down.
+    pub get_up: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -218,6 +220,10 @@ pub struct PhysicsTelemetry {
     pub in_parkour_roll: bool,
     /// Total articulated whole-body angular momentum about the center of mass (kg*m^2/s)
     pub total_angular_momentum: [f32; 3],
+    /// Where the character is in a fall (`falling.rs`)
+    pub fall_phase: crate::falling::FallPhase,
+    /// True while lying down with the get up input available
+    pub can_get_up: bool,
 }
 
 /// Smooth physical push-off drive applied across a realistic ground/hand-contact window (~0.10s)
@@ -422,6 +428,8 @@ pub struct ParkourWorld {
     /// procedural gait by it (rather than by the speed of the moment, which rises and falls
     /// within every step) keeps the blend from flickering step to step.
     pub gait_speed: f32,
+    /// Bracing, impact and getting up. While a fall runs it replaces the limb controls.
+    pub fall: crate::falling::FallState,
 }
 
 /// Knobs for how much of grounded running the legs do versus external support forces (issue #1).
@@ -562,6 +570,7 @@ impl ParkourWorld {
             familiar_motion_cap: 1.0,
             foot_lock_grace: 0.0,
             gait_speed: 0.0,
+            fall: crate::falling::FallState::default(),
         }
     }
 
@@ -1061,13 +1070,18 @@ impl ParkourWorld {
             self.vault_cooldown = (self.vault_cooldown - actual_dt).max(0.0);
             self.recent_hand_plant_timer = (self.recent_hand_plant_timer - actual_dt).max(0.0);
 
-            self.momentum.update(actual_dt, &input);
-
             let pre = self.compute_telemetry();
+            // During a fall no conscious input gets through except get up.
+            let input = self.update_fall(actual_dt, input, &pre);
+            self.momentum.update(actual_dt, &input);
             if pre.hands_grounded {
                 self.recent_hand_plant_timer = 0.22;
             }
-            self.apply_limb_controls(actual_dt, input, &pre);
+            if self.fall.phase == crate::falling::FallPhase::None {
+                self.apply_limb_controls(actual_dt, input, &pre);
+            } else {
+                self.apply_fall_controls(actual_dt, &pre);
+            }
 
             self.physics_pipeline.step(
                 &self.gravity,
@@ -1092,6 +1106,7 @@ impl ParkourWorld {
                 && input.arm_raise < -0.25
                 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35);
             let airborne = self.takeoff_drive.remaining <= 0.0
+                && self.fall.phase != crate::falling::FallPhase::GettingUp
                 && self.speed_vault_timer <= 0.0
                 && self.parkour_roll_timer <= 0.0
                 && !cartwheel_entry
@@ -1791,30 +1806,6 @@ impl ParkourWorld {
             torso_rb.add_torque(torso_tilt, true);
         }
 
-        // 2b. Subconscious Knockdown / Wipeout Recovery (if fallen flat on floor & settled)
-        if !telem.feet_grounded
-            && !wants_bend_down
-            && !input.arm_tuck
-            && telem.height_above_ground < 0.72
-            && telem.torso_up_dot < 0.45
-            && telem.speed_horiz < 1.25
-            && telem.angular_speed < 2.2
-        {
-            let target_h = telem.ground_y + 0.92;
-            let lift = ((target_h - pelvis_iso.translation.vector.y) * 950.0
-                - pelvis_linvel.y * 220.0)
-                .clamp(0.0, 1250.0);
-            let local_up = pelvis_iso.rotation * Vector::y();
-            let righting = local_up.cross(&Vector::y()) * 240.0 - pelvis_angvel * 22.0;
-            self.rigid_body_set[pelvis_h].add_force(vector![0.0, lift * 0.6, 0.0], true);
-            self.rigid_body_set[pelvis_h].add_torque(righting, true);
-
-            let torso_angvel = *self.rigid_body_set[torso_h].angvel();
-            let torso_righting = torso_up_w.cross(&Vector::y()) * 220.0 - torso_angvel * 22.0;
-            self.rigid_body_set[torso_h].add_force(vector![0.0, lift * 0.4, 0.0], true);
-            self.rigid_body_set[torso_h].add_torque(torso_righting, true);
-        }
-
         // 3. Weight-Bearing Straight-Arm Cartwheel Entry (Cart-Full initiation — zero faceplant!)
         // Arms extend straight overhead (~159 deg) while weight-bearing vertical support holds pelvis
         // at ~0.89m (palms firmly planted on concrete) and head safely >= 0.44m ABOVE the floor!
@@ -2087,7 +2078,7 @@ impl ParkourWorld {
                 || input.torso_roll.abs() > 0.2
                 || input.head_turn.abs() > 0.2
             {
-                wall_right * (-input.torso_pitch * 7.2)
+                wall_right * (-input.torso_pitch * 4.6)
                     + Vector::y() * (-input.head_turn * 6.4)
                     + (-wall_n) * (-input.torso_roll * 6.4)
             } else {
@@ -2183,7 +2174,7 @@ impl ParkourWorld {
 
     /// Applies smooth, critically-damped separation forces between non-adjacent body capsules
     /// whenever they come within a 1.5 cm safety cushion, preventing limbs from ever intersecting.
-    fn apply_self_collision_repulsion(&mut self) {
+    pub(crate) fn apply_self_collision_repulsion(&mut self) {
         let seg = |rbs: &RigidBodySet, h: RigidBodyHandle, half_len: f32| -> (Vector<Real>, Vector<Real>) {
             let iso = *rbs[h].position();
             let p = iso.translation.vector;
@@ -2352,7 +2343,19 @@ impl ParkourWorld {
             ),
         ];
 
+        let limp = self.fall.phase == crate::falling::FallPhase::Limp;
         for (p_part, p_anchor, c_part, c_anchor, lx, ly, lz) in constraints {
+            // Limp ball joints have their own stops (`push_off_joint_stops` in falling.rs).
+            let hinge = matches!(
+                c_part,
+                BodyPart::LeftForearm
+                    | BodyPart::RightForearm
+                    | BodyPart::LeftShin
+                    | BodyPart::RightShin
+            );
+            if limp && !hinge {
+                continue;
+            }
             let p_iso = *self.rigid_body_set[self.part_handle(p_part)].position();
             let p_angvel = *self.rigid_body_set[self.part_handle(p_part)].angvel();
             let c_h = self.part_handle(c_part);
@@ -3003,6 +3006,8 @@ impl ParkourWorld {
             in_speed_vault: self.speed_vault_timer > 0.0,
             in_parkour_roll: self.parkour_roll_timer > 0.0,
             total_angular_momentum: [l_com.x, l_com.y, l_com.z],
+            fall_phase: self.fall.phase,
+            can_get_up: self.fall.get_up_ready,
         }
     }
 

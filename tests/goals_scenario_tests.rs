@@ -50,13 +50,16 @@ fn assert_rom(world: &ParkourWorld, ctx: &str) {
     check("neck_x", a.neck[0], lim.neck_x);
     check("neck_y", a.neck[1], lim.neck_y);
     check("neck_z", a.neck[2], lim.neck_z);
-    check("l_sh_x", a.l_shoulder[0], lim.l_shoulder_x);
-    check("l_sh_y", a.l_shoulder[1], lim.l_shoulder_y);
-    check("l_sh_z", a.l_shoulder[2], lim.l_shoulder_z);
+    // Limp arms lying on the floor have their own stops instead of these Euler ranges.
+    if !world.fall.phase.is_down() {
+        check("l_sh_x", a.l_shoulder[0], lim.l_shoulder_x);
+        check("l_sh_y", a.l_shoulder[1], lim.l_shoulder_y);
+        check("l_sh_z", a.l_shoulder[2], lim.l_shoulder_z);
+        check("r_sh_x", a.r_shoulder[0], lim.r_shoulder_x);
+        check("r_sh_y", a.r_shoulder[1], lim.r_shoulder_y);
+        check("r_sh_z", a.r_shoulder[2], lim.r_shoulder_z);
+    }
     check("l_elbow", a.l_elbow_x, lim.elbow_x);
-    check("r_sh_x", a.r_shoulder[0], lim.r_shoulder_x);
-    check("r_sh_y", a.r_shoulder[1], lim.r_shoulder_y);
-    check("r_sh_z", a.r_shoulder[2], lim.r_shoulder_z);
     check("r_elbow", a.r_elbow_x, lim.elbow_x);
     check("l_hip_x", a.l_hip[0], lim.l_hip_x);
     check("l_hip_y", a.l_hip[1], lim.l_hip_y);
@@ -240,7 +243,7 @@ fn test_goal1_plain_jump_cushioned_landing_and_knockdown_recovery() {
         "Plain vertical jump must NOT register as Corkscrew or Cart-Full"
     );
 
-    // 2. Knockdown / wipeout auto-recovery: place character lying flat on back near floor
+    // 2. Knocked down: place character lying flat on back near floor. Stays down until get up.
     let mut fallen = ParkourWorld::new();
     let flat_rot = rapier3d::prelude::Rotation::from_euler_angles(-1.48, 0.0, 0.12);
     for &part in &game_tricking::physics::BodyPart::ALL {
@@ -256,6 +259,12 @@ fn test_goal1_plain_jump_cushioned_landing_and_knockdown_recovery() {
         fallen.step(dt, LimbInput::default());
         assert_rom(&fallen, "knockdown_recovery");
     }
+    let lying = fallen.compute_telemetry();
+    assert!(lying.torso_up_dot < 0.5 && lying.can_get_up, "Must lie there until the get up input");
+    for _ in 0..150 {
+        fallen.step(dt, LimbInput { get_up: true, ..Default::default() });
+        assert_rom(&fallen, "knockdown_recovery");
+    }
     let after = fallen.compute_telemetry();
     println!(
         "[Goal1 Recovery] before_up={:.2} -> after_up={:.2}, after_y={:.2}m, grounded={}",
@@ -264,7 +273,7 @@ fn test_goal1_plain_jump_cushioned_landing_and_knockdown_recovery() {
     assert!(before_up < 0.20, "Setup must start knocked down");
     assert!(
         after.torso_up_dot > 0.85 && after.pelvis_pos[1] > 0.78 && after.feet_grounded,
-        "Subconscious must automatically recover character from a wipeout onto their feet!"
+        "Get up must bring the character from a wipeout back onto their feet!"
     );
 }
 
@@ -391,16 +400,16 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
         let mut min_scale = 1.0_f32;
         for f in 0..210 {
             let t = f as f32 * dt;
-            let inp = if t < 0.48 {
+            let inp = if t < 0.57 {
                 keys_to_input(&["W"])
-            } else if t < 0.86 {
+            } else if t < 0.91 {
                 // ONLY 2 keys: bend forward + reach hands down!
                 keys_to_input(&["I", "O"])
-            } else if t < 1.06 {
+            } else if t < 1.13 {
                 // ONLY 2 keys: kick leg + push off hands!
                 keys_to_input(&["2", "Space"])
-            } else if t < 1.88 {
-                // ONLY 2 keys: turn head left + tuck!
+            } else if t < 1.55 {
+                // ONLY 2 keys: turn head left + tuck, opened in time to land on the feet
                 keys_to_input(&["Q", "Shift"])
             } else {
                 LimbInput::default()
@@ -436,13 +445,13 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
         let mut saw_hand_plant = false;
         for f in 0..220 {
             let t = f as f32 * dt;
-            let inp = if t < 0.60 {
+            let inp = if t < 0.57 {
                 keys_to_input(&["A"])
-            } else if t < 0.98 {
+            } else if t < 0.86 {
                 keys_to_input(&["I", "O"])
-            } else if t < 1.18 {
+            } else if t < 1.01 {
                 keys_to_input(&["1", "Space"])
-            } else if t < 1.98 {
+            } else if t < 1.50 {
                 keys_to_input(&["E", "Shift"])
             } else {
                 LimbInput::default()
@@ -778,7 +787,7 @@ fn test_goal2_and_3_mobile_single_thumb_cork_and_container_drop_trick() {
             keys_to_input(&["A", "2", "U"])
         } else if t < 0.66 {
             keys_to_input(&["Space"])
-        } else if t < 1.55 {
+        } else if t < 1.35 {
             keys_to_input(&["Q", "Shift"])
         } else {
             LimbInput::default()

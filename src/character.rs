@@ -4,6 +4,7 @@ use bevy::{
 };
 
 use crate::{
+    falling::FallPhase,
     physics::{BodyPart, ParkourWorld, PhysicsTelemetry},
     shaders::{character_stylized_pbr_mat, create_contact_shadow_texture, PainterlyMaterial},
     tricks::TrickDetector,
@@ -595,7 +596,13 @@ pub fn sync_character_visuals(
     // 3. WRISTS & HANDS (Flat palm contact on floor/crates/walls + sprint trailing follow-through!)
     // -------------------------------------------------------------------------
     let hand_plant_pose = telem.hands_grounded && !telem.wall_contact;
-    let (l_wrist_x, r_wrist_x) = if hand_plant_pose {
+    let (l_wrist_x, r_wrist_x) = if telem.fall_phase == FallPhase::Limp {
+        // Loose wrists while lying on the floor
+        (0.12, 0.12)
+    } else if telem.fall_phase == FallPhase::Bracing {
+        // Palms out toward the ground
+        (-0.95, -0.95)
+    } else if hand_plant_pose {
         // Extend palms cleanly flat onto concrete/vault crate (~66 deg wrist extension)
         (-1.12, -1.12)
     } else if telem.wall_contact {
@@ -617,6 +624,11 @@ pub fn sync_character_visuals(
     // 4. ANKLES, FEET & TOES (3-Phase Heel-Strike/Toe-Off Gait + Pointed Mid-Air Trick Feet!)
     // -------------------------------------------------------------------------
     let foot_articulation = |phase: f32, shin_q: Quat| -> (Quat, Quat) {
+        if telem.fall_phase == FallPhase::Limp {
+            // Loose ankles while lying on the floor
+            let fq = (shin_q * Quat::from_rotation_x(-0.42)).normalize();
+            return (fq, fq);
+        }
         if !telem.feet_grounded {
             // Sleek athletic pointed toes in mid-air tricks & jumps (Rooftops & Alleys style!)
             let is_trick = telem.angular_speed > 2.2 || telem.torso_up_dot < 0.70;
