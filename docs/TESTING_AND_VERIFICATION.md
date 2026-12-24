@@ -19,6 +19,9 @@ cargo test --test physical_fidelity_tests -- --nocapture
 cargo test --test motion_naturalness_audit -- --nocapture
 ```
 
+To see how a change alters the way the character moves, as videos next to the approved version, use
+the [motion guard](MOTION_GUARD.md): `cargo motion-guard`.
+
 ---
 
 ## 2. Inventory of the Automated Tests

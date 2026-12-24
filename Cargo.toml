@@ -34,6 +34,16 @@ getrandom = { version = "0.2", features = ["js"] }
 getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 wasm-bindgen = "0.2"
 
+# For the motion guard's pictures (examples/motion_guard); Bevy uses the same versions.
+[dev-dependencies]
+png = "0.18"
+swash = "0.1.19"
+
+# `cargo test` also checks the motion guard's own parts.
+[[example]]
+name = "motion_guard"
+test = true
+
 [profile.dev]
 opt-level = 1
 

@@ -907,11 +907,21 @@ pub fn sync_character_visuals(
         (Without<MotionTrailOrb>, Without<VfxParticle>, Without<ContactShadow>),
     >,
 ) {
-    if !rig.ready {
-        return;
+    if rig.ready {
+        show_pose(&world.rendered_bones(), rig, &mut transform_q);
     }
+}
 
-    let pose = world.rendered_bones();
+/// Puts the character's bones into `pose`: the simulation's current one in the game, a stored one
+/// in the motion guard.
+pub fn show_pose(
+    pose: &crate::get_up::BonePose,
+    rig: &CharacterSkeletonRig,
+    transform_q: &mut Query<
+        &mut Transform,
+        (Without<MotionTrailOrb>, Without<VfxParticle>, Without<ContactShadow>),
+    >,
+) {
     let phys_rots = pose.rot;
 
     let mut target_world_rot = [Quat::IDENTITY; RigBone::COUNT];
