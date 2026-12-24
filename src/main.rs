@@ -597,7 +597,10 @@ fn camera_follow_system(
                     // Front view: camera ahead of the runner, looking back at them.
                     1 => (Vec3::new(p.x + 0.3, 1.1, p.z - 2.8), Vec3::new(p.x, 0.85, p.z)),
                     // Turns: a high 3/4 camera that follows the runner without turning with them.
-                    _ => (Vec3::new(p.x + 2.3, 1.7, p.z + 2.0), Vec3::new(p.x, 0.7, p.z)),
+                    2 | 3 => (Vec3::new(p.x + 2.3, 1.7, p.z + 2.0), Vec3::new(p.x, 0.7, p.z)),
+                    // Small turns and wobble: from behind, where a torso bend shows.
+                    4 | 5 => (Vec3::new(p.x + 0.4, 1.3, p.z + 3.0), Vec3::new(p.x, 0.9, p.z)),
+                    _ => (Vec3::new(p.x - 3.4, 1.0, p.z + 0.2), Vec3::new(p.x, 0.8, p.z)),
                 }
             }
             CaptureMode::RunVideo => (
@@ -962,10 +965,12 @@ fn sample_scenario_stage_input(stage: usize, t: f32, pre: &PhysicsTelemetry) -> 
 }
 
 /// Gait-review clip schedule: `(clip index, first frame of that clip, total frames)`. Clip 0 is a
-/// side-view jog, 1 a front-view jog, 2 a 180 degree reversal and 3 a 90 degree right turn.
+/// side-view jog, 1 a front-view jog, 2 a 180 degree reversal, 3 a 90 degree right turn, 4 a
+/// 20 degree left turn and 5 a jog with a wobbling thumbstick (plus or minus 10 degrees), both
+/// seen from behind, and 6 a full-speed run from the side.
 /// `total` is 0 once every clip has been captured.
 fn gait_review_clip(stage: usize) -> (usize, usize, usize) {
-    const CLIPS: [usize; 4] = [60, 60, 72, 60];
+    const CLIPS: [usize; 7] = [60, 60, 72, 60, 60, 60, 48];
     let mut first = 0;
     for (i, n) in CLIPS.iter().enumerate() {
         if stage < first + n {
@@ -1091,17 +1096,28 @@ fn capture_demo_driver_system(
             sim.detector = TrickDetector::new(55.0);
             sim.active_demo = None;
             cap.sim_elapsed = 0.0;
-            let warm = LimbInput { move_dir: [0.0, 0.4], ..Default::default() };
-            for _ in 0..60 {
+            let mag = if clip == 6 { 1.0 } else { 0.4 };
+            let warm = LimbInput { move_dir: [0.0, mag], ..Default::default() };
+            // Long enough for the run to settle (the subconscious takes over after about 1.4 s).
+            for _ in 0..100 {
                 sim.world.step(1.0 / 60.0, warm);
             }
         }
         for _ in 0..2 {
             let t = cap.sim_elapsed;
-            // Jog forward (-Z); clip 2 reverses at 0.8 s, clip 3 turns right at 0.8 s.
+            // Jog forward (-Z); clip 2 reverses at 0.8 s, clip 3 turns right at 0.8 s, clip 4
+            // turns 20 degrees left at 0.8 s, clip 5 wobbles 10 degrees either way, clip 6 runs
+            // at full speed.
+            let dir = |deg: f32, mag: f32| {
+                let a = deg.to_radians();
+                [mag * a.sin(), mag * a.cos()]
+            };
             let move_dir = match clip {
                 2 if t > 0.8 => [0.0, -0.4],
                 3 if t > 0.8 => [0.4, 0.0],
+                4 if t > 0.8 => dir(-20.0, 0.4),
+                5 => dir(10.0 * (std::f32::consts::TAU * 1.3 * t).sin(), 0.4),
+                6 => [0.0, 1.0],
                 _ => [0.0, 0.4],
             };
             let input = LimbInput { move_dir, ..Default::default() };
