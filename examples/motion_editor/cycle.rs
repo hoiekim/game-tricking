@@ -12,7 +12,7 @@ pub const SAMPLES: usize = 60;
 
 /// Joints of the stick figure, in order.
 pub const JOINTS: [&str; 19] = [
-    "pelvis", "spine", "chest", "neck", "head", "l_shoulder", "l_elbow", "l_wrist", "l_hip", "l_knee",
+    "hips", "back_1", "back_2", "neck", "head", "l_shoulder", "l_elbow", "l_wrist", "l_hip", "l_knee",
     "l_ankle", "l_toe", "r_shoulder", "r_elbow", "r_wrist", "r_hip", "r_knee", "r_ankle", "r_toe",
 ];
 pub const N: usize = JOINTS.len();
@@ -56,6 +56,29 @@ pub fn localize(world: &Figure, fwd: [f32; 2], ground: f32) -> Figure {
     })
 }
 
+/// Fills in the hips (the middle between the hip joints) and the two points a third and two thirds
+/// of the way along the spine joints from there to the neck, so that every skeleton's back is drawn
+/// and measured alike, however many spine joints it has.
+pub fn with_back(mut f: Figure, spine: &[[f32; 3]]) -> Figure {
+    let blend = |a: [f32; 3], b: [f32; 3], u: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * u) };
+    let hips = blend(f[L_HIP], f[R_HIP], 0.5);
+    let line: Vec<[f32; 3]> = [hips].iter().chain(spine).chain([&f[3]]).copied().collect();
+    let total: f32 = line.windows(2).map(|w| dist(w[0], w[1])).sum();
+    let along = |t: f32| {
+        let mut left = t * total;
+        for w in line.windows(2) {
+            let d = dist(w[0], w[1]);
+            if left <= d {
+                return blend(w[0], w[1], left / d.max(1e-6));
+            }
+            left -= d;
+        }
+        line[line.len() - 1]
+    };
+    (f[0], f[1], f[2]) = (hips, along(1.0 / 3.0), along(2.0 / 3.0));
+    f
+}
+
 pub fn leg_length(f: &Figure) -> f32 {
     let side = |h: usize| dist(f[h], f[h + 1]) + dist(f[h + 1], f[h + 2]);
     0.5 * (side(L_HIP) + side(R_HIP))
@@ -84,12 +107,13 @@ impl Cycle {
             let at = |b: RigBone| j[b as usize].to_array();
             use RigBone as B;
             let world: Figure = [
-                at(B::Pelvis), at(B::Spine), at(B::Chest), at(B::Neck), at(B::Head),
+                [0.0; 3], [0.0; 3], [0.0; 3], at(B::Neck), at(B::Head),
                 at(B::LeftUpperArm), at(B::LeftForearm), at(B::LeftHand),
                 at(B::LeftThigh), at(B::LeftShin), at(B::LeftFoot), at(B::LeftToe),
                 at(B::RightUpperArm), at(B::RightForearm), at(B::RightHand),
                 at(B::RightThigh), at(B::RightShin), at(B::RightFoot), at(B::RightToe),
             ];
+            let world = with_back(world, &[at(B::Spine), at(B::Chest)]);
             let phase = match frames.last() {
                 // (Small steps back happen while the leg timing settles.)
                 Some(&(p, ..)) => p + (m.phase - p + 0.5).rem_euclid(1.0) - 0.5,

@@ -23,7 +23,7 @@ use std::sync::OnceLock;
 
 use bevy::math::{Quat, Vec3};
 
-use crate::character::RigBone;
+use crate::character::{spine_thirds, RigBone};
 use crate::get_up::BonePose;
 
 /// Points per gait cycle (two steps) on every curve.
@@ -104,8 +104,10 @@ macro_rules! channels {
 
 channels! {
     HipHeight "hip_height" "cm" EachStep "Hip height" "up";
-    TrunkLean "trunk_lean" "deg" EachStep "Trunk lean" "forward";
-    PelvisTilt "pelvis_tilt" "deg" EachStep "Pelvis tilt" "forward";
+    TrunkLean "trunk_lean" "deg" EachStep "Whole trunk lean" "forward";
+    BackLow "back_low" "deg" EachStep "Lower back" "leaning forward";
+    BackMid "back_mid" "deg" EachStep "Middle back" "leaning forward";
+    BackTop "back_top" "deg" EachStep "Upper back" "leaning forward";
     HeadPitch "head_pitch" "deg" EachStep "Neck and head" "forward";
     ChestTurn "chest_turn" "deg" Mirrored "Chest turn" "left";
     PelvisTurn "pelvis_turn" "deg" Mirrored "Pelvis turn" "left";
@@ -253,6 +255,8 @@ impl RunEdits {
             match (f[0], f.len()) {
                 ("key", 5) => {
                     let c = Channel::ALL.iter().copied().find(|c| c.name() == f[2]);
+                    // (What the lower back was called at first.)
+                    let c = c.or((f[2] == "pelvis_tilt").then_some(Channel::BackLow));
                     let c = c.ok_or_else(|| bad("unknown channel"))?;
                     let x = value(f[3], 1.0)? * SLOTS as f32;
                     let slot = x.round();
@@ -361,15 +365,25 @@ pub(crate) fn apply_to_pose(edit: &RunEdit, m: RunMoment, pose: &mut BonePose) {
     };
 
     let before = pose.joints();
-    let pelvis = Quat::from_axis_angle(right, -body(Channel::PelvisTilt))
-        * Quat::from_rotation_y(body(Channel::PelvisTurn));
-    turn(pose, pelvis, &[B::Pelvis]);
+    turn(pose, Quat::from_rotation_y(body(Channel::PelvisTurn)), &[B::Pelvis]);
 
-    let lean = body(Channel::TrunkLean);
     let about_right = |a: f32| Quat::from_axis_angle(right, a);
-    // The spine bends most at the top; together the line from the hips to the neck leans by `lean`.
-    turn(pose, about_right(-1.2 * lean), &[B::Spine]);
-    turn(pose, about_right(-1.6 * lean), &[B::Chest, B::LeftClavicle, B::RightClavicle]);
+    // The whole trunk leans as one; on top of that each third of the back takes its own lean,
+    // which sets how the back curves. The thirds don't end at the joints, so close in on them.
+    let whole = body(Channel::TrunkLean);
+    let thirds = [Channel::BackLow, Channel::BackMid, Channel::BackTop].map(|c| whole + body(c));
+    if thirds.iter().any(|v| *v != 0.0) {
+        let lean = |d: Vec3| d.dot(m.forward).atan2(d.y);
+        let start = spine_thirds(&pose.joints(), lean);
+        for _ in 0..5 {
+            let now = spine_thirds(&pose.joints(), lean);
+            let left = |k: usize| start[k] + thirds[k] - now[k];
+            let (low, mid, top) = (left(0), left(1), left(2));
+            turn(pose, about_right(-low), &[B::Pelvis]);
+            turn(pose, about_right(-mid), &[B::Spine]);
+            turn(pose, about_right(-top), &[B::Chest, B::LeftClavicle, B::RightClavicle]);
+        }
+    }
     let chest = body(Channel::ChestTurn);
     turn(pose, Quat::from_rotation_y(0.5 * chest), &[B::Spine]);
     turn(
@@ -498,6 +512,23 @@ mod tests {
         let (top1, lean1) = run(&(lift + &lean), Gait::Sprint);
         assert!((0.12..0.18).contains(&(top1 - top0)), "ankle lifts {top0} -> {top1} m");
         assert!((6.0..10.0).contains(&(lean1 - lean0)), "trunk leans {lean0} -> {lean1} deg");
+        // Each third of the back takes its own offset.
+        let thirds = |edits: &str| {
+            let mut w = ParkourWorld::new_runway_at(rapier3d::na::Vector3::new(0.0, 0.94, 0.0));
+            w.run_edits = RunEdits::parse(edits).unwrap();
+            let input = LimbInput { move_dir: [0.0, 0.32], ..Default::default() };
+            for _ in 0..300 {
+                w.step(1.0 / 60.0, input);
+            }
+            spine_thirds(&w.rendered_bones().joints(), |d| (-d.z).atan2(d.y).to_degrees())
+        };
+        let curl: String = (0..10)
+            .map(|i| format!("key,jog,back_low,{0:.2},-6\nkey,jog,back_top,{0:.2},10\n", i as f32 * 0.05))
+            .collect();
+        let (a, b) = (thirds(""), thirds(&curl));
+        for (k, want) in [(0, -6.0), (1, 0.0), (2, 10.0)] {
+            assert!((b[k] - a[k] - want).abs() < 0.7, "third {k}: {} -> {}, wanted {want}", a[k], b[k]);
+        }
         // The sprint's edits leave the jog alone.
         let only_sprint = run("key,sprint,foot_height,0.60,15\n", Gait::Jog);
         let plain = run("", Gait::Jog);

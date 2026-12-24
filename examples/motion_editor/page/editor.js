@@ -10,7 +10,7 @@ const COLORS = {
 const VIEWS = { side: 0, front: -Math.PI / 2, back: Math.PI / 2 };
 // How each joint of our figure is edited when it is dragged.
 const GRIPS = {
-  head: ['head_pitch'], neck: ['trunk_lean'], pelvis: ['hip_height'],
+  head: ['head_pitch'], neck: ['trunk_lean'], hips: ['hip_height'], back_1: ['back_mid', 'back_low'], back_2: ['back_mid', 'back_top'],
   elbow: ['shoulder_swing'], wrist: ['elbow_bend'], ankle: ['foot_forward', 'foot_height'], toe: ['foot_pitch'],
 };
 const NUMBER_LABELS = {
@@ -119,7 +119,10 @@ function pitchOf(cycle, i, s) {
 
 const MEASURES = {
   hip_height: (c, i) => 50 * (at(c, i, 'l_hip')[1] + at(c, i, 'r_hip')[1]),
-  trunk_lean: (c, i) => tilt(at(c, i, 'pelvis'), at(c, i, 'neck')),
+  trunk_lean: (c, i) => tilt(at(c, i, 'hips'), at(c, i, 'neck')),
+  back_low: (c, i) => tilt(at(c, i, 'hips'), at(c, i, 'back_1')),
+  back_mid: (c, i) => tilt(at(c, i, 'back_1'), at(c, i, 'back_2')),
+  back_top: (c, i) => tilt(at(c, i, 'back_2'), at(c, i, 'neck')),
   head_pitch: (c, i) => tilt(at(c, i, 'neck'), at(c, i, 'head')),
   chest_turn: (c, i) => { const l = at(c, i, 'l_shoulder'), r = at(c, i, 'r_shoulder'); return Math.atan2(r[2] - l[2], r[0] - l[0]) * DEG; },
   pelvis_turn: (c, i) => { const l = at(c, i, 'l_hip'), r = at(c, i, 'r_hip'); return Math.atan2(r[2] - l[2], r[0] - l[0]) * DEG; },
@@ -134,13 +137,10 @@ const MEASURES = {
   foot_height: (c, i, s) => 100 * at(c, i, s + 'ankle')[1],
   foot_pitch: (c, i, s, flat) => pitchOf(c, i, s) - flat[s],
 };
-// The pelvis's own tilt doesn't show in a stick figure, so it has no measured curve.
-const measured = (c) => c.name in MEASURES;
 
 /** A channel's value over the whole cycle, evened out over both sides as the edits are. */
 function curve(cycle, c, scale = 1) {
   const n = cycle.joints.length, f = MEASURES[c.name];
-  if (!f) return new Array(n).fill(0);
   const flat = c.name === 'foot_pitch' ? { l_: flatPitch(cycle, 'l_'), r_: flatPitch(cycle, 'r_') } : null;
   const k = c.unit === 'cm' ? scale : 1;
   const one = (i, s) => k * f(cycle, i % n, s, flat);
@@ -164,7 +164,7 @@ const isFoot = (c) => c.name.startsWith('foot_');
 
 /** How far a curve is from the recorded one on average, or null. */
 function gapOf(g, cycle, c) {
-  if (!g.recording.cycle || !measured(c)) return null;
+  if (!g.recording.cycle) return null;
   const a = curve(cycle, c), b = curve(g.recording.cycle, c, recScale(g));
   return mean(a.map((v, i) => Math.abs(v - b[i])));
 }
@@ -300,7 +300,7 @@ function drawFigure(ctx, joints, contact, cx, k, col, width) {
   };
   const side = (s, color, down) => {
     line(['hip', 'knee', 'ankle', 'toe'].map((n) => s + n), color);
-    line(['chest', ...['shoulder', 'elbow', 'wrist'].map((n) => s + n)], color);
+    line(['back_2', ...['shoulder', 'elbow', 'wrist'].map((n) => s + n)], color);
     if (down) {
       ctx.fillStyle = color;
       ctx.beginPath();
@@ -309,8 +309,8 @@ function drawFigure(ctx, joints, contact, cx, k, col, width) {
     }
   };
   const trunk = () => {
-    line(['l_hip', 'pelvis', 'r_hip'], col.mid);
-    line(['pelvis', 'spine', 'chest', 'neck', 'head'], col.mid);
+    line(['l_hip', 'hips', 'r_hip'], col.mid);
+    line(['hips', 'back_1', 'back_2', 'neck', 'head'], col.mid);
     const [a, b] = [joints[J.neck], joints[J.head]], l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1;
     const top = project(b.map((v, i) => v + ((v - a[i]) / l) * (0.1 / k)), cx, k);
     ctx.beginPath();
@@ -451,10 +451,14 @@ function moveStage(e) {
   const s = grabbed.name.slice(0, 2), J0 = (n) => grabbed.joints[J[n]];
   const moved = (n) => { const q = J0(n); return [q[0], q[1] + up, q[2] + fwd]; };
   const turned = (angle, from, n) => { const d = angle(J0(from), moved(n)) - angle(J0(from), J0(n)); return ((d + 540) % 360) - 180; };
+  const followed = (angle, n, to) => { const d = angle(moved(n), J0(to)) - angle(J0(n), J0(to)); return ((d + 540) % 360) - 180; };
   const set = (name, delta) => bend(channelOf(name), grabbed.start[name], grabbed.slot, delta);
   switch (grabbed.kind) {
-    case 'pelvis': set('hip_height', 100 * up); break;
-    case 'neck': set('trunk_lean', turned(tilt, 'pelvis', 'neck')); break;
+    case 'hips': set('hip_height', 100 * up); break;
+    case 'neck': set('trunk_lean', turned(tilt, 'hips', 'neck')); break;
+    // The back curves between the hips and the neck, which stay about where they are.
+    case 'back_1': set('back_low', turned(tilt, 'hips', 'back_1')); set('back_mid', followed(tilt, 'back_1', 'back_2')); break;
+    case 'back_2': set('back_mid', turned(tilt, 'back_1', 'back_2')); set('back_top', followed(tilt, 'back_2', 'neck')); break;
     case 'head': set('head_pitch', turned(tilt, 'neck', 'head')); break;
     case 'elbow': set('shoulder_swing', turned(swing, s + 'shoulder', s + 'elbow')); break;
     case 'wrist': set('elbow_bend', turned(swing, s + 'elbow', s + 'wrist')); break;
@@ -490,9 +494,8 @@ function nowCurve(g, c) {
 function drawPlot() {
   const g = gaits[gait], c = channelOf(channel), [ctx, w, h] = fit($('plot'));
   const base = curve(g.base, c), now = nowCurve(g, c);
-  const rec = g.recording.cycle && measured(c) ? curve(g.recording.cycle, c, recScale(g)) : null;
-  const shownNow = measured(c) ? now : now.map((_, i) => editAt(g.edits, c, Math.round((i / now.length) * SLOTS)));
-  const all = [...base, ...shownNow, ...(rec || [])];
+  const rec = g.recording.cycle ? curve(g.recording.cycle, c, recScale(g)) : null;
+  const all = [...base, ...now, ...(rec || [])];
   if (!bending) {
     let lo = Math.min(...all), hi = Math.max(...all);
     const pad = Math.max(0.12 * (hi - lo), 4);
@@ -534,11 +537,11 @@ function drawPlot() {
   ctx.fillStyle = 'rgba(215, 95, 20, .13)';
   ctx.beginPath();
   for (let i = 0; i <= base.length; i++) ctx.lineTo(X(i / base.length), Y(base[i % base.length]));
-  for (let i = base.length; i >= 0; i--) ctx.lineTo(X(i / base.length), Y(shownNow[i % base.length]));
+  for (let i = base.length; i >= 0; i--) ctx.lineTo(X(i / base.length), Y(now[i % base.length]));
   ctx.fill();
   if (rec) line(rec, COLORS.rec.near, 2.5);
   line(base, '#8a8478', 1.5, [5, 4]);
-  line(shownNow, COLORS.now.near, 2.5);
+  line(now, COLORS.now.near, 2.5);
 
   const play = wrap(clock / g.result.cycle_time);
   ctx.strokeStyle = '#232019'; ctx.lineWidth = 1;
@@ -548,7 +551,7 @@ function drawPlot() {
     if (isFoot(c) && swingWindow(s / SLOTS, d) < 0.1) continue;
     const hot = s === (bending ? bending.slot : hoverSlot);
     ctx.beginPath();
-    ctx.arc(X(s / SLOTS), Y(shownNow[Math.round((s / SLOTS) * now.length)]), hot ? 7 : 4, 0, 7);
+    ctx.arc(X(s / SLOTS), Y(now[Math.round((s / SLOTS) * now.length)]), hot ? 7 : 4, 0, 7);
     ctx.fillStyle = editAt(g.edits, c, s) ? COLORS.now.near : '#f8f6f1';
     ctx.fill(); ctx.strokeStyle = COLORS.now.near; ctx.lineWidth = 2; ctx.stroke();
   }
@@ -556,11 +559,11 @@ function drawPlot() {
   const s = bending ? bending.slot : hoverSlot;
   const u = c.unit === 'deg' ? '°' : ' cm', f = (v) => v.toFixed(1) + u;
   if (s === null) {
-    $('readout').textContent = measured(c) ? 'Drag a point up or down.' : "Drag a point up or down. A stick figure doesn't show this, so there is no recorded curve to compare with.";
+    $('readout').textContent = 'Drag a point up or down.';
   } else {
     const i = Math.round((s / SLOTS) * now.length), e = editAt(g.edits, c, s);
-    $('readout').textContent = `At ${Math.round((s / SLOTS) * 100)}% of the stride: ` + (measured(c) ? `without edits ${f(base[i])}, ` : '') +
-      `edit ${e > 0 ? '+' : ''}${f(e)}` + (measured(c) ? `, now ${f(now[i])}` : '') + (rec ? `, recorded ${f(rec[i])}` : '');
+    $('readout').textContent = `At ${Math.round((s / SLOTS) * 100)}% of the stride: ` + `without edits ${f(base[i])}, ` +
+      `edit ${e > 0 ? '+' : ''}${f(e)}, now ${f(now[i])}` + (rec ? `, recorded ${f(rec[i])}` : '');
   }
 }
 
@@ -624,9 +627,10 @@ function row(tag, ...cells) {
 function showStats() {
   const g = gaits[gait], rec = g.recording.cycle, k = recScale(g);
   const up = (c, s) => 100 * s * (Math.max(...c.joints.map((f) => Math.max(f[J.l_ankle][1], f[J.r_ankle][1]))));
-  const bob = (c, s) => { const y = c.joints.map((f) => f[J.pelvis][1]); return 100 * s * (Math.max(...y) - Math.min(...y)); };
+  const bob = (c, s) => { const y = c.joints.map((f) => f[J.hips][1]); return 100 * s * (Math.max(...y) - Math.min(...y)); };
   // Each foot's place beside the middle of the hips while it is down.
   const width = (c, s) => 100 * s * (c.joints[9][J.l_ankle][0] * -1 + c.joints[c.joints.length / 2 + 9][J.r_ankle][0]);
+  const round = (c) => mean(c.joints.map((_, i) => MEASURES.back_top(c, i) - MEASURES.back_low(c, i)));
   const lean = (c) => mean(c.joints.map((_, i) => MEASURES.trunk_lean(c, i)));
   const rows = [
     ['Speed', (c) => `${c.speed.toFixed(1)} m/s`],
@@ -634,6 +638,7 @@ function showStats() {
     ['In the air, per step', (c) => `${c.air_time.toFixed(2)} s`],
     ['Steps per second', (c) => (2 / c.cycle_time).toFixed(2)],
     ['Trunk lean', (c) => `${lean(c).toFixed(0)}°`],
+    ['Back rounds forward by', (c) => `${round(c).toFixed(0)}°`],
     ['Highest ankle lift', (c, s) => `${up(c, s).toFixed(0)} cm`],
     ['Hip rise and fall', (c, s) => `${bob(c, s).toFixed(0)} cm`],
     ['Between the feet, sideways', (c, s) => `${width(c, s).toFixed(0)} cm`],
@@ -733,7 +738,7 @@ function showChannels() {
   }));
   const c = channelOf(channel), r = g.recording;
   $('plot-title').textContent = `${c.label} (+ is ${c.plus})`;
-  $('copy').hidden = !r.cycle || !measured(c);
+  $('copy').hidden = !r.cycle;
   $('copy').disabled = !r.may_copy;
   $('copy').textContent = 'Copy the recorded curve';
   $('copy').title = r.may_copy ? 'Set this curve so that ours follows the recorded one.'

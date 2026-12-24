@@ -22,7 +22,7 @@ Our character is not a preview: after each change the tool runs the game's own s
 
 ## Editing
 
-1. Drag a joint of our character, or a point on a curve. Both sides of the body change alike. "Neighbours that follow" sets how wide the change is.
+1. Drag a joint of our character, or a point on a curve. The back has two handles between the hips and the neck, one third and two thirds of the way up: drag them to change how it curves, or use the "Lower back", "Middle back" and "Upper back" curves. Both sides of the body change alike. "Neighbours that follow" sets how wide the change is.
 2. Use the sliders for the time each foot stays down, the steps per second, the landing spot and the distance between the feet.
 3. **Save to file** writes `assets/motion/run_edits.csv`. Nothing else is written.
 

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use game_tricking::motion_edits::Gait;
 
-use crate::cycle::{leg_length, localize, mix, Cycle, Figure, N, SAMPLES};
+use crate::cycle::{leg_length, localize, mix, with_back, Cycle, Figure, N, SAMPLES};
 
 /// Folder for recordings that must not be committed (ignored by git).
 pub const FOLDER: &str = "motion_references";
@@ -14,8 +14,10 @@ pub struct Recording {
     pub file: &'static str,
     /// First and past-the-last frame of the steady strides used.
     frames: (usize, usize),
-    /// The file's joint names, in the order of `cycle::JOINTS`.
-    joints: [&'static str; N],
+    /// The file's joint names from the neck on, in the order of `cycle::JOINTS`.
+    joints: [&'static str; N - 3],
+    /// The file's spine joints from the hips up to below the neck.
+    spine: &'static [&'static str],
     /// Whether a planted foot is told by standing still, or by its height alone.
     contact_by_stillness: bool,
     pub credit: &'static str,
@@ -32,10 +34,11 @@ pub const RECORDINGS: [Recording; 2] = [
         file: "Neutral_FR.bvh",
         frames: (455, 585),
         joints: [
-            "Hips", "Chest", "Chest3", "Neck", "Head", "LeftShoulder", "LeftElbow", "LeftWrist", "LeftHip",
+            "Neck", "Head", "LeftShoulder", "LeftElbow", "LeftWrist", "LeftHip",
             "LeftKnee", "LeftAnkle", "LeftToe", "RightShoulder", "RightElbow", "RightWrist", "RightHip",
             "RightKnee", "RightAnkle", "RightToe",
         ],
+        spine: &["Chest", "Chest2", "Chest3", "Chest4"],
         contact_by_stillness: true,
         credit: "The 100STYLE Dataset - Ian Mason, Neutral_FR, CC BY 4.0",
         page: "https://www.ianxmason.com/100style/",
@@ -45,12 +48,13 @@ pub const RECORDINGS: [Recording; 2] = [
     Recording {
         gait: Gait::Sprint,
         file: "sprint1_subject4.bvh",
-        frames: (3124, 3172),
+        frames: (3120, 3162),
         joints: [
-            "Hips", "Spine", "Spine2", "Neck", "Head", "LeftArm", "LeftForeArm", "LeftHand", "LeftUpLeg",
+            "Neck", "Head", "LeftArm", "LeftForeArm", "LeftHand", "LeftUpLeg",
             "LeftLeg", "LeftFoot", "LeftToe", "RightArm", "RightForeArm", "RightHand", "RightUpLeg",
             "RightLeg", "RightFoot", "RightToe",
         ],
+        spine: &["Spine", "Spine1", "Spine2"],
         contact_by_stillness: false,
         credit: "Ubisoft La Forge Animation Dataset (LAFAN1), sprint1_subject4, CC BY-NC-ND 4.0",
         page: "https://github.com/ubisoft/ubisoft-laforge-animation-dataset",
@@ -78,7 +82,14 @@ impl Recording {
 
     /// Averages the strides in the chosen frames of a BVH file.
     pub fn read(&self, bvh: &str) -> Result<Cycle, String> {
-        let (figures, dt) = read_bvh(bvh, self.frames, &self.joints)?;
+        let (figures, dt) = read_bvh(bvh, self.frames, &[&self.joints, self.spine].concat())?;
+        let figures: Vec<Figure> = figures
+            .iter()
+            .map(|p| {
+                let from_neck = std::array::from_fn(|j| if j < 3 { [0.0; 3] } else { p[j - 3] });
+                with_back(from_neck, &p[N - 3..])
+            })
+            .collect();
         let n = figures.len();
         let horizontal = |a: [f32; 3], b: [f32; 3]| [b[0] - a[0], b[2] - a[2]];
         let len2 = |v: [f32; 2]| (v[0] * v[0] + v[1] * v[1]).sqrt();
@@ -202,8 +213,8 @@ struct Bone<'a> {
     channels: Vec<&'a str>,
 }
 
-/// Joint positions (m) of the wanted joints in the wanted frames, and the frame time (s).
-fn read_bvh(text: &str, frames: (usize, usize), wanted: &[&str; N]) -> Result<(Vec<Figure>, f32), String> {
+/// Positions (m) of the wanted joints in each of the wanted frames, and the frame time (s).
+fn read_bvh(text: &str, frames: (usize, usize), wanted: &[&str]) -> Result<(Vec<Vec<[f32; 3]>>, f32), String> {
     let (head, motion) = text.split_once("MOTION").ok_or("not a BVH file (no MOTION part)")?;
     let mut bones: Vec<Bone> = Vec::new();
     let mut open: Vec<Option<usize>> = Vec::new();
@@ -277,7 +288,7 @@ fn read_bvh(text: &str, frames: (usize, usize), wanted: &[&str; N]) -> Result<(V
             });
         }
         // Centimetres to metres.
-        out.push(std::array::from_fn(|j| world[index[j]].1.map(|v| 0.01 * v)));
+        out.push(index.iter().map(|&i| world[i].1.map(|v| 0.01 * v)).collect());
     }
     if out.len() < frames.1 - frames.0 {
         return Err("the recording is shorter than expected: is it the right file?".into());
