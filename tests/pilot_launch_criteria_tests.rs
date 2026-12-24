@@ -299,7 +299,7 @@ fn pilot_p12_expanded_pure_physics_trick_repertoire() {
                 push_off: true,
                 ..Default::default()
             }
-        } else if t < 1.04 {
+        } else if t < 1.20 {
             LimbInput {
                 head_turn: -1.0,
                 arm_tuck: true,
@@ -450,7 +450,8 @@ fn pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault() {
     let mut roll_max_fwd = 0.0_f32;
     let mut worst_clear = f32::MAX;
 
-    for i in 0..240 {
+    // 3.5 s keeps the run-out clear of the back plinth: the jump now carries the run-up speed farther.
+    for i in 0..210 {
         let t = i as f32 * DT;
         let pre = world.compute_telemetry();
         let input = if t < 0.35 {

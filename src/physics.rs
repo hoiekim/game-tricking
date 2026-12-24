@@ -1,6 +1,7 @@
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::push_off::PushPhase;
 use crate::subconscious::{
     compute_coordinated_pose, AnatomicalJointLimits, PoseContext, SubconsciousWeights,
 };
@@ -368,10 +369,8 @@ pub struct ParkourWorld {
     pub momentum: LimbMomentum,
     /// Active smooth ground/hand push-off drive (eliminates 1-frame velocity teleports)
     pub takeoff_drive: TakeoffDrive,
-    /// Active counter-movement jump preparation timer (seconds remaining before upward extension)
-    pub jump_prep_timer: f32,
-    /// Stored vertical launch speed for pending plain jump once counter-movement coil completes
-    pub pending_plain_jump_vy: f32,
+    /// Foot push-off: coil, extension against the ground, free flight
+    pub push: crate::push_off::PushOff,
     /// Previously applied joint targets for smooth slew-rate blending across conscious/subconscious transitions
     pub prev_pose: Option<crate::subconscious::CoordinatedPoseTargets>,
     /// Per-step tactile event flags pulsed on vault, roll, wall-kick, or touchdown
@@ -393,8 +392,6 @@ pub struct ParkourWorld {
     pub air_conserved_l_mag: f32,
     /// Initial takeoff whole-body angular speed magnitude ||omega_0|| captured at takeoff (rad/s)
     pub air_conserved_omega_mag: f32,
-    /// Effective normalized body rotational inertia factor in free fall (1.0 = open, 0.56 = tucked)
-    pub air_inertia_factor: f32,
     /// Total external support force (x, y, z in N) applied to pelvis + torso by grounded
     /// locomotion support during the last substep. Zero when no support was applied.
     pub ground_assist_force: [f32; 3],
@@ -537,8 +534,7 @@ impl ParkourWorld {
             prev_tucked: false,
             momentum: LimbMomentum::default(),
             takeoff_drive: TakeoffDrive::default(),
-            jump_prep_timer: 0.0,
-            pending_plain_jump_vy: 0.0,
+            push: crate::push_off::PushOff::default(),
             prev_pose: None,
             step_vaulted: false,
             step_rolled: false,
@@ -551,7 +547,6 @@ impl ParkourWorld {
             air_momentum_latched: false,
             air_conserved_l_mag: 0.0,
             air_conserved_omega_mag: 0.0,
-            air_inertia_factor: 1.0,
             ground_assist_force: [0.0; 3],
             run_reference: crate::mocap_reference::NEUTRAL_RUN_CSV
                 .and_then(|csv| crate::mocap_reference::RunCycle::parse(csv).ok()),
@@ -1033,7 +1028,7 @@ impl ParkourWorld {
         }
     }
 
-    fn distal_point(&self, part: BodyPart, local_offset: Vector<Real>) -> Vector<Real> {
+    pub(crate) fn distal_point(&self, part: BodyPart, local_offset: Vector<Real>) -> Vector<Real> {
         let rb = &self.rigid_body_set[self.part_handle(part)];
         rb.position().transform_point(&Point::from(local_offset)).coords
     }
@@ -1086,6 +1081,18 @@ impl ParkourWorld {
             );
             // Strictly enforce human anatomical joint ranges of motion top-down across all 10 joints
             self.enforce_anatomical_joint_limits();
+            // (In a vault, a safety roll or a cartwheel entry the body is held up by something.)
+            let cartwheel_entry = !self.push.launched
+                && pre.height_above_ground < 1.15
+                && input.arm_raise < -0.25
+                && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35);
+            let airborne = self.takeoff_drive.remaining <= 0.0
+                && self.speed_vault_timer <= 0.0
+                && self.parkour_roll_timer <= 0.0
+                && !cartwheel_entry
+                && self.push.phase != PushPhase::Extend
+                && (self.push.launched || (!pre.feet_grounded && !pre.hands_grounded));
+            self.hold_flight_momentum(airborne, actual_dt, input.head_turn);
 
             self.prev_feet_grounded = pre.feet_grounded;
             self.prev_push_off = input.push_off;
@@ -1098,6 +1105,21 @@ impl ParkourWorld {
     }
 
     fn apply_limb_controls(&mut self, dt: f32, input: LimbInput, telem: &PhysicsTelemetry) {
+        let hand_vault = telem.obstacle_vault_ready && input.arm_raise < -0.2;
+        let hand_plant =
+            input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35);
+        let wall_kick = telem.wall_contact && !telem.feet_grounded && !telem.obstacle_vault_ready;
+        let push_allowed = !hand_vault
+            && !hand_plant
+            && self.takeoff_drive.remaining <= 0.0
+            && self.parkour_roll_timer <= 0.0
+            && self.speed_vault_timer <= 0.0;
+        self.update_push_off(dt, &input, telem, push_allowed, wall_kick);
+        let input = self.push.shape_input(input);
+        // After toe-off nothing on the ground acts on the body until it comes back down.
+        let mut telem = *telem;
+        telem.feet_grounded &= !self.push.launched;
+        let telem = &telem;
         self.ground_assist_force = [0.0; 3];
         // CRITICAL: Rapier's add_force / add_torque persist across steps unless reset!
         for &h in &self.rig.bodies {
@@ -1220,7 +1242,7 @@ impl ParkourWorld {
         let plain_run = wants_run
             && effective_run_mag > 0.08
             && self.takeoff_drive.remaining <= 0.0
-            && self.jump_prep_timer <= 0.0
+            && self.push.phase == PushPhase::Idle
             && self.parkour_roll_timer <= 0.0
             && self.speed_vault_timer <= 0.0
             && self.landing_crouch < 0.05
@@ -1301,7 +1323,8 @@ impl ParkourWorld {
         self.ground_tuck += (gtuck_target - self.ground_tuck) * (dt * 14.5).clamp(0.0, 1.0);
 
         // Neutral airborne jump (not inverted, not spinning, and no active conscious body-shaping inputs)
-        let airborne_neutral = !telem.feet_grounded
+        let airborne_neutral = self.push.phase != PushPhase::AirAttempt
+            && !telem.feet_grounded
             && !telem.hands_grounded
             && !self.has_real_airborne_spin()
             && telem.torso_up_dot > 0.60
@@ -1313,18 +1336,10 @@ impl ParkourWorld {
 
         // Counter-movement jump anticipation [0..1] while coiling before plain jump, transitioning
         // smoothly into explosive full-body upward arm/leg drive right before & during toe-off!
-        let (jump_prep, jump_launch) = if self.jump_prep_timer > 0.0 {
-            if self.jump_prep_timer > 0.05 {
-                let progress = 1.0 - ((self.jump_prep_timer - 0.05) / 0.13).clamp(0.0, 1.0);
-                ((progress / 0.55).clamp(0.0, 1.0), 0.0)
-            } else {
-                let up = 1.0 - (self.jump_prep_timer / 0.05).clamp(0.0, 1.0);
-                (1.0 - up, up)
-            }
-        } else if self.takeoff_drive.remaining > 0.0 && !self.takeoff_drive.drive_angvel {
+        let (jump_prep, jump_launch) = if self.takeoff_drive.remaining > 0.0 && !self.takeoff_drive.drive_angvel {
             (0.0, (self.takeoff_drive.remaining / 0.12).clamp(0.0, 1.0))
         } else {
-            (0.0, 0.0)
+            (self.push.coil(), self.push.extension())
         };
 
         let pose_ctx = PoseContext {
@@ -1339,6 +1354,7 @@ impl ParkourWorld {
             landing_crouch: self.landing_crouch,
             jump_prep,
             jump_launch,
+            kick_windup: self.push.kick_windup(),
             wall_brace,
             airborne_neutral,
             breath_phase: self.sim_time * 1.9,
@@ -1420,6 +1436,8 @@ impl ParkourWorld {
             && !input.kick_left
             && !input.kick_right
             && !input.push_off
+            && self.push.phase == crate::push_off::PushPhase::Idle
+            && !self.push.launched
         {
             (1.0 - jump_prep)
                 * (1.0 - jump_launch)
@@ -1497,7 +1515,7 @@ impl ParkourWorld {
             || (airborne_neutral && pelvis_linvel.y > 0.8)
         {
             // Crisp athletic arm backswing -> overhead launch / vault push drive
-            (4200.0, 96.0, 2800.0, 90.0)
+            (3900.0, 104.0, 2800.0, 90.0)
         } else {
             (2200.0, 92.0, 1950.0, 86.0)
         };
@@ -1627,6 +1645,7 @@ impl ParkourWorld {
         if telem.feet_grounded
             && !wants_bend_down
             && self.takeoff_drive.remaining <= 0.0
+            && self.push.phase != PushPhase::Extend
             && self.parkour_roll_timer <= 0.0
         {
             // Surface-aware target height: stands & runs identically on floor (0.0), plinth (0.70),
@@ -1688,7 +1707,12 @@ impl ParkourWorld {
             } else {
                 (1.0, 1.0)
             };
-            let vertical_support = vertical_support * support_scale;
+            // Gathering for a push, the legs give way under the body so the hips drop into the coil.
+            let vertical_support = if self.push.phase == PushPhase::Gather {
+                (850.0 + height_err * 4600.0 - avg_vy * 500.0).clamp(0.0, 3850.0)
+            } else {
+                vertical_support * support_scale
+            };
             let fx = ((desired_vel.x - pelvis_linvel.x) * horiz_gain).clamp(-560.0, 560.0)
                 * propulsion_scale;
             let fz = ((desired_vel.z - pelvis_linvel.z) * horiz_gain).clamp(-560.0, 560.0)
@@ -2002,7 +2026,7 @@ impl ParkourWorld {
                 };
                 let roll_tq = roll_axis * ((desired_w - cur_w) * 185.0).clamp(-560.0, 560.0);
                 let target_h = if self.parkour_roll_timer > 0.15 {
-                    0.60_f32
+                    0.58_f32
                 } else {
                     0.78_f32
                 };
@@ -2026,120 +2050,8 @@ impl ParkourWorld {
             }
         }
 
-        // 5. Foot Push-Off: Counter-Movement Anticipation for Plain Jumps & Immediate Limb-Driven Aerials
-        let has_kick_windup =
-            input.kick_left || input.kick_right || self.momentum.kick_energy > 0.28;
-        let has_upper_set = input.arm_raise > 0.25
-            || self.momentum.arm_lift_energy > 0.28
-            || input.torso_pitch < -0.25
-            || self.momentum.arch_energy > 0.28;
-        let wants_cork_set = has_kick_windup && has_upper_set && input.push_off;
-        let wants_bt_set = !wants_cork_set
-            && input.torso_pitch > 0.25
-            && input.head_turn.abs() > 0.25
-            && !wants_bend_down;
-        let is_plain_jump = !wants_cork_set
-            && !wants_bt_set
-            && input.torso_pitch.abs() <= 0.35
-            && input.torso_roll.abs() <= 0.35
-            && input.head_turn.abs() <= 0.35;
-
-        // Tick active counter-movement jump preparation coil; once complete, explode seamlessly into TakeoffDrive!
-        if self.jump_prep_timer > 0.0 {
-            self.jump_prep_timer = (self.jump_prep_timer - dt).max(0.0);
-            if self.jump_prep_timer > 0.04 {
-                // Smooth elastic downward counter-movement pull so pelvis visibly coils ~7-10cm before launch!
-                self.rigid_body_set[pelvis_h].add_force(vector![0.0, -340.0, 0.0], true);
-            }
-            if self.jump_prep_timer <= 0.0 {
-                let launch_vy = self.pending_plain_jump_vy;
-                self.takeoff_drive = TakeoffDrive {
-                    remaining: 0.12,
-                    target_vel: [pelvis_linvel.x, launch_vy, pelvis_linvel.z],
-                    target_angvel: [0.0, 0.0, 0.0],
-                    drive_angvel: false,
-                };
-                self.foot_push_cooldown = 0.55;
-            }
-        }
-
-        if telem.feet_grounded
-            && input.push_off
-            && self.foot_push_cooldown <= 0.0
-            && self.jump_prep_timer <= 0.0
-            && !wants_bend_down
-        {
-            let speed_bonus = (telem.speed_horiz * 0.08).min(0.38);
-            let leg_swing = if has_kick_windup { 0.30 } else { 0.0 };
-            let arm_lift = input.arm_raise.max(self.momentum.arm_lift_energy).clamp(0.0, 1.0) * 0.26;
-            // Kicker ramp converts upward slope momentum into natural big-air launch!
-            let ramp_bonus = if telem.on_ramp && telem.ground_y > 0.30 {
-                (0.45 + telem.speed_horiz * 0.14).min(1.15)
-            } else {
-                0.0
-            };
-
-            // Human-scale takeoff speed (vy ~5.2-5.5 m/s after 0.12s push-off -> peak pelvis height ~2.15-2.30m!)
-            let launch_vy = if wants_cork_set {
-                4.55 + leg_swing + arm_lift + speed_bonus + ramp_bonus * 0.85
-            } else {
-                5.35 + speed_bonus * 0.75 + leg_swing * 0.5 + arm_lift * 0.4 + ramp_bonus
-            };
-
-            if is_plain_jump {
-                // Standing jump uses a full 0.18s counter-movement squat & arm backswing; full-speed
-                // running jump uses a brisk 0.04s athletic gather step so ledge/plinth/ramp leaps stay crisp!
-                self.jump_prep_timer = if telem.speed_horiz < 2.0 { 0.18 } else { 0.04 };
-                self.pending_plain_jump_vy = launch_vy;
-            } else {
-                let init_angvel = if wants_cork_set {
-                    let swing_dir = if input.kick_right && !input.kick_left {
-                        1.0
-                    } else if input.kick_left && !input.kick_right {
-                        -1.0
-                    } else if self.momentum.kick_swing >= 0.0 {
-                        1.0
-                    } else {
-                        -1.0
-                    };
-                    let back_pitch = (-input.torso_pitch)
-                        .max(self.momentum.arch_energy * 0.85)
-                        .max(0.65);
-                    let twist_cmd = if input.head_turn.abs() > 0.1 {
-                        -input.head_turn * 5.2
-                    } else if self.momentum.head_twist_dir.abs() > 0.15 {
-                        -self.momentum.head_twist_dir * 4.8
-                    } else {
-                        swing_dir * 3.8
-                    };
-                    heading_right * (5.2 * back_pitch)
-                        + Vector::y() * (twist_cmd + swing_dir * 1.5)
-                        + (-heading_fwd) * (swing_dir * 4.3)
-                } else if wants_bt_set {
-                    // Butterfly Twist (B-Twist): horizontal chest dip + explosive longitudinal twist!
-                    let twist_sign = -input.head_turn.signum();
-                    heading_right * (-2.6 * input.torso_pitch)
-                        + Vector::y() * (twist_sign * 7.2)
-                        + (-heading_fwd) * (twist_sign * 3.4)
-                } else {
-                    // Pure ground-reaction push-off: Backflip (K+Space), Frontflip (I+Space),
-                    // Sideflip (J/L+Space), or Standing Twist (Q/E+Space pushing off the floor!)
-                    let pure_yaw_twist = input.torso_pitch.abs() <= 0.25 && input.torso_roll.abs() <= 0.25;
-                    let yaw_gain = if pure_yaw_twist { 5.8 } else { 4.2 };
-                    heading_right * (-input.torso_pitch * 7.0)
-                        + Vector::y() * (-input.head_turn * yaw_gain)
-                        + (-heading_fwd) * (-input.torso_roll * 7.0)
-                };
-
-                self.takeoff_drive = TakeoffDrive {
-                    remaining: 0.12,
-                    target_vel: [pelvis_linvel.x, launch_vy, pelvis_linvel.z],
-                    target_angvel: [init_angvel.x, init_angvel.y, init_angvel.z],
-                    drive_angvel: init_angvel.norm() > 0.1,
-                };
-                self.foot_push_cooldown = 0.55;
-            }
-        }
+        // 5. Foot push-off: the ground pushes back only while a foot is on it (see push_off.rs)
+        self.apply_push_force(dt);
 
         // 5b. Airborne Wall-Kick (push off a vertical wall while airborne; limb inputs add Wall-Kick Flip!)
         if !telem.feet_grounded
@@ -2213,7 +2125,6 @@ impl ParkourWorld {
             self.air_momentum_latched = false;
             self.air_conserved_l_mag = 0.0;
             self.air_conserved_omega_mag = 0.0;
-            self.air_inertia_factor = if input.arm_tuck { 0.62 } else { 1.0 };
         }
 
         // 6. Free-Fall Airborne Physics: True Conservation of Angular Momentum (dL/dt = 0) &
@@ -2227,93 +2138,10 @@ impl ParkourWorld {
                 self.air_momentum_latched = true;
             }
 
-            let has_real_spin = self.has_real_airborne_spin();
-
-            // 6a. Conservation of Angular Momentum under Inertia Change (L = I * omega):
-            //     Tucking (Shift) lowers moment of inertia I (1.0 -> 0.62) -> speeds up EXISTING spin;
-            //     Opening (releasing Shift) raises I (0.62 -> 1.0) -> slows EXISTING spin back down.
-            //     When takeoff L ≈ 0 (plain jump), 0 * (I_prev / I_new) == 0 -> ZERO phantom spin!
-            let target_inertia = if input.arm_tuck { 0.62 } else { 1.0 };
-            let prev_inertia = self.air_inertia_factor;
-            let inertia_rate = if input.arm_tuck { 14.0 } else { 10.5 };
-            self.air_inertia_factor +=
-                (target_inertia - self.air_inertia_factor) * (dt * inertia_rate).clamp(0.0, 1.0);
-            let inertia_ratio = prev_inertia / self.air_inertia_factor.max(0.25);
-
-            if has_real_spin && (inertia_ratio - 1.0).abs() > 1e-4 {
-                let (com_pos, _) = self.compute_com_state();
-                let cur_w = *self.rigid_body_set[pelvis_h].angvel();
-                let cur_w_mag = cur_w.norm();
-                if cur_w_mag > 0.2 {
-                    let target_w_mag = (cur_w_mag * inertia_ratio).min(13.5);
-                    let dw = cur_w * (target_w_mag / cur_w_mag - 1.0);
-                    for &h in &self.rig.bodies {
-                        let rb = &mut self.rigid_body_set[h];
-                        let r = rb.center_of_mass().coords - com_pos;
-                        let v = *rb.linvel();
-                        let w = *rb.angvel();
-                        // Pure rigid-body spin scaling about CoM: linear momentum change is identically 0!
-                        rb.set_angvel(w + dw, true);
-                        rb.set_linvel(v + dw.cross(&r), true);
-                    }
-                }
-            }
-
+            // Tuck speed-up, twist and landing all come from the real bodies: `hold_flight_momentum`
+            // keeps the total constant after every step, so the only thing left to do here is posture.
             let pelvis_iso = *self.rigid_body_set[pelvis_h].position();
-            let pelvis_angvel_now = *self.rigid_body_set[pelvis_h].angvel();
-            let spine_axis = pelvis_iso.rotation * Vector::y();
-
-            // 6b. Real Frohlich Tilt-Twist Coupling (Frohlich 1979):
-            //     ONLY when the athlete ALREADY carries real takeoff angular momentum (has_real_spin),
-            //     turning the head & wrapping asymmetrically tilts the body's low-inertia longitudinal
-            //     principal axis into the conserved L vector, redirecting flip momentum into twist!
-            //     With L_0 ≈ 0 (plain vertical jump), momentum_gate == 0.0 -> STRICTLY ZERO spin!
-            if has_real_spin && input.head_turn.abs() > 0.1 {
-                let momentum_gate = ((self.air_conserved_omega_mag - 2.0) / 3.0).clamp(0.0, 1.0);
-                let tuck_mult = if input.arm_tuck { 1.75 } else { 0.90 };
-                let max_twist = (self.air_conserved_omega_mag * 1.10 * tuck_mult).clamp(0.0, 11.2);
-                let desired_twist = -input.head_turn * max_twist * momentum_gate;
-                let cur_twist = pelvis_angvel_now.dot(&spine_axis);
-                let twist_err = desired_twist - cur_twist;
-                let twist_torque =
-                    spine_axis * (twist_err * 10.5 * tuck_mult * momentum_gate).clamp(-88.0, 88.0);
-                self.rigid_body_set[pelvis_h].add_torque(twist_torque * 0.50, true);
-                self.rigid_body_set[torso_h].add_torque(twist_torque * 0.50, true);
-            }
-
-            // 6c. Honest Landing Spot:
-            //     - During a neutral upright jump (no active limb inputs), gently damp pitch/roll wobble
-            //       ONLY (never yaw!) so vertical jumps stay crisp.
-            //     - When untucked & descending from a real trick AND already coming around toward upright
-            //       (torso_up_dot > 0.05 — NEVER magically righting an upside-down athlete!), spot the
-            //       surface and open arms/legs to damp residual spin smoothly for touchdown!
-            let vel = *self.rigid_body_set[pelvis_h].linvel();
-            let trick_landing_spot = has_real_spin
-                && !input.arm_tuck
-                && input.head_turn.abs() < 0.1
-                && vel.y < -0.4
-                && telem.height_above_ground < 2.2
-                && telem.torso_up_dot > 0.05;
-            if trick_landing_spot {
-                let open_damp = (-dt * 3.8).exp();
-                for &h in &self.rig.bodies {
-                    let rb = &mut self.rigid_body_set[h];
-                    let w = *rb.angvel();
-                    if w.norm() > 1.8 {
-                        rb.set_angvel(w * open_damp, true);
-                    }
-                }
-                let local_up = pelvis_iso.rotation * Vector::y();
-                let p_w = *self.rigid_body_set[pelvis_h].angvel();
-                let spot_torque = local_up.cross(&Vector::y()) * 290.0 - p_w * 26.0;
-                self.rigid_body_set[pelvis_h].add_torque(spot_torque, true);
-
-                let torso_iso = *self.rigid_body_set[torso_h].position();
-                let torso_ang = *self.rigid_body_set[torso_h].angvel();
-                let torso_up = torso_iso.rotation * Vector::y();
-                let torso_spot = torso_up.cross(&Vector::y()) * 240.0 - torso_ang * 22.0;
-                self.rigid_body_set[torso_h].add_torque(torso_spot, true);
-            } else if airborne_neutral {
+            if airborne_neutral {
                 // Neutral jump: zero yaw torque, gentle pitch/roll stability only!
                 let local_up = pelvis_iso.rotation * Vector::y();
                 let p_w = *self.rigid_body_set[pelvis_h].angvel();
@@ -2839,7 +2667,7 @@ impl ParkourWorld {
 
     /// Casts a downward ray from `(x, start_y, z)` against static environment colliders only,
     /// returning the top surface elevation `y` if hit (defaults to `0.0`).
-    fn sample_surface_y(&self, x: f32, start_y: f32, z: f32, max_dist: f32) -> f32 {
+    pub(crate) fn sample_surface_y(&self, x: f32, start_y: f32, z: f32, max_dist: f32) -> f32 {
         let ray = Ray::new(point![x, start_y, z], vector![0.0, -1.0, 0.0]);
         if let Some((_, hit)) = self.query_pipeline.cast_ray_and_get_normal(
             &self.rigid_body_set,
@@ -2979,7 +2807,8 @@ impl ParkourWorld {
         const FOOT_LOCK_GRACE: f32 = 0.3;
         let settled = self.steady_run_time > 0.15 && self.run_blend > 0.15 && telem.feet_grounded;
         let interrupted = self.takeoff_drive.remaining > 0.0
-            || self.jump_prep_timer > 0.0
+            || self.push.phase != crate::push_off::PushPhase::Idle
+            || self.push.launched
             || self.parkour_roll_timer > 0.0
             || self.speed_vault_timer > 0.0
             || self.run_blend <= 0.15;
@@ -3086,10 +2915,11 @@ impl ParkourWorld {
             })
         };
 
-        let feet_grounded = has_floor_contact(BodyPart::LeftShin)
-            || has_floor_contact(BodyPart::RightShin)
-            || (l_foot.y - gy_lfoot) <= 0.22
-            || (r_foot.y - gy_rfoot) <= 0.22;
+        let feet_grounded = !self.push.launched
+            && (has_floor_contact(BodyPart::LeftShin)
+                || has_floor_contact(BodyPart::RightShin)
+                || (l_foot.y - gy_lfoot) <= 0.22
+                || (r_foot.y - gy_rfoot) <= 0.22);
 
         // Only count horizontal supporting surfaces for hands_grounded (not vertical brick wall brushes!)
         let hands_grounded = has_floor_contact(BodyPart::LeftForearm)

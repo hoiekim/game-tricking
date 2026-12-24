@@ -143,6 +143,12 @@ pub struct TrickDetector {
     pub just_entered_slowmo: bool,
 }
 
+/// Air rotation about the long axis that counts as a full twist. Only the airborne part is counted,
+/// and the takeoff and the landing each turn the body a little more.
+const FULL_TWIST_DEG: f32 = 220.0;
+/// Same after a hand-plant, where the cartwheel makes a quarter of the turn on the hands.
+const HAND_PLANT_TWIST_DEG: f32 = 165.0;
+
 impl TrickDetector {
     /// Deterministic constructor (fixed `experience`, used by automated tests & benchmarks).
     pub fn new(experience: f32) -> Self {
@@ -350,14 +356,17 @@ impl TrickDetector {
                 }
 
                 // Integrate observed physical rotation angles along all 3 biomechanical axes
-                self.flip_deg += telem.flip_rate.abs().to_degrees() * sim_dt;
-                self.twist_deg += telem.twist_rate.abs().to_degrees() * sim_dt;
-                if telem.pitch_flip_rate > 0.0 {
-                    self.pitch_back_deg += telem.pitch_flip_rate.to_degrees() * sim_dt;
-                } else {
-                    self.pitch_fwd_deg += (-telem.pitch_flip_rate).to_degrees() * sim_dt;
+                // (Wobble while the feet absorb the landing isn't part of the trick.)
+                if !telem.feet_grounded || telem.hands_grounded {
+                    self.flip_deg += telem.flip_rate.abs().to_degrees() * sim_dt;
+                    self.twist_deg += telem.twist_rate.abs().to_degrees() * sim_dt;
+                    if telem.pitch_flip_rate > 0.0 {
+                        self.pitch_back_deg += telem.pitch_flip_rate.to_degrees() * sim_dt;
+                    } else {
+                        self.pitch_fwd_deg += (-telem.pitch_flip_rate).to_degrees() * sim_dt;
+                    }
+                    self.roll_deg += telem.roll_flip_rate.abs().to_degrees() * sim_dt;
                 }
-                self.roll_deg += telem.roll_flip_rate.abs().to_degrees() * sim_dt;
                 self.peak_height = self.peak_height.max(telem.pelvis_pos[1]);
                 self.min_torso_up_dot = self.min_torso_up_dot.min(telem.torso_up_dot);
 
@@ -408,18 +417,18 @@ impl TrickDetector {
         let clean_landing = telem.feet_grounded && telem.torso_up_dot > 0.45;
         let inverted = self.min_torso_up_dot < 0.25;
 
-        let recognized = if self.had_hand_plant && self.flip_deg >= 210.0 && self.twist_deg >= 260.0 {
+        let recognized = if self.had_hand_plant && self.flip_deg >= 210.0 && self.twist_deg >= HAND_PLANT_TWIST_DEG {
             Some(RecognizedTrick::CartFull)
         } else if self.had_wall_kick && (self.flip_deg >= 165.0 || self.twist_deg >= 220.0) {
             Some(RecognizedTrick::WallKickFlip)
         } else if !self.had_hand_plant
             && inverted
             && self.flip_deg >= 200.0
-            && self.twist_deg >= 260.0
+            && self.twist_deg >= FULL_TWIST_DEG
         {
             Some(RecognizedTrick::Corkscrew)
         } else if !self.had_hand_plant
-            && self.twist_deg >= 260.0
+            && self.twist_deg >= FULL_TWIST_DEG
             && self.min_torso_up_dot < 0.55
             && self.flip_deg < 200.0
         {
@@ -434,7 +443,7 @@ impl TrickDetector {
             } else {
                 Some(RecognizedTrick::Backflip)
             }
-        } else if self.twist_deg >= 260.0 {
+        } else if self.twist_deg >= FULL_TWIST_DEG {
             Some(RecognizedTrick::Twist360)
         } else if self.flip_deg >= 110.0 || self.twist_deg >= 150.0 {
             Some(RecognizedTrick::FreestyleTrick)

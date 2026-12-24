@@ -218,6 +218,8 @@ pub struct PoseContext {
     pub jump_prep: f32,
     /// Explosive full-body upward extension `[0.0, 1.0]` during toe-off launch
     pub jump_launch: f32,
+    /// `[left, right]` leg draws back during the coil because it is about to be kicked
+    pub kick_windup: [bool; 2],
     /// Proximity brace intensity `[0.0, 1.0]` when running directly into a wall/tall obstacle
     pub wall_brace: f32,
     /// True when airborne in a normal jump/drop (not actively twisting/flipping in a trick)
@@ -256,6 +258,7 @@ impl Default for PoseContext {
             landing_crouch: 0.0,
             jump_prep: 0.0,
             jump_launch: 0.0,
+            kick_windup: [false; 2],
             wall_brace: 0.0,
             airborne_neutral: false,
             breath_phase: 0.0,
@@ -365,8 +368,14 @@ pub fn compute_coordinated_pose(
         -input.head_turn * 0.14
     };
 
+    // Balling up in the air rounds the back over the knees. A tight ball is what speeds a flip up,
+    // so the tuck wins over a bend or arch that is still held.
+    let air_tuck = input.arm_tuck && !telem.feet_grounded && proll < 0.1 && svault < 0.1;
+    let sub_spine_x = if air_tuck { -0.34 } else { sub_spine_x };
     let torso_pitch_demand = if proll > 0.1 || svault > 0.1 {
         0.0
+    } else if air_tuck {
+        input.torso_pitch.abs() * 0.15
     } else {
         input.torso_pitch.abs()
     };
@@ -582,7 +591,13 @@ pub fn compute_coordinated_pose(
         con_r_el_x,
     ) = if input.arm_tuck {
         // Tight upper-chest wrap: hands snug across chest and cleanly clear of raised tucked knees & thighs
-        (0.58, -0.76, -0.22, 2.08, 0.26, 0.88, 0.16, 2.14)
+        // Turning the head crosses the arms, one over the other. That tilts the body, and the tilt is
+        // what lets a flip twist. Without it the arms stay even, so a flip stays a flip.
+        if input.head_turn.abs() > 0.1 || telem.feet_grounded {
+            (0.58, -0.76, -0.22, 2.08, 0.26, 0.88, 0.16, 2.14)
+        } else {
+            (0.66, -0.42, -0.26, 2.02, 0.66, 0.42, 0.26, 2.02)
+        }
     } else if in_cartwheel_plant {
         // Overhead straight-arm hand-plant: positive Z on left / negative Z on right splays arms OUTWARD past ears!
         (2.74, 0.0, 0.22, 0.08, 2.74, 0.0, -0.22, 0.08)
@@ -700,10 +715,14 @@ pub fn compute_coordinated_pose(
 
     // Counter-movement Jump Preparation: crisp deep athletic knee & hip coil before explosive takeoff!
     if jprep > 0.01 {
-        sub_l_hip_x = sub_l_hip_x * (1.0 - jprep) + 0.80 * jprep;
-        sub_r_hip_x = sub_r_hip_x * (1.0 - jprep) + 0.80 * jprep;
-        sub_l_knee_x = sub_l_knee_x * (1.0 - jprep) - 1.18 * jprep;
-        sub_r_knee_x = sub_r_knee_x * (1.0 - jprep) - 1.18 * jprep;
+        // A leg about to be kicked draws back first, so it has a swing to give.
+        let coil = |windup: bool| if windup { (-0.45, -0.95) } else { (0.80, -1.18) };
+        let (l_hip, l_knee) = coil(ctx.kick_windup[0]);
+        let (r_hip, r_knee) = coil(ctx.kick_windup[1]);
+        sub_l_hip_x = sub_l_hip_x * (1.0 - jprep) + l_hip * jprep;
+        sub_r_hip_x = sub_r_hip_x * (1.0 - jprep) + r_hip * jprep;
+        sub_l_knee_x = sub_l_knee_x * (1.0 - jprep) + l_knee * jprep;
+        sub_r_knee_x = sub_r_knee_x * (1.0 - jprep) + r_knee * jprep;
         sub_l_hip_z -= 0.06 * jprep;
         sub_r_hip_z += 0.06 * jprep;
     }
@@ -776,6 +795,8 @@ pub fn compute_coordinated_pose(
         (hip_x, hip_z, knee_x)
     };
 
+    // Crossed arms need some room above the knees.
+    let air_tuck_hip = if input.head_turn.abs() > 0.1 { 1.42 } else { 1.72 };
     let (con_l_hip_x, con_l_hip_z, con_l_knee_x) = if in_cartwheel_plant {
         // Wide symmetric athletic gymnastic cartwheel V-split (~88 deg straddle!) with zero asymmetric reaction torque
         let whip = if input.kick_left { 0.24 } else { 0.08 };
@@ -787,7 +808,7 @@ pub fn compute_coordinated_pose(
             ground_tuck_leg(l_leg_phase, -0.10)
         } else {
             // Honest tight airborne tuck — NEVER untucks when turning head (Q/E)!
-            (1.16, -0.07, -1.88)
+            (air_tuck_hip, -0.08, -2.25)
         }
     } else {
         (sub_l_hip_x, sub_l_hip_z, sub_l_knee_x)
@@ -803,7 +824,7 @@ pub fn compute_coordinated_pose(
             ground_tuck_leg(r_leg_phase, 0.10)
         } else {
             // Honest tight airborne tuck — NEVER untucks when turning head (Q/E)!
-            (1.16, 0.07, -1.88)
+            (air_tuck_hip, 0.08, -2.25)
         }
     } else {
         (sub_r_hip_x, sub_r_hip_z, sub_r_knee_x)

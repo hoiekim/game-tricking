@@ -39,24 +39,13 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 2 (0.44..0.60s): J-step plant + visible right swing-leg kick & arms rising BEFORE toe-off!
+                // Phase 2 (0.44..0.60s): Push with the kick, the arch and the arms together. The legs
+                // coil first and the limbs are thrown as they extend, which is where the spin comes from.
                 else if t < 0.60 {
                     LimbInput {
                         move_dir: [-0.15, 0.85],
-                        torso_pitch: -0.75,
-                        torso_roll: -0.35,
-                        arm_raise: 1.0,
-                        kick_right: true,
-                        head_turn: -0.45,
-                        ..Default::default()
-                    }
-                }
-                // Phase 3 (0.60..0.72s): Single-leg ground push-off into diagonal back-off-axis corkscrew launch!
-                else if t < 0.72 {
-                    LimbInput {
-                        move_dir: [-0.20, 0.75],
                         torso_pitch: -0.80,
-                        torso_roll: -0.45,
+                        torso_roll: -0.20,
                         arm_raise: 1.0,
                         kick_right: true,
                         head_turn: -0.75,
@@ -64,8 +53,8 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 4 (0.72..1.34s): Airborne slow-mo! Turn head left + tight pencil wrap (arms across chest, legs pinched)
-                else if t < 1.34 {
+                // Phase 3 (0.60..1.40s): Toe-off at about 0.75 s, then airborne slow-mo! Turn head left + tight pencil wrap (arms across chest, legs pinched)
+                else if t < 1.40 {
                     LimbInput {
                         head_turn: -1.0,
                         arm_tuck: true,
@@ -74,7 +63,7 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 5 (1.34..2.10s): Open arms, spot floor, absorb impact in cushioned landing
+                // Phase 4 (1.40..2.10s): Open arms, spot floor, absorb impact in cushioned landing
                 else {
                     LimbInput {
                         move_dir: [0.0, 0.15],

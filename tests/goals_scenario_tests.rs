@@ -556,18 +556,20 @@ fn test_goal3_elevated_obstacles_jump_stand_run_and_drop() {
 
     // 1. Run toward back concrete plinth (z=-13.0, depth z in [-13.7, -12.3], top y=0.70m),
     //    jump up onto it, release W mid-air to land right ON TOP, and stand stably with zero collapse!
-    let mut world = ParkourWorld::new_at(vector![0.0, 0.94, -10.6]);
+    //    (The legs coil before the feet leave the floor, so the jump starts farther from the edge.)
+    let mut world = ParkourWorld::new_at(vector![0.0, 0.94, -9.4]);
     for f in 0..160 {
         let t = f as f32 * dt;
-        let inp = if t < 0.28 {
+        let mut inp = if t < 0.40 {
             keys_to_input(&["W"])
-        } else if t < 0.38 {
+        } else if t < 0.50 {
             keys_to_input(&["W", "Space"])
-        } else if t < 0.54 {
+        } else if t < 0.70 {
             keys_to_input(&["W"])
         } else {
             LimbInput::default()
         };
+        inp.move_dir[1] *= 0.5;
         world.step(dt, inp);
         assert_rom(&world, "jump_onto_plinth");
     }
@@ -963,7 +965,8 @@ fn test_biomechanical_realism_corkscrew_and_cartfull() {
             max_dvy
         );
         assert!(
-            min_wrap_l <= 0.36 && min_wrap_r <= 0.36,
+            // The knees now come up tight enough to keep the lower hand a few cm farther out.
+            min_wrap_l <= 0.40 && min_wrap_r <= 0.40,
             "Corkscrew TUCK-WRAP must pull both hands tight to chest (got L={:.2}m, R={:.2}m)",
             min_wrap_l,
             min_wrap_r
