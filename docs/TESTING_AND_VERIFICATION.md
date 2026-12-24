@@ -104,6 +104,9 @@ The real character on an open floor with the camera's yaw simulated at 60 Hz: th
 ### `tests/inversion_camera_tests.rs` (4 tests)
 The `INV CAM` roll through the moves of `INVERSION_CASES`: one full turn per inversion, all one way round, never faster than 460°/s; over and back once for a wobbly handstand; still while the body is only level. `--capture-demo-video DIR --inversion-review [CASE,...]` films the same moves from the player's camera and prints its roll.
 
+### `tests/camera_room_tests.rs` (3 tests)
+Plays `ROOM_CASES` in the warehouse with the real physics, steering and camera, in every camera preset at the usual tilt and at the lowest, and checks each frame: the camera at least 0.19 m from anything solid and 0.6 m from the body, head and chest never hidden for half a second, the head inside the picture, no jumps, and no drawing in and out within 0.6 s. Also that a row of columns passing by doesn't move the camera, and that on an open floor it is left alone.
+
 ### `tests/user_feedback_tests.rs` (4 tests)
 1. `test_arms_up_hold_stable_no_jumping_no_self_collision` — 3-second (180-frame) continuous `ARMS UP` hold verifying `>115°` elevation, `<2.5°/frame` settled step, `<5°` peak-to-peak drift, and strictly positive self-collision clearance.
 2. `test_camera_relative_movement_all_headings` — Unit + end-to-end physics verification of `camera_relative_move_dir` across `-Z`, `+X`, `-X`, `+Z`, and pitched camera directions.
