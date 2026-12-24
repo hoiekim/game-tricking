@@ -223,11 +223,11 @@ fn test_natural_limb_driven_walk_and_run_no_chest_pull() {
         "[Natural Walk] max_chest_lean={max_walk_chest_lean_deg:.1}deg, hip_arc={hip_arc:.1}deg, arm_arc={arm_arc:.1}deg"
     );
 
-    // Input 0.45 settles near 2.5 m/s, a jog, and a jogging trunk leans forward about 10-15
-    // degrees (more lean asked for on Dec 24). The concern here is the chest towing the body,
-    // so this only rules out leans past a runner's.
+    // Input 0.45 settles near 2.5 m/s, a jog. The game's jog leans clearly forward, about 19
+    // degrees (asked for twice on Dec 24). The concern here is the chest towing the body, so this
+    // only rules out leans past that.
     assert!(
-        max_walk_chest_lean_deg < 14.0,
+        max_walk_chest_lean_deg < 24.0,
         "Walking chest must stay relaxed and upright, not pulled forward (lean={max_walk_chest_lean_deg:.1}deg)"
     );
     assert!(

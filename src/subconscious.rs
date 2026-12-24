@@ -340,7 +340,11 @@ pub fn compute_coordinated_pose(
     // extra lean fades out above 3 m/s.
     let jog_lean =
         jog_lean_share(telem.speed_horiz) * ctx.settled.clamp(0.0, 1.0) * (1.0 - crouch) * (1.0 - gtuck);
-    let sub_spine_x = gait_lean_x - 0.075 * jog_lean
+    // On top of that, the faster the run the further the whole trunk pitches forward (Dec 24:
+    // "lean way more when sprinting"): about 6 degrees more at a slow jog, 7 at a jog, 10 at a
+    // run and 14 at a sprint, split between pelvis tilt and spine.
+    let run_lean = run_lean_extra(telem.speed_horiz) * ctx.settled.clamp(0.0, 1.0) * (1.0 - crouch) * (1.0 - gtuck);
+    let sub_spine_x = gait_lean_x - 0.075 * jog_lean - 0.45 * run_lean
         - 0.24 * crouch
         - 0.22 * gtuck
         - 0.34 * jprep
@@ -887,6 +891,7 @@ pub fn compute_coordinated_pose(
 
     let lean_fwd = input.torso_pitch * 0.48
         + 0.07 * jog_lean
+        + (0.55 * run_lean).tan()
         + (0.045 * rb + 0.105 * sprint_f) * (1.0 - gtuck * 0.5)
         + 0.10 * crouch
         + 0.12 * gtuck
@@ -926,4 +931,10 @@ pub fn jog_lean_share(v: f32) -> f32 {
     let down = (1.0 - (v - 3.0) / 2.0).clamp(0.0, 1.0);
     let s = up.min(down);
     s * s * (3.0 - 2.0 * s)
+}
+
+/// Extra forward trunk lean (rad) a runner settles into at horizontal speed `v` (m/s).
+pub fn run_lean_extra(v: f32) -> f32 {
+    let u = (v / 1.4).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u) * (0.07 + 0.026 * v).min(0.25)
 }
