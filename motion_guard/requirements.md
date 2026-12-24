@@ -214,6 +214,10 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Limits:** `recognised = 1`, `fell = 0`, `lowest_speed >= 1.5`, `end_tilt <= 35`
 - **Asked:** Included because the game has it.
 
+## Obstacles
+
+Scenes of running and falling into things go here, once collisions are physical.
+
 ## Camera
 
 ### camera-side-key: Steering to the side
