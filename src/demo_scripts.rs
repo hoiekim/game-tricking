@@ -358,3 +358,68 @@ impl InversionCase {
         world
     }
 }
+
+/// One scene for checking the camera near walls and obstacles. The script's `move_dir` is the
+/// player's own `[right, forward]`, relative to the camera.
+pub struct RoomCase {
+    pub name: &'static str,
+    /// Where on the warehouse floor (x, z) the character starts, facing -Z.
+    pub start: [f32; 2],
+    pub seconds: f32,
+    /// Camera preset and tilt for the video (the tests go through all of them).
+    pub preset: usize,
+    pub tilt: f32,
+    pub script: PushScript,
+}
+
+fn steer(right: f32, forward: f32) -> LimbInput {
+    LimbInput { move_dir: [right, forward], ..Default::default() }
+}
+
+/// Scenes for `tests/camera_room_tests.rs` and `--capture-steer-video DIR --obstacles`.
+pub const ROOM_CASES: [RoomCase; 6] = [
+    // A wall right behind the character, who then runs away from it.
+    RoomCase {
+        name: "wall_behind",
+        start: [-1.0, 6.2],
+        seconds: 3.0,
+        preset: 0,
+        tilt: 0.06,
+        script: |t| if t < 1.2 { LimbInput::default() } else { steer(0.0, 1.0) },
+    },
+    // Setting off away from the container beside them: the camera swings to the container's side.
+    RoomCase {
+        name: "container_beside",
+        start: [2.9, -3.5],
+        seconds: 3.5,
+        preset: 0,
+        tilt: -0.18,
+        script: |t| if t < 0.5 { LimbInput::default() } else { steer(-1.0, 0.0) },
+    },
+    // Down the gap between the container and the wall with its columns, then round the corner.
+    RoomCase {
+        name: "container_gap",
+        start: [8.8, 2.0],
+        seconds: 4.5,
+        preset: 1,
+        tilt: 0.06,
+        script: |t| if t < 1.7 { steer(0.0, 1.0) } else { steer(-1.0, 0.0) },
+    },
+    // All the way round close to the columns, and too close, ending up among them.
+    RoomCase { name: "columns", start: [-3.2, -0.2], seconds: 8.5, preset: 0, tilt: 0.06, script: |_| steer(-0.4, 0.0) },
+    RoomCase { name: "columns_wide", start: [-4.6, -0.2], seconds: 5.5, preset: 2, tilt: 0.06, script: |_| steer(-0.4, 0.0) },
+    // A back flip towards a wall.
+    RoomCase {
+        name: "flip_at_wall",
+        start: [-1.0, 5.2],
+        seconds: 3.0,
+        preset: 0,
+        tilt: 0.06,
+        script: |t| match t {
+            t if t < 0.3 => LimbInput::default(),
+            t if t < 0.44 => LimbInput { arm_raise: 1.0, ..bend(-1.0, 0.0, true) },
+            t if t < 1.14 => LimbInput { arm_tuck: true, ..bend(-1.0, 0.0, false) },
+            _ => LimbInput::default(),
+        },
+    },
+];

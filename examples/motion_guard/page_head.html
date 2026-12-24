@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Motion guard</title>
+<style>
+:root{--paper:#f6f4ee;--card:#fff;--ink:#1f1f1f;--soft:#5e5c57;--line:#dcd8ce;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--paper:#191a1c;--card:#232427;--ink:#ececea;--soft:#aaa8a2;--line:#3a3b3f}}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:24px 16px 60px;max-width:1500px;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{margin:0;font-size:28px}h2{margin:36px 0 12px;font-size:21px}h3{margin:0;font-size:17px}
+.lead{margin:4px 0 16px}.hint,.small{color:var(--soft);font-size:14px}
+.keys{display:flex;flex-wrap:wrap;gap:8px}
+.keys button{font:inherit;font-size:14px;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer;text-align:left}
+.keys button[aria-pressed=true]{border-color:var(--ink)}
+button b,header b{color:#fff;border-radius:5px;padding:2px 7px;font-size:12px;letter-spacing:.03em;white-space:nowrap}
+main{display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,560px),1fr));gap:16px}
+article{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+article header{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+article p{margin:6px 0}
+video{width:100%;display:block;border-radius:8px;background:#eeebe4;aspect-ratio:1280/1002;object-fit:contain}
+.why{margin:10px 0;padding:8px 12px 8px 28px;border-radius:8px;background:color-mix(in srgb,var(--line) 45%,transparent)}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:4px 8px 4px 0;border-top:1px solid var(--line)}
+tr.breaks td{color:#d03a3a;font-weight:600}tr.changed td{color:#b87400;font-weight:600}
+summary{cursor:pointer;color:var(--soft);font-size:14px}
+a{color:inherit}
+[hidden]{display:none!important}
+</style>
+<main>

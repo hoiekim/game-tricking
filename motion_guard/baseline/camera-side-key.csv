@@ -1,0 +1,14 @@
+# Written by `cargo motion-guard approve` or `record`. Number, value, and how far it moves
+# when the start of the scene is nudged by a few mm/s.
+status,recorded
+date,2026-12-24
+commit,56ff8f4
+wobble,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0002,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0002,0.0002,0.0004,0.0005,0.0001,0.0001,0.0001,0.0001,0.0001,0.0002,0.0002,0.0002,0.0002,0.0002,0.0004,0.0003,0.0001,0.0001,0.0003,0.0002,0.0002,0.0001,0.0001,0.0001,0.0002,0.0006,0.0009,0.0001,0.0002
+path_wobble,0.0012
+camera_rate,69.2505,0.0018
+camera_time,0.8000,0.0000
+camera_off,0.0165,0.0029
+camera_back,1.0443,0.0014
+limb_gap,-8.6275,0.0224
+into_floor,5.6737,0.0012
+worst_jolt,9.7472,0.0019

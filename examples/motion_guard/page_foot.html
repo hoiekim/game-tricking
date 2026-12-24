@@ -1,0 +1,17 @@
+</main>
+<script>
+// Cards in columns under each heading, and the buttons that show one kind of result only.
+for (const h of document.querySelectorAll('h2')) {
+  const grid = document.createElement('div');
+  grid.className = 'grid';
+  while (h.nextElementSibling && h.nextElementSibling.tagName === 'ARTICLE') grid.append(h.nextElementSibling);
+  h.after(grid);
+}
+const keys = document.querySelectorAll('.keys button');
+for (const key of keys) key.onclick = () => {
+  for (const k of keys) k.setAttribute('aria-pressed', k === key);
+  for (const a of document.querySelectorAll('article')) a.hidden = key.dataset.v !== 'all' && a.dataset.v !== key.dataset.v;
+  for (const h of document.querySelectorAll('h2')) h.hidden = ![...h.nextElementSibling.children].some(a => !a.hidden);
+};
+</script>
+</html>

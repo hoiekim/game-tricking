@@ -1,0 +1,98 @@
+# Motion guard
+
+The motion guard shows what a change does to the way the character moves. It plays every
+requirement in [`motion_guard/requirements.md`](../motion_guard/requirements.md) as a fixed scene,
+always the same, compares it with the approved version, and makes a video of both.
+
+```bash
+cargo motion-guard                    # everything; then open target/motion-guard/index.html
+cargo motion-guard jog cart-full      # only these scenes
+cargo motion-guard check              # only the numbers: about a second once it is built
+cargo motion-guard list               # the scenes
+```
+
+The videos need [ffmpeg](https://ffmpeg.org). The pictures in the game's graphics need Vulkan, Metal
+or DirectX, but no window; `--no-game` leaves them out, `--changed` makes videos only of scenes that
+changed or broke, and `--out DIR` writes elsewhere.
+
+## What it says
+
+| Result | Meaning |
+|---|---|
+| `SAME` | It moves like the version kept in `motion_guard/baseline/`, and keeps its limits. |
+| `CHANGED` | It moves differently, but keeps its limits. Somebody has to look. |
+| `BROKEN` | It breaks a limit that the kept version keeps. |
+| `KNOWN FAULT` | It breaks a limit, and the kept version breaks it too. |
+| `NEW` | There is no kept version yet. |
+
+`CHANGED` and `BROKEN` end with exit code 1. "Differently" means more than the scene varies by
+itself when its start is nudged by a hair, so a scene that ends in a tumble has more room than a jog.
+
+Each video shows the approved version (blue), the current one (orange) and both on top of each other,
+first at normal speed and then four times slower, with the numbers underneath and the game's own
+picture beside them. The jog also shows the recorded person. The sprint does so only on a computer
+that has the recording: its licence keeps it out of this repository.
+
+## After a change that is meant
+
+1. Watch the scenes that changed.
+2. If a person says the new motion is right:
+   `cargo motion-guard approve jog sprint --by NAME --note "why"`
+3. Commit the files in `motion_guard/baseline/` together with the change.
+
+`cargo motion-guard record SCENE` keeps the current motion to compare with, without calling it
+approved. The page says which scenes are approved, by whom and when, and which are only recorded.
+
+## For an AI agent
+
+1. Run `cargo motion-guard check` before and after your change. Exit code 0 means nothing moved
+   differently.
+2. For every scene that isn't `SAME`, run `cargo motion-guard SCENE ...` and read
+   `target/motion-guard/report.md`. It says in words what changed. `report.json` has the same as data.
+3. Look at the scene's contact sheet, `target/motion-guard/sheets/SCENE.png`: the same eight moments
+   of the approved version, the current one and both together. Compare it with "Wanted" and "Look for"
+   in the report. In particular:
+   - **Back:** does it lean the way the body goes? It never arches backward in a run.
+   - **Turns:** do hips, legs and trunk tilt into the turn together?
+   - **Feet:** do they stay where they were put down? Do they sink into the floor?
+   - **Knees and elbows:** do they bend the right way?
+   - **Standing up:** does the body rise by pushing with arms and legs, or is it pulled up?
+   - **Ghosting in the last row:** which limb is off, and does it grow over time?
+4. Report each scene in one line: its name, the result, what a person would see, and whether your task
+   asked for it. Attach the videos of what changed. Example: "turn-90-sprint: CHANGED. The hips tilt
+   12° less into the turn. Not meant."
+5. A change that nobody asked for is a regression: fix it. Never `approve` on your own; that takes a
+   person's word about that motion. Never widen a limit to make a scene pass.
+
+A `KNOWN FAULT` is not yours to fix unless you were asked, but say so if your change makes it better
+or worse.
+
+## Adding a requirement
+
+1. Add it to `motion_guard/requirements.md`: a heading with a short id, **Wanted**, **Look for**,
+   **Limits** and **Asked**. A limit is a key from `NUMBERS` in `examples/motion_guard/measure.rs`
+   with `<=`, `>=`, `=` or a range `a..b`.
+2. Add a scene with the same id to `SCENARIOS` in `examples/motion_guard/scenario.rs`: where it
+   starts, the keys that are held, how long it lasts and from where it is seen.
+3. `cargo motion-guard SCENE`, watch it, then `record` or `approve` it.
+
+## In CI
+
+[`motion-guard.yml`](../.github/workflows/motion-guard.yml) runs on every pull request and on `main`.
+It fails when a scene changed or broke, shows the report on the run's page, and keeps the videos and
+the page as the artifact `motion-guard` for two weeks. It is separate from the tests and the deploy
+and doesn't hold them up.
+
+## What it can't catch
+
+- **Movements without a scene.** It only sees what is on the list, with the keys the scene holds.
+- **Whether it looks good.** It can say that a motion is different, not that it is better. Where the
+  approved version is wrong, the guard protects the mistake.
+- **Small changes in a tumble.** After a hard impact, a nudge of a millimetre can change the rest, so
+  those scenes have more room.
+- **The feel of the controls:** lag, slow motion, touch controls and sound.
+- **The game's look and speed on real devices.** The pictures come from a plain floor without the
+  warehouse, on a computer without a graphics card.
+- **Part of the camera.** The camera scenes use the game's own code for following and turning over, but
+  repeat the distance and easing from `src/main.rs`. A change to those numbers there isn't seen.
+  They play in the open: `tests/camera_room_tests.rs` covers the camera near walls and containers.

@@ -163,7 +163,17 @@ Steering is relative to the camera and the camera follows the character, which w
 - **By hand**: a mouse drag wins at once and for 2 s after it ends; while standing the view stays where it was put. While the head is turned (`Q`/`E`) the camera pans as before and doesn't chase.
 - **Air, tricks, falls**: the camera's yaw holds still from 0.15 s off the ground, during a trick and until the character is up again, then follows from the next steps.
 - Scripted `F1`/`F2` demos keep their own chase camera.
-- `--capture-steer-video <dir>` films the player's own camera for a side input each way, a full turn and a sprint curve; add `--fixed-camera` for the old camera.
+
+### Camera Kept Out of Walls and Obstacles (`src/camera_room.rs`)
+`CameraRoom::place` moves the camera towards where the orbit wants it, as far as there is room:
+- **Outer walls**: the camera slides along the inside of the hall, inside the line of the columns, instead of going through.
+- **Containers, crates, ledges**: balls are cast from the head and the chest to the camera's place, and to places up to 50 degrees round to each side. What blocks the middle counts fully, what blocks the sides less and less, so the camera draws in ahead of a swing (at most 9 m/s). It eases out again once the way has been clear for 0.5 s.
+- **A wall right behind**: with under 1.7 m of room the camera moves over to 1.4 m above the head, looking as far ahead as keeps the whole character in the picture. Upside down it goes up over the whole body.
+- **Columns and rails** hide little and for a moment, so they don't draw the camera in unless one stays in the way for 0.6 s. The camera itself still never enters one.
+- Last, the camera is moved out of anything nearer than 0.20 m, just more than its near plane reaches (0.18 m), so the inside of a wall never shows.
+- `--capture-steer-video <dir> --obstacles [CASE,...]` films `ROOM_CASES`; add `--through-walls` for the old camera.
+
+`--capture-steer-video <dir>` films the player's own camera for a side input each way, a full turn and a sprint curve; add `--fixed-camera` for the old camera.
 
 ---
 
