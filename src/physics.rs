@@ -364,6 +364,14 @@ pub struct ParkourWorld {
     /// Smoothed bank into the current turn (rad, positive = turning left): the lean that the
     /// sideways acceleration of the turn calls for.
     pub turn_lean: f32,
+    /// How far the visible body leans into the current turn as one line from the planted foot
+    /// to the head (rad, positive = leaning left): what keeps a runner balanced on the curve,
+    /// atan(v * turn rate / g), built up like `turn_lean`. Drawing only (the simulation keeps
+    /// its own balance).
+    pub visible_bank: f32,
+    /// How far the facing is turned to the left of the direction of travel (rad), smoothed: in a
+    /// curve the body faces a little into it.
+    pub travel_lead: f32,
     /// Smooth landing shock-absorption crouch intensity `[0..1]`
     pub landing_crouch: f32,
     pub prev_feet_grounded: bool,
@@ -553,6 +561,8 @@ impl ParkourWorld {
             facing_yaw: 0.0,
             turn_rate: 0.0,
             turn_lean: 0.0,
+            visible_bank: 0.0,
+            travel_lead: 0.0,
             landing_crouch: 0.0,
             prev_feet_grounded: true,
             prev_push_off: false,
@@ -1305,9 +1315,19 @@ impl ParkourWorld {
             let bank_time = TURN_BANK_TIME + (0.12 - TURN_BANK_TIME) * cut;
             let bank = (share * v_turn * self.turn_rate / 9.81).atan().clamp(-TURN_MAX_BANK, TURN_MAX_BANK);
             self.turn_lean += (bank - self.turn_lean) * (1.0 - (-dt / bank_time).exp());
+            let full = (v_turn * self.turn_rate / 9.81).atan().clamp(-VISIBLE_MAX_BANK, VISIBLE_MAX_BANK);
+            self.visible_bank += (full - self.visible_bank) * (1.0 - (-dt / bank_time).exp());
+            let lead = if telem.speed_horiz > 0.8 {
+                wrap_pi(self.facing_yaw - (-telem.pelvis_vel[0]).atan2(-telem.pelvis_vel[2]))
+            } else {
+                0.0
+            };
+            self.travel_lead += (lead - self.travel_lead) * (1.0 - (-dt / 0.3).exp());
         } else {
             self.turn_rate *= (-dt * 10.0).exp();
             self.turn_lean *= (-dt * 8.0).exp();
+            self.visible_bank *= (-dt * 8.0).exp();
+            self.travel_lead *= (-dt * 8.0).exp();
         }
 
         // Heading basis vectors in world XZ plane (+Y up, right-handed: heading_right x heading_fwd = +Y)
@@ -2957,11 +2977,20 @@ impl ParkourWorld {
             velocity: [telem.pelvis_vel[0], 0.0, telem.pelvis_vel[2]],
             ground_y: telem.ground_y,
             forward: [-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()],
+            bank: self.visible_bank,
         };
         let pelvis = *self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
+        // The visible pelvis leans into a turn with the rest of the body (character.rs), which
+        // lowers the inner hip: the legs are planned from the hips where they are then drawn.
+        let bank_rot = nalgebra::UnitQuaternion::from_axis_angle(
+            &nalgebra::Unit::new_normalize(vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()]),
+            -self.visible_bank
+                * crate::gait_profile::turn_lean_shares(telem.speed_horiz, self.foot_lock.leg_len).0,
+        );
         let leg = |k: usize, thigh: BodyPart, shin: BodyPart| {
             let side = if k == 0 { -0.11 } else { 0.11 };
-            let hip = pelvis.transform_point(&point![side, -0.09, 0.0]).coords;
+            let centre = pelvis.translation.vector;
+            let hip = centre + bank_rot * (pelvis.transform_point(&point![side, -0.09, 0.0]).coords - centre);
             let knee = self.distal_point(thigh, vector![0.0, -0.21, 0.0]);
             let ankle = self.distal_point(shin, vector![0.0, -0.24, 0.0]);
             crate::foot_lock::LegInput {
@@ -3189,6 +3218,8 @@ pub const TURN_DECEL: f32 = 14.0;
 /// Most the body banks into a turn (rad) and how quickly the bank builds up (s).
 pub const TURN_MAX_BANK: f32 = 0.30;
 pub const TURN_BANK_TIME: f32 = 0.35;
+/// Most the visible body leans into a turn (rad).
+pub const VISIBLE_MAX_BANK: f32 = 0.45;
 /// How quickly the turn rate itself can change (rad/s^2).
 pub const TURN_ACCEL: f32 = 60.0;
 

@@ -196,6 +196,9 @@ pub struct BodyInput {
     pub ground_y: f32,
     /// Horizontal unit vector the character faces.
     pub forward: V3,
+    /// How far the visible body leans into a turn (rad, positive = leaning left); the feet land
+    /// that much further out from under the hips.
+    pub bank: f32,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -371,7 +374,17 @@ impl FootLockSolver {
             let sign = if k == 0 { -1.0 } else { 1.0 };
             // (The rendered leg is shorter than the solved one, so its ankle sits proportionally
             // closer in under the hip: aim the solved foot that much further out.)
-            let lateral = scale(right, (sign * width - dot(sub(leg.hip, mid), right)) / RENDERED_LEG_SHARE);
+            // Leaning into a turn, the feet land out from under the hips toward the outside of the
+            // turn, so the leg leans with the body.
+            // (Aimed short of the full lean at speed: the foot also ends up further out over the
+            // stance as the hips carry on round the curve.)
+            let bank_out = (leg.hip[1] - body.ground_y).max(0.0)
+                * body.bank.tan()
+                * (1.0 - 0.2 * crate::gait_profile::sprint_share(speed, leg_len));
+            let lateral = scale(
+                right,
+                (sign * width - dot(sub(leg.hip, mid), right)) / RENDERED_LEG_SHARE + bank_out,
+            );
             let hip_ground = add([leg.hip[0], body.ground_y, leg.hip[2]], lateral);
             let p = (body.cycle_phase + 0.5 * k as f32).rem_euclid(1.0);
             let f = &mut self.feet[k];
@@ -635,6 +648,7 @@ mod tests {
                 velocity: [0.0, 0.0, -speed],
                 ground_y: 0.0,
                 forward: [0.0, 0.0, -1.0],
+                bank: 0.0,
             };
             // The simulated hips run about 0.75 m up (the visible ones ride higher).
             let leg = |x: f32| LegInput {
@@ -698,6 +712,7 @@ mod tests {
             velocity: [0.0; 3],
             ground_y: 0.0,
             forward: [-yaw.sin(), 0.0, -yaw.cos()],
+            bank: 0.0,
         };
         // Blend fully in while the left foot is planted (phase stays inside its stance).
         for _ in 0..20 {

@@ -180,6 +180,18 @@ pub fn sprint_share(v: f32, leg: f32) -> f32 {
     ((vh - a) / (b - a)).clamp(0.0, 1.0)
 }
 
+/// How far the hip line and the back lean into a turn, as shares of the legs' lean (the lean
+/// that balances the turn), at speed `v` for a leg of `leg` m: `(hips, back)`. On the 100STYLE
+/// jog's curves, seen along the path, the hips lean 0.6 as far as the legs and the back 0.9;
+/// the back's share here is set lower (0.75) because the drawn back also gains some lean from
+/// the forward lean of the chest turned into the curve, and with it the back seen along the path
+/// comes to about 0.9 again (checked on video). The sprint's are set by hand, nearer the legs
+/// at the hips and more upright in the back.
+pub fn turn_lean_shares(v: f32, leg: f32) -> (f32, f32) {
+    let s = sprint_share(v, leg);
+    (0.6 + (0.75 - 0.6) * s, 0.75 + (0.5 - 0.75) * s)
+}
+
 /// Stride time (s, two steps) at speed `v` for a leg of `leg` m. Below the jog and above the
 /// sprint the stride length grows with speed at the profile's step rate.
 pub fn stride_time(v: f32, leg: f32) -> f32 {
