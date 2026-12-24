@@ -130,7 +130,7 @@ fn bad_landings_brace_then_go_limp_then_wait_for_get_up() {
 
         // Get up, then normal control is back.
         w.step(DT, LimbInput { get_up: true, ..Default::default() });
-        let t = run_until(&mut w, LimbInput::default(), FallPhase::None, 2.8, d.name);
+        let t = run_until(&mut w, LimbInput::default(), FallPhase::None, 7.0, d.name);
         assert!(t.torso_up_dot > 0.9 && t.pelvis_pos[1] > 0.8, "{}: not standing", d.name);
         for _ in 0..90 {
             w.step(DT, LimbInput { move_dir: [0.0, 1.0], ..Default::default() });
@@ -231,6 +231,121 @@ fn nudged_falls_all_come_to_rest() {
             assert!(fast < 0.45, "{} nudge {k}: still moving at {fast:.2} m/s", d.name);
             assert!(low > 0.035, "{} nudge {k}: a part sank into the floor ({low:.3} m)", d.name);
             assert!(overlap > -0.04, "{} nudge {k}: parts overlap by {overlap:.3} m", d.name);
+        }
+    }
+}
+
+/// Getting up follows a recording of a person. Starting it, blending into it and handing back to
+/// normal control must not show: no jerks, no skin in the floor, no feet sliding under the weight.
+#[test]
+fn getting_up_is_smooth_from_any_way_of_lying() {
+    const PELVIS: usize = 0;
+    const FEET: [usize; 2] = [15, 19];
+    let mut used = std::collections::BTreeSet::new();
+    for d in drops() {
+        for nudge in 0..4 {
+            let mut d = Drop { ..d };
+            d.rot[0] += nudge as f32 * 0.05;
+            d.rot[2] += nudge as f32 * 0.03;
+            let mut w = start(&d);
+            run_until(&mut w, d.held, FallPhase::Limp, 2.0, d.name);
+            for _ in 0..200 {
+                w.step(DT, LimbInput::default());
+            }
+            let mut before = w.rendered_bones();
+            w.step(DT, LimbInput { get_up: true, ..Default::default() });
+            let mut time = 0.0;
+            let mut standing = 0;
+            while standing < 60 {
+                let up = w.get_up;
+                let now = w.rendered_bones();
+                let (a, b) = (before.joints(), now.joints());
+                let speed = |i: usize| (b[i] - a[i]).length() / DT;
+                let fastest = (0..a.len()).map(speed).fold(0.0, f32::max);
+                let limit = if time < 0.02 || standing > 0 { 1.5 } else { 9.0 };
+                assert!(fastest < limit, "{} {nudge}: jerk of {fastest:.1} m/s at {time:.2} s", d.name);
+                assert!(speed(PELVIS) < 2.5, "{} {nudge}: hips jump at {time:.2} s", d.name);
+                let low = now.lowest_skin();
+                assert!(low > -0.075, "{} {nudge}: {low:.3} m into the floor at {time:.2} s", d.name);
+                // Standing on one or both feet: whatever foot is flat on the floor stays there.
+                if up.is_some_and(|g| g.weight >= 1.0) && b[PELVIS].y > 0.6 {
+                    let slide = FEET.map(|f| if a[f].y.max(b[f].y) < 0.09 { speed(f) } else { 0.0 });
+                    let slide = slide[0].min(slide[1]);
+                    assert!(slide < 0.15, "{} {nudge}: feet slide at {slide:.2} m/s", d.name);
+                }
+                before = now;
+                if w.fall.phase == FallPhase::None {
+                    standing += 1;
+                } else {
+                    used.insert(up.expect("a recording plays").describe());
+                }
+                let t = w.step(DT, LimbInput::default());
+                time += DT;
+                assert!(time < 8.0, "{} {nudge}: still getting up", d.name);
+                assert!(standing == 0 || t.torso_up_dot > 0.95, "{} {nudge}: fell over again", d.name);
+            }
+        }
+    }
+    println!("[recordings used] {used:?}");
+    assert!(used.len() >= 5, "Different ways of lying need different ways up: {used:?}");
+}
+
+/// The player can walk off as soon as the character stands, before the last short steps.
+#[test]
+fn walking_off_ends_the_get_up_early() {
+    let time_up = |held: LimbInput| {
+        let d = &drops()[4];
+        let mut w = start(d);
+        run_until(&mut w, d.held, FallPhase::Limp, 2.0, d.name);
+        for _ in 0..200 {
+            w.step(DT, LimbInput::default());
+        }
+        w.step(DT, LimbInput { get_up: true, ..Default::default() });
+        let mut time = 0.0;
+        while w.fall.phase != FallPhase::None {
+            w.step(DT, held);
+            time += DT;
+            assert!(time < 8.0);
+        }
+        for _ in 0..90 {
+            w.step(DT, held);
+        }
+        (time, w.compute_telemetry())
+    };
+    let (still, _) = time_up(LimbInput::default());
+    let (going, t) = time_up(LimbInput { move_dir: [0.0, 1.0], ..Default::default() });
+    println!("[up after] {still:.2} s, {going:.2} s when walking off");
+    assert!(going < still - 0.3);
+    assert!(t.speed_horiz > 3.0 && t.torso_up_dot > 0.8, "Must run off cleanly");
+}
+
+/// Next to a wall the character finds room to stand up instead of rising into it.
+#[test]
+fn getting_up_beside_a_wall_or_a_crate_stays_clear_of_it() {
+    // The vault crate spans x -6.9..-4.1, z -2.9..-1.1 and is 1.1 m high.
+    for (x, z) in [(-3.75, -2.0), (-5.5, -0.75), (-3.8, -0.8), (-5.0, -3.3)] {
+        for roll in [1.5, -1.5, 0.0] {
+            let mut w = ParkourWorld::new();
+            let pitch = if roll == 0.0 { 1.5 } else { 0.0 };
+            w.launch_body(
+                vector![x, 0.6, z],
+                Rotation::from_euler_angles(pitch, 0.0, roll),
+                Vector::zeros(),
+                Vector::zeros(),
+            );
+            for _ in 0..260 {
+                w.step(DT, LimbInput::default());
+            }
+            if w.fall.phase != FallPhase::Limp {
+                continue;
+            }
+            w.step(DT, LimbInput { get_up: true, ..Default::default() });
+            for _ in 0..460 {
+                w.step(DT, LimbInput::default());
+            }
+            let t = w.compute_telemetry();
+            assert_eq!(t.fall_phase, FallPhase::None, "at {x} {z}, roll {roll}");
+            assert!(t.torso_up_dot > 0.95 && t.pelvis_pos[1] > 0.85, "at {x} {z}, roll {roll}");
         }
     }
 }

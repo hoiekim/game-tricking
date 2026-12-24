@@ -440,24 +440,23 @@ fn phys_quat(world: &ParkourWorld, part: BodyPart) -> Quat {
     Quat::from_xyzw(p.rotation[0], p.rotation[1], p.rotation[2], p.rotation[3]).normalize()
 }
 
-/// Drives all 21 glTF armature bones every frame from the Rapier 3D articulated rigid bodies PLUS
-/// biomechanical secondary articulation (Spine/Chest S-curve, Neck/Head curvature, Clavicle shrug
-/// & protraction, 3-phase Foot/Toe gait roll, pointed airborne feet, and flat palm contact!).
-pub fn sync_character_visuals(
-    world: &ParkourWorld,
-    rig: &CharacterSkeletonRig,
-    mut transform_q: Query<
-        &mut Transform,
-        (Without<MotionTrailOrb>, Without<VfxParticle>, Without<ContactShadow>),
-    >,
-) {
-    if !rig.ready {
-        return;
+/// World-space orientation of every bone for the current state of the simulation, before the glTF
+/// bind pose is applied (identity = standing upright facing -Z with the arms hanging).
+pub fn bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
+    // A get up shows its recording as it is, then fades into normal control.
+    match &world.get_up {
+        Some(g) if g.weight >= 1.0 => g.pose.rot,
+        Some(g) => {
+            let bones = simulated_bone_rotations(world);
+            let u = crate::get_up::smootherstep(g.weight);
+            std::array::from_fn(|i| bones[i].slerp(g.pose.rot[i], u))
+        }
+        None => simulated_bone_rotations(world),
     }
+}
 
+fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
     let telem = world.compute_telemetry();
-    let pelvis_pose = world.part_pose(BodyPart::Pelvis);
-    let pelvis_phys_pos = Vec3::from_array(pelvis_pose.translation);
 
     let q_pelvis = phys_quat(world, BodyPart::Pelvis);
     let p_torso = phys_quat(world, BodyPart::Torso);
@@ -688,7 +687,7 @@ pub fn sync_character_visuals(
     }
 
     // Assemble world-space physics orientation per bone
-    let phys_rots: [Quat; RigBone::COUNT] = [
+    [
         q_pelvis,
         q_spine_phys,
         q_chest_phys,
@@ -710,7 +709,26 @@ pub fn sync_character_visuals(
         q_rshin,
         q_rfoot_phys,
         q_rtoe_phys,
-    ];
+    ]
+}
+
+/// Drives all 21 glTF armature bones every frame from the Rapier 3D articulated rigid bodies PLUS
+/// biomechanical secondary articulation (Spine/Chest S-curve, Neck/Head curvature, Clavicle shrug
+/// & protraction, 3-phase Foot/Toe gait roll, pointed airborne feet, and flat palm contact!).
+pub fn sync_character_visuals(
+    world: &ParkourWorld,
+    rig: &CharacterSkeletonRig,
+    mut transform_q: Query<
+        &mut Transform,
+        (Without<MotionTrailOrb>, Without<VfxParticle>, Without<ContactShadow>),
+    >,
+) {
+    if !rig.ready {
+        return;
+    }
+
+    let pose = world.rendered_bones();
+    let phys_rots = pose.rot;
 
     let mut target_world_rot = [Quat::IDENTITY; RigBone::COUNT];
     for bone in RigBone::ALL {
@@ -719,10 +737,8 @@ pub fn sync_character_visuals(
         target_world_rot[idx] = (phys_rots[idx] * apose * rig.bind_world_rot[idx]).normalize();
     }
 
-    let pelvis_height_delta = rig.pelvis_bind_y - 0.94;
-    let desired_pelvis_world_pos = pelvis_phys_pos
-        + q_pelvis * Vec3::new(0.0, pelvis_height_delta, 0.0)
-        - Vec3::Y * world.foot_lock.pelvis_drop;
+    let bind_offset = rig.pelvis_bind_y - 0.92;
+    let desired_pelvis_world_pos = pose.pelvis + pose.rot[0] * Vec3::new(0.0, bind_offset, 0.0);
 
     for bone in RigBone::ALL {
         let idx = bone as usize;
@@ -835,7 +851,10 @@ pub fn update_motion_trails(
     }
 
     // 5. Spawn hand-plant chalk/dust burst when hands touch concrete (Cart-Full / Cartwheel / Vault)
-    if (telem.hands_grounded && !assets.prev_hands_grounded && !telem.wall_contact) || telem.just_vaulted {
+    if (telem.hands_grounded
+        && !assets.prev_hands_grounded
+        && !telem.wall_contact
+        && !telem.fall_phase.is_down()) || telem.just_vaulted {
         let mid = (Vec3::from_array(telem.left_hand_pos) + Vec3::from_array(telem.right_hand_pos)) * 0.5;
         for i in 0..6 {
             let a = (i as f32 / 6.0) * std::f32::consts::TAU;

@@ -116,7 +116,11 @@ Once feet and hands leave support:
 - **Emergency**: each substep forecasts the landing on a ballistic path, with the body's rotation carried on at its current rate. A landing that is close and tipped over, or faster than 10.6 m/s, starts `Bracing`. A hard landing that ends on the trunk is a fall too, even if nothing saw it coming. A tuck that is held or still opening gets less warning, because opening it can still bring the feet round.
 - **Bracing**: the reaction is `CancelFlip`, `Stall` or `Reach`, and all of them end with the arms thrown at the floor. Only joint motors act, so angular momentum stays the same and the instinct often makes the landing worse. Feet down and upright still counts as a save.
 - **Limp**: muscle tone fades within about 0.1 s and body parts get a bouncy surface. Joint stops and contact between body parts run inside the solver instead of the hard limits and clearance pass, which move parts by hand and would push them into the floor. Damping rises after 0.5 s. `can_get_up` turns on 1 to 2 s after the impact, later for a harder one.
-- **Getting up**: keyframed joint targets with an upright assist, about 1.5 s.
+- **What you see of a limp body**: the simulated parts are capsules, so `rendered_bones` lifts whatever skin would be below the floor (hands, elbows, feet) out of it. Limbs hanging over an edge stay there.
+- **Getting up** (`src/get_up.rs`): six motion capture recordings from the back, the front and the side, fitted to the character offline (`scripts/bake_mocap_get_up.py`: hands, knees and feet planted while they carry weight, nothing below the floor, a last short step into the idle stance).
+  - *Choice*: of all recordings and their mirror images, the one whose start is closest to the way the body lies, moved clear of walls, obstacles and ledges.
+  - *Gathering*: over 0.45 to 1.5 s, longer the further the limbs have to go, trunk and limbs move from the limp pose into the recording. Hands and feet travel straight between the two places, so they stay out of the floor; a leg with far to go passes with the knee out to the side.
+  - *Playing*: the recording runs at 1.25 times its speed. The simulated bodies are set to it after each solver step, so the visible bones and the physics agree and nothing slides. Control returns when it ends in the idle stance, or as soon as the character stands if the player wants to move.
 
 ## 6. Head-Centered Camera, Inversion Toggle & Camera-Relative Steering
 

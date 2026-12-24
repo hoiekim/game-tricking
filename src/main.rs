@@ -610,7 +610,7 @@ fn camera_follow_system(
             ),
             CaptureMode::FallVideo => (
                 // Fixed-height 3/4 side view, wide enough for the drop and low enough for the floor.
-                Vec3::new(p.x - 3.3 - (p.y - 1.8).max(0.0), 1.25, p.z - 1.6),
+                Vec3::new(p.x - 2.6 - (p.y - 1.3).max(0.0), 1.15, p.z - 1.3),
                 Vec3::new(p.x, (p.y * 0.62 + 0.30).max(0.45), p.z),
             ),
             CaptureMode::PhysicsAudit | CaptureMode::DemoVideo => {
@@ -1026,6 +1026,10 @@ fn fall_scenes() -> Vec<FallScene> {
         scene([0.0, 2.0, 0.0], [0.0, 0.3, 0.7], [0.8, 2.4, 0.0], [1.0, 0.8, 4.2], tuck),
         // Upright drop from far too high
         scene([0.0, 6.0, 0.0], [-0.05, 0.0, 0.0], [0.0, 0.0, -0.8], [0.0; 3], run),
+        // Flat on the back, front and side
+        scene([-1.2, 1.6, -1.0], [1.5, 0.0, 0.0], [0.0; 3], [0.0; 3], LimbInput::default()),
+        scene([-1.2, 1.6, -1.0], [-1.5, 0.0, 0.0], [0.0; 3], [0.0; 3], LimbInput::default()),
+        scene([-1.2, 1.6, -1.0], [0.0, 0.0, 1.5], [0.0; 3], [0.0; 3], LimbInput::default()),
     ]
 }
 
@@ -1180,8 +1184,13 @@ fn capture_demo_driver_system(
     // pressed half a second after it unlocks.
     if cap.mode == CaptureMode::FallVideo {
         const FPS: f32 = 24.0;
-        const CLIP: usize = 120;
-        let scenes = fall_scenes();
+        const CLIP: usize = 228;
+        // `--clip N` records only that fall.
+        let only = std::env::args().skip_while(|a| a != "--clip").nth(1).and_then(|n| n.parse().ok());
+        let mut scenes = fall_scenes();
+        if let Some(n) = only.filter(|&n: &usize| n < scenes.len()) {
+            scenes = vec![scenes.swap_remove(n)];
+        }
         if cap.stage >= CLIP * scenes.len() {
             cap.stage_frames += 1;
             if cap.stage_frames > 12 {
@@ -1216,7 +1225,7 @@ fn capture_demo_driver_system(
             sim.telemetry = telem;
             sim.last_input = input;
         }
-        let out_path = dir.join(format!("frame_{:04}.png", cap.stage));
+        let out_path = dir.join(format!("frame_{}{:04}.png", only.unwrap_or(0), cap.stage));
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(out_path));

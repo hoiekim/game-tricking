@@ -101,7 +101,7 @@ A flip starts from a body part that is still moving when the feet push: press th
 
 ### Falling
 
-A landing that can't work any more (upside down, on the side, or from too high) becomes a fall. Instinct takes the controls away: it cancels the flip, stalls, then reaches for the floor. The impact leaves the body limp. `[G]` / `GET UP` unlocks after 1 to 2 seconds and is the only way up. A flip lands only if it comes round to the feet: hold `[Shift]` long enough to finish the rotation.
+A landing that can't work any more (upside down, on the side, or from too high) becomes a fall. Instinct takes the controls away: it cancels the flip, stalls, then reaches for the floor. The impact leaves the body limp. `[G]` / `GET UP` unlocks after 1 to 2 seconds and is the only way up. The character gets up the way a person does from its back, front or side (3 to 6 s), and moving as soon as it stands walks it off. A flip lands only if it comes round to the feet: hold `[Shift]` long enough to finish the rotation.
 
 ## Automated CI Suite
 
@@ -117,9 +117,11 @@ All tests run automatically on every push and pull request via [`.github/workflo
 | `tests/pilot_launch_criteria_tests.rs` | 5 | Ramp big-air, steel rail vault, container climb, expanded tricks, organic XP/combo/grading, safety roll |
 | `tests/motion_naturalness_audit.rs` | 4 | 60 Hz LDJ smoothness, sprint knee-fold phase lag, full-speed Speed Vault, compact 360° Parkour Roll, trick landing silhouettes |
 | `tests/trick_playtests.rs` | 4 | Running non-slow-mo baseline, XP slow-mo scaling, Corkscrew playtest, Cart-Full playtest |
-| `tests/falling_tests.rs` | 5 | Bad landings brace, go limp, lie still and wait for get up; opening a flip keeps its momentum; parts bounce individually; good landings aren't falls |
+| `tests/falling_tests.rs` | 8 | Bad landings brace, go limp, lie still and wait for get up; getting up is smooth from any way of lying and finds room beside obstacles; opening a flip keeps its momentum; parts bounce individually; good landings aren't falls |
 | `tests/user_feedback_tests.rs` | 4 | 3-second `ARMS UP` stability & clearance, camera-relative `WASD`, head-turn pan & inversion orientation, natural hip-driven walk |
 
 ## Credits
 
 The slow-running reference motion (`assets/mocap/`) is derived from **The 100STYLE Dataset - Ian Mason** ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), https://www.ianxmason.com/100style/). See [assets/mocap/CREDITS.md](assets/mocap/CREDITS.md).
+
+Getting up from the floor is derived from the CMU Graphics Lab Motion Capture Database: the data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.

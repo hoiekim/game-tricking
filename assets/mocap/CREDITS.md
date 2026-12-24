@@ -21,3 +21,21 @@ Citation for academic use:
 > Ian Mason, Sebastian Starke, and Taku Komura. 2022. Real-Time Style Modelling of Human
 > Locomotion via Feature-Wise Transformations and Local Motion Phases. Proceedings of the ACM on
 > Computer Graphics and Interactive Techniques 5, 1, Article 6. https://doi.org/10.1145/3522618
+
+## CMU Graphics Lab Motion Capture Database
+
+`get_up.csv` is derived from recordings 139_16, 140_01, 140_03, 140_04, 140_08 and 140_09 (getting up
+from the floor) of the CMU Graphics Lab Motion Capture Database, http://mocap.cs.cmu.edu, in the BVH
+conversion by Bruce Hahne. The data is free for use in research and commercial projects worldwide.
+
+> The data used in this project was obtained from mocap.cs.cmu.edu.
+> The database was created with funding from NSF EIA-0196217.
+
+Changes made: cut to the get up, retargeted to this game's 21-bone character, planted the hands,
+knees and feet that carry weight, kept the skin out of the floor, added a last short step into the
+game's idle stance, and resampled to 30 frames per second. Produced with
+`scripts/bake_mocap_get_up.py`:
+
+```bash
+python3 scripts/bake_mocap_get_up.py path/to/cmu-mocap/data assets/mocap/get_up.csv
+```

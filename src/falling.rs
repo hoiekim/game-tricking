@@ -66,9 +66,6 @@ const HARMLESS_SPEED: f32 = 4.0;
 const REACTION_TIME: f32 = 0.07;
 /// Height of the body's center of mass above the floor when a tilted body touches down (m).
 const TOUCHDOWN_COM_HEIGHT: f32 = 0.55;
-/// Length of the get up motion (s), and the time after which control returns whatever happened.
-const GET_UP_TIME: f32 = 1.55;
-const GET_UP_TIMEOUT: f32 = 2.6;
 
 /// What the emergency check looks at, separated from the physics so it can be tested alone.
 #[derive(Debug, Clone, Copy)]
@@ -136,12 +133,10 @@ pub struct FallState {
     lying_time: f32,
     /// Seconds left in which sitting or rolling onto the floor belongs to a hard landing.
     hard_landing: f32,
+    /// Height of the floor below the body.
+    pub floor: f32,
     /// Joint pose when the current phase began.
     start_pose: JointPose,
-    start_pelvis: Rotation<Real>,
-    start_torso: Rotation<Real>,
-    start_height: f32,
-    on_back: bool,
 }
 
 /// Joint targets (radians), in the same convention as `CoordinatedPoseTargets`.
@@ -257,6 +252,7 @@ impl ParkourWorld {
         self.fall.time += dt;
         let (com_pos, com_vel) = self.compute_com_state();
         self.track_tilt(dt);
+        self.fall.floor = telem.ground_y;
         match self.fall.phase {
             FallPhase::None => {
                 let supported =
@@ -331,11 +327,9 @@ impl ParkourWorld {
                 LimbInput::default()
             }
             FallPhase::GettingUp => {
-                let p = &self.rigid_body_set[self.part_handle(BodyPart::Pelvis)];
-                let standing = telem.torso_up_dot > 0.9
-                    && p.position().translation.vector.y - telem.ground_y > 0.80;
-                if (self.fall.time >= GET_UP_TIME && standing) || self.fall.time >= GET_UP_TIMEOUT {
+                if self.get_up_done(&input) {
                     self.end_fall();
+                    return input;
                 }
                 LimbInput::default()
             }
@@ -469,24 +463,10 @@ impl ParkourWorld {
     }
 
     fn start_getting_up(&mut self) {
-        let telem = self.compute_telemetry();
-        let pelvis = *self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
-        let torso = *self.rigid_body_set[self.part_handle(BodyPart::Torso)].position();
+        self.start_get_up();
         self.begin_fall_phase(FallPhase::GettingUp);
         self.set_limp_contacts(false);
         self.set_body_surface(0.0, 1.1);
-        self.fall.start_pelvis = pelvis.rotation;
-        self.fall.start_torso = torso.rotation;
-        self.fall.start_height = pelvis.translation.vector.y - telem.ground_y;
-        let chest = torso.rotation * (-Vector::z());
-        self.fall.on_back = chest.y > 0.0;
-        // Sitting up from the back ends up facing the feet, pushing up from the front faces the
-        // way the head points.
-        let toward_head = torso.rotation * Vector::y();
-        let fwd = if self.fall.on_back { -toward_head } else { toward_head };
-        if fwd.x * fwd.x + fwd.z * fwd.z > 0.04 {
-            self.facing_yaw = (-fwd.x).atan2(-fwd.z);
-        }
     }
 
     fn end_fall(&mut self) {
@@ -498,22 +478,10 @@ impl ParkourWorld {
         self.foot_push_cooldown = 0.25;
     }
 
-    /// A limp body gets its hinge stops and its self-collision from the solver, which moves both
+    /// A limp body gets its self-collision from the solver, which moves both
     /// sides and respects the floor.
     fn set_limp_contacts(&mut self, limp: bool) {
-        let (elbow, knee) = (self.joint_limits.elbow_x, self.joint_limits.knee_x);
         let j = &self.rig.joints;
-        for (jh, limits) in
-            [(j.l_elbow, elbow), (j.r_elbow, elbow), (j.l_knee, knee), (j.r_knee, knee)]
-        {
-            if let Some(j) = self.impulse_joint_set.get_mut(jh) {
-                if limp {
-                    j.data.set_limits(JointAxis::AngX, limits);
-                } else {
-                    j.data.limit_axes.remove(JointAxesMask::ANG_X);
-                }
-            }
-        }
         for jh in [j.neck, j.l_knee, j.r_knee] {
             if let Some(j) = self.impulse_joint_set.get_mut(jh) {
                 j.data.set_contacts_enabled(!limp);
@@ -562,7 +530,7 @@ impl ParkourWorld {
     }
 
     /// Joint motors and forces for one substep of a fall. Replaces `apply_limb_controls`.
-    pub(crate) fn apply_fall_controls(&mut self, dt: f32, telem: &PhysicsTelemetry) {
+    pub(crate) fn apply_fall_controls(&mut self, dt: f32) {
         // Nothing about a fall is familiar: what the player sees is the simulated body.
         self.posture_authority.step(dt, 0.0, [1.0; 2]);
         self.ground_assist_force = [0.0; 3];
@@ -574,7 +542,8 @@ impl ParkourWorld {
         match self.fall.phase {
             FallPhase::Bracing => self.apply_bracing(),
             FallPhase::Limp => self.apply_limp(),
-            FallPhase::GettingUp => self.apply_getting_up(telem),
+            // The recording poses the bodies after the solver (`step_get_up`).
+            FallPhase::GettingUp => return,
             FallPhase::None => {}
         }
         if self.fall.phase != FallPhase::Limp {
@@ -740,95 +709,6 @@ impl ParkourWorld {
             ] {
                 j.data.set_motor(axis, 0.0, wi, 0.0, d);
             }
-        }
-    }
-
-    fn apply_getting_up(&mut self, telem: &PhysicsTelemetry) {
-        let s = (self.fall.time / GET_UP_TIME).clamp(0.0, 1.0);
-        // Feet slide under the body while the hands still carry it, then grip to stand.
-        let grip = if s < 0.62 { 0.15 } else { 1.1 };
-        for shin in [BodyPart::LeftShin, BodyPart::RightShin] {
-            if let Some(col) = self.collider_set.get_mut(self.rig.colliders[shin as usize]) {
-                col.set_friction(grip);
-            }
-        }
-        // (time, joint pose, pelvis height, pelvis lean forward, torso lean forward)
-        let start = (0.0, self.fall.start_pose, self.fall.start_height, 0.0, 0.0);
-        let crouch = JointPose::symmetric(-0.45, 0.25, 0.75, 0.22, 0.55, 1.75, 0.14, -2.15);
-        let stand = JointPose::symmetric(0.0, 0.0, 0.05, 0.13, 0.22, 0.05, 0.05, -0.10);
-        let keys = if self.fall.on_back {
-            // Knees up, sit up off the hands, rock forward over the feet, stand.
-            let sit = JointPose::symmetric(-0.55, -0.35, -0.65, 0.30, 0.35, 1.45, 0.14, -1.95);
-            [
-                start,
-                (0.36, sit, 0.17, -0.35, -0.05),
-                (0.62, crouch, 0.40, 0.25, 0.65),
-                (1.0, stand, 0.935, 0.0, 0.03),
-            ]
-        } else {
-            // Hands under the shoulders, push the chest up, knees under, stand.
-            let push = JointPose::symmetric(0.05, 0.35, 1.25, 0.18, 0.45, 0.85, 0.10, -1.35);
-            [
-                start,
-                (0.34, push, 0.36, 1.15, 1.05),
-                (0.62, crouch, 0.42, 0.35, 0.75),
-                (1.0, stand, 0.935, 0.0, 0.03),
-            ]
-        };
-        let i = keys.windows(2).position(|w| s <= w[1].0).unwrap_or(keys.len() - 2);
-        let (a, b) = (keys[i], keys[i + 1]);
-        let u = smoothstep((s - a.0) / (b.0 - a.0));
-        let pose = a.1.lerp(&b.1, u);
-        let height = a.2 + (b.2 - a.2) * u;
-
-        let ease_in = smoothstep(self.fall.time / 0.30);
-        let k = 0.35 + 0.65 * ease_in;
-        self.drive_joints(
-            &pose,
-            &Tone {
-                trunk: [1100.0 * k, 72.0],
-                neck: [500.0 * k, 44.0],
-                arms: [700.0 * k, 52.0],
-                legs: [1300.0 * k, 78.0],
-            },
-        );
-
-        // Trunk orientation: from how the body lies, through the lean of each key, to upright.
-        let yaw = Rotation::from_axis_angle(&Vector::y_axis(), self.facing_yaw);
-        let leaning =
-            |lean: f32| yaw * Rotation::from_axis_angle(&Vector::x_axis(), -lean);
-        let target = |from: Rotation<Real>, la: f32, lb: f32| {
-            let qa = if i == 0 { from } else { leaning(la) };
-            qa.slerp(&leaning(lb), u)
-        };
-        let (q_pelvis, q_torso) = (
-            target(self.fall.start_pelvis, a.3, b.3),
-            target(self.fall.start_torso, a.4, b.4),
-        );
-        for (part, q, kp, kd) in [
-            (BodyPart::Pelvis, q_pelvis, 420.0, 34.0),
-            (BodyPart::Torso, q_torso, 420.0, 34.0),
-        ] {
-            let h = self.part_handle(part);
-            let rb = &mut self.rigid_body_set[h];
-            let err = (q * rb.position().rotation.inverse()).scaled_axis();
-            let torque = (err * kp).cap_magnitude(260.0) * ease_in - *rb.angvel() * kd;
-            rb.add_torque(torque, true);
-        }
-
-        // Support that stands in for the hands and legs pushing off the floor.
-        let pelvis_h = self.part_handle(BodyPart::Pelvis);
-        let torso_h = self.part_handle(BodyPart::Torso);
-        let p = *self.rigid_body_set[pelvis_h].position();
-        let v = *self.rigid_body_set[pelvis_h].linvel();
-        let height_err = telem.ground_y + height - p.translation.vector.y;
-        let carried = smoothstep((height - 0.15) / 0.35);
-        let lift = (900.0 * carried + height_err * 2800.0 - v.y * 520.0).clamp(0.0, 2400.0) * ease_in;
-        let hold = vector![-v.x, 0.0, -v.z] * 190.0 * ease_in;
-        self.ground_assist_force = [hold.x, lift, hold.z];
-        for (h, share) in [(pelvis_h, 0.60), (torso_h, 0.40)] {
-            self.rigid_body_set[h]
-                .add_force(vector![hold.x * share, lift * share, hold.z * share], true);
         }
     }
 

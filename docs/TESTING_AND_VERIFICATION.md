@@ -104,12 +104,15 @@ cargo test --test motion_naturalness_audit -- --nocapture
 3. `test_head_turn_pan_and_inversion_orientation` — Verifies `Q/E` head turn yaw (`±61°`) and inverted `BodyPart::Head` orientation (`head_up.y < -0.55`) during Cart-Full.
 4. `test_natural_limb_driven_walk_and_run_no_chest_pull` — Verifies upright relaxed walking chest (`<10.5°`, measured ~`5.7°`) with strong subconscious hip and arm swing.
 
-### `tests/falling_tests.rs` (5 tests)
+### `tests/falling_tests.rs` (8 tests)
 1. `bad_landings_brace_then_go_limp_then_wait_for_get_up`: 9 drops (under-rotated flips, a trip, flat, on the side, head first, upright from 6 m) go through brace, limp and get up, ignore every other input, lie still and can run again afterwards.
 2. The instinctive opening of a flip needs no outside help: angular momentum stays the same.
 3. Body parts bounce individually after the impact.
 4. Good landings are not emergencies.
 5. Slightly changed starts all end lying still, on the floor and not in it, without parts inside each other.
+6. Getting up from 36 ways of lying never jerks, sinks into the floor or slides on the standing foot, and uses different recordings for different ways of lying.
+7. Moving as soon as the character stands ends the get up early.
+8. Beside a wall or a crate the character still finds room to stand up.
 
 ### `tests/gait_contact_tests.rs` (2 tests, 1 ignored)
 1. `gait_report_records_contacts_and_steps` — Sanity check that the gait recorder finds foot contacts and alternating strikes on the empty runway floor.
@@ -145,7 +148,7 @@ WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=/path/to/game-tricking \
 | :--- | :--- | :--- |
 | `--capture-run-video <dir> [--no-foot-lock]` | 216 frames @ 24 fps | Side-view straight runs at slow jog, run and sprint input (issue #1); `--no-foot-lock` renders without visual foot planting for before/after comparison |
 | `--capture-run-video <dir> --push-review [CASE,...]` | 84 frames per case, 48 per second | Scripted push-offs (`PUSH_CASES`): standing, in midair, on one foot, from finished and unfinished bends; 24 fps playback is half speed |
-| `--capture-fall-video <dir>` | 480 frames @ 24 fps | Four falls: backflip short of height, trip off the container, off-axis side flip, upright from 6 m |
+| `--capture-fall-video <dir>` | 1596 frames @ 24 fps (228 with `--clip N`) | Seven falls and get ups: backflip short of height, trip off the container, off-axis side flip, upright from 6 m, flat on the back, front and side |
 | `--capture-demo <dir>` | 6 hero PNGs | Character front, closeup, warehouse establishing, Cart-Full hand-plant, Cart-Full twist apex, Corkscrew apex |
 | `--capture-scenarios <dir>` | 6 scenario PNGs | Sprint stride, jump cushion, plinth stand, wall-brace, vault, container drop |
 | `--capture-filmstrips <dir>` | Multi-angle trick strips | 3/4 + side-view biomechanics frames for Corkscrew and Cart-Full |

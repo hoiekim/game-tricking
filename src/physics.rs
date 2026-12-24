@@ -433,6 +433,8 @@ pub struct ParkourWorld {
     pub gait_speed: f32,
     /// Bracing, impact and getting up. While a fall runs it replaces the limb controls.
     pub fall: crate::falling::FallState,
+    /// The recording that brings the character back to its feet, while one plays.
+    pub get_up: Option<crate::get_up::GetUp>,
 }
 
 /// Knobs for how much of grounded running the legs do versus external support forces (issue #1).
@@ -468,6 +470,7 @@ pub const RAGDOLL_LEG_LENGTH: f32 = 0.87;
 
 impl ParkourWorld {
     pub fn new() -> Self {
+        crate::get_up::load();
         Self::new_at(vector![0.0, 0.94, 0.0])
     }
 
@@ -575,6 +578,7 @@ impl ParkourWorld {
             foot_lock_grace: 0.0,
             gait_speed: 0.0,
             fall: crate::falling::FallState::default(),
+            get_up: None,
         }
     }
 
@@ -1084,7 +1088,7 @@ impl ParkourWorld {
             if self.fall.phase == crate::falling::FallPhase::None {
                 self.apply_limb_controls(actual_dt, input, &pre);
             } else {
-                self.apply_fall_controls(actual_dt, &pre);
+                self.apply_fall_controls(actual_dt);
             }
 
             self.physics_pipeline.step(
@@ -1117,6 +1121,7 @@ impl ParkourWorld {
                 && self.push.phase != PushPhase::Extend
                 && (self.push.launched || (!pre.feet_grounded && !pre.hands_grounded));
             self.hold_flight_momentum(airborne, actual_dt, input.head_turn);
+            self.step_get_up(actual_dt);
 
             self.prev_feet_grounded = pre.feet_grounded;
             self.prev_push_off = input.push_off;
@@ -2703,7 +2708,7 @@ impl ParkourWorld {
         }
     }
 
-    fn env_query_filter() -> QueryFilter<'static> {
+    pub(crate) fn env_query_filter() -> QueryFilter<'static> {
         QueryFilter::default().groups(InteractionGroups::new(Group::GROUP_2, Group::GROUP_2))
     }
 
