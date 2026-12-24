@@ -13,7 +13,7 @@ pelvis track converted to metres in game axes. Produced with `scripts/bake_mocap
 
 ```bash
 python3 scripts/bake_mocap_run.py Neutral_FR.bvh assets/mocap/run_neutral \
-    --max-turn 1.2 --speed-band 0.25 --track all --symmetrize
+    --max-turn 1.2 --speed-band 0.25 --track all --symmetrize --harmonics 6
 ```
 
 Citation for academic use:

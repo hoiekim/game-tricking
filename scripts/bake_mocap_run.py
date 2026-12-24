@@ -143,6 +143,19 @@ def q_to_euler_xyz(q):
     return roll, pitch, yaw
 
 
+def q_slerp(a, b, u):
+    a = np.asarray(a, dtype=float)
+    b = np.asarray(b, dtype=float)
+    d = float(np.dot(a, b))
+    if d < 0.0:
+        b, d = -b, -d
+    if d > 0.9995:
+        q = a + u * (b - a)
+        return q / np.linalg.norm(q)
+    th = math.acos(min(1.0, d))
+    return (math.sin((1 - u) * th) * a + math.sin(u * th) * b) / math.sin(th)
+
+
 def q_average(qs):
     """Sign-aligned normalized mean of nearby quaternions."""
     ref = qs[0]
@@ -274,6 +287,8 @@ def main():
     ap.add_argument("--contact-height", type=float, default=0.04, help="planted height above lowest (m)")
     ap.add_argument("--contact-speed", type=float, default=0.6, help="planted max horizontal speed (m/s)")
     ap.add_argument("--symmetrize", action="store_true", help="make the cycle left/right symmetric")
+    ap.add_argument("--harmonics", type=int, default=0,
+                    help="low-pass each cycle column to this many harmonics of the cycle (0 = off)")
     ap.add_argument("--track", choices=["straight", "all"], default="straight",
                     help="track CSV: longest straight run of cycles, or everything between first and last cycle")
     ap.add_argument("--max-turn", type=float, default=0.35, help="max turn rate in a steady cycle (rad/s)")
@@ -412,11 +427,15 @@ def main():
         qs = {k: [] for k in keys}
         dy, ct = [], []
         for s in range(s_count):
-            f = int(round(a + (b - a) * s / s_count))
+            # Interpolate between the two nearest frames (a cycle has fewer frames than samples).
+            x = a + (b - a) * s / s_count
+            f = int(math.floor(x))
+            u = x - f
+            g = min(f + 1, n - 1)
             for k in keys:
-                qs[k].append(seg_rot(f, k))
-            dy.append(pelvis[f, 1] - mean_h)
-            ct.append(contact[f])
+                qs[k].append(q_slerp(seg_rot(f, k), seg_rot(g, k), u))
+            dy.append((1 - u) * pelvis[f, 1] + u * pelvis[g, 1] - mean_h)
+            ct.append(contact[int(round(x))])
         for k in keys:
             cyc_q[k].append(qs[k])
         cyc_dy.append(dy)
@@ -501,6 +520,7 @@ def main():
                 final.append((q3, h3, dy2, lc2, lco2))
         else:
             final = [(q, h, dy, lc, rc) for (q, h, dy, lc, rc, _) in frames_out]
+        rows = []
         for s, (q, h, dy, lc, rc) in enumerate(final):
             row = [s / s_count]
             row += q_to_euler_xyz(q["spine"])
@@ -514,6 +534,18 @@ def main():
             row += q_to_euler_xyz(q["r_hip"])
             row.append(h["r_kn"])
             row.append(dy)
+            rows.append((row, lc, rc))
+        if args.harmonics > 0:
+            # Averaging cycles of slightly different shape leaves small kinks; keep only the
+            # first harmonics of the cycle in every angle and the pelvis height.
+            m = np.array([r for r, _, _ in rows])
+            for c in range(1, m.shape[1]):
+                col = np.unwrap(m[:, c])
+                spec = np.fft.rfft(col)
+                spec[args.harmonics + 1:] = 0.0
+                m[:, c] = np.fft.irfft(spec, n=len(col))
+            rows = [(list(m[i]), lc, rc) for i, (_, lc, rc) in enumerate(rows)]
+        for row, lc, rc in rows:
             fh.write(",".join(f"{v:.5f}" for v in row) + f",{int(lc > 0.5)},{int(rc > 0.5)}\n")
 
     # Track: the longest run of back-to-back steady cycles (no turns in between).
