@@ -2865,7 +2865,12 @@ impl ParkourWorld {
         let cycle_rate = if dt > 0.0 { dphi / std::f32::consts::TAU / dt } else { 0.0 };
         let body = crate::foot_lock::BodyInput {
             running,
-            cycle_phase: crate::mocap_reference::cycle_phase_from_gait(self.gait_phase),
+            // The visible feet run a little behind the gait clock, so each foot is furthest
+            // forward just as the opposite hand peaks (the arms and the simulated legs follow
+            // the clock directly).
+            cycle_phase: (crate::mocap_reference::cycle_phase_from_gait(self.gait_phase)
+                - visible_leg_delay(self.gait_speed) * self.posture_authority.motor_share())
+            .rem_euclid(1.0),
             cycle_rate,
             velocity: [telem.pelvis_vel[0], 0.0, telem.pelvis_vel[2]],
             ground_y: telem.ground_y,
@@ -3115,3 +3120,21 @@ pub fn jog_cadence(v: f32) -> f32 {
 
 /// Most a shoulder's forward/back target may lead the arm's actual angle (rad).
 pub const SHOULDER_LEAD: f32 = 1.4;
+
+/// How far the visible foot planner runs behind the gait clock (cycles) at running speed `v`
+/// (m/s). Its swing ends early, with the foot out over its landing spot, and the arms lag their
+/// targets a little, so without this each foot would be furthest forward before the opposite
+/// hand peaked. Measured on the visible character.
+pub fn visible_leg_delay(v: f32) -> f32 {
+    const PTS: [(f32, f32); 4] = [(1.36, 0.07), (2.24, 0.18), (3.74, 0.235), (5.84, 0.26)];
+    if v <= PTS[0].0 {
+        return PTS[0].1 * (v / PTS[0].0).clamp(0.0, 1.0);
+    }
+    for w in PTS.windows(2) {
+        let ((a, fa), (b, fb)) = (w[0], w[1]);
+        if v <= b {
+            return fa + (fb - fa) * (v - a) / (b - a);
+        }
+    }
+    PTS[3].1
+}

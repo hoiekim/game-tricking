@@ -46,6 +46,14 @@ fn smoothstep(u: f32) -> f32 {
     u * u * (3.0 - 2.0 * u)
 }
 
+/// How much lower the foot runs in the second half of swing than a symmetric arc would carry it.
+pub const SWING_LOWER: f32 = 0.5;
+/// Share of the swing after which the foot is out over its landing spot.
+pub const SWING_ARRIVE: f32 = 0.88;
+
+/// Least distance, as a share of leg length, that a foot lands ahead of the hip while running.
+pub const TOUCHDOWN_MIN_REACH: f32 = 0.40;
+
 /// Share of the stance length the foot lands ahead of the hip.
 pub const TOUCHDOWN_SHARE: f32 = 0.42;
 
@@ -74,11 +82,24 @@ pub fn duty_factor(v: f32) -> f32 {
     }
 }
 
+/// Share of full leg length beyond which the IK eases into extension.
+pub const SOFT_IK_START: f32 = 0.97;
+
 /// Two-bone IK: knee position that puts the ankle at `target` (or as close as the leg reaches),
 /// keeping the knee on the side of `pole`. Returns `(knee, ankle)`.
 pub fn two_bone_ik(hip: V3, pole: V3, target: V3, thigh: f32, shin: f32) -> (V3, V3) {
     let to_t = sub(target, hip);
-    let d = len(to_t).clamp(1e-3, (thigh + shin) * 0.999);
+    // Soft IK: near full extension the leg eases toward straight instead of snapping into it
+    // when the target crosses the edge of its reach.
+    let full = (thigh + shin) * 0.999;
+    let soft = full * SOFT_IK_START;
+    let raw = len(to_t);
+    let d = if raw > soft {
+        soft + (full - soft) * (1.0 - (-(raw - soft) / (full - soft)).exp())
+    } else {
+        raw
+    }
+    .clamp(1e-3, full);
     let u = norm(to_t);
     let cos_a = ((thigh * thigh + d * d - shin * shin) / (2.0 * thigh * d)).clamp(-1.0, 1.0);
     let sin_a = (1.0 - cos_a * cos_a).max(0.0).sqrt();
@@ -152,6 +173,8 @@ struct FootPlan {
     plant: V3,
     /// Heading of the planted foot (horizontal unit vector), kept from touchdown.
     fwd: V3,
+    /// Where the swinging foot was planned last frame (it lands there, so it doesn't jump).
+    last_swing: Option<V3>,
     liftoff: V3,
     valid: bool,
 }
@@ -228,7 +251,12 @@ impl FootLockSolver {
         let stance_time = duty / rate;
         // Plant a little ahead of the hip (runners land with the foot ahead of the body, and the
         // longer part of stance is behind it, where the heel lifts toward toe-off).
-        let half_stance = scale(v, stance_time * TOUCHDOWN_SHARE);
+        // At a slow jog that spot is only a short way ahead, so the foot still reaches at
+        // least TOUCHDOWN_MIN_REACH of a leg length ahead, which keeps the leg nearly straight
+        // when the foot is furthest forward.
+        let leg_len = legs[0].thigh_len + legs[0].shin_len;
+        let ahead = (speed * stance_time * TOUCHDOWN_SHARE).max(TOUCHDOWN_MIN_REACH * leg_len * w);
+        let half_stance = if speed > 1e-3 { scale(v, ahead / speed) } else { [0.0; 3] };
 
         let mut planned = [[0.0_f32; 3]; 2];
         let mut planted_now = [false; 2];
@@ -252,7 +280,10 @@ impl FootLockSolver {
             if in_stance {
                 if !f.planted {
                     f.planted = true;
-                    f.plant = add(hip_ground, half_stance);
+                    f.plant = match f.last_swing.take() {
+                        Some(p) => [p[0], body.ground_y, p[2]],
+                        None => add(hip_ground, half_stance),
+                    };
                     f.fwd = body.forward;
                 }
                 // The body turns over the planted foot; past `max_twist` the foot pivots on
@@ -278,11 +309,20 @@ impl FootLockSolver {
                 let s = ((p - duty) / (1.0 - duty)).clamp(0.0, 1.0);
                 let time_to_land = (1.0 - p) / rate;
                 let land = add(add(hip_ground, scale(v, time_to_land)), half_stance);
-                // Smootherstep: the foot leaves and meets the floor with no horizontal speed.
-                let e = s * s * s * (s * (s * 6.0 - 15.0) + 10.0);
+                // Smootherstep: the foot leaves and meets the floor with no horizontal speed. It
+                // gets out over its landing spot a little before touchdown, which is when it is
+                // furthest ahead of the hip, on a nearly straight leg, and then comes straight
+                // down while the body catches up.
+                let h = (s / SWING_ARRIVE).min(1.0);
+                let e = h * h * h * (h * (h * 6.0 - 15.0) + 10.0);
                 let mut pos = lerp(f.liftoff, land, e);
                 let apex = (0.06 + 0.035 * speed).min(0.30);
-                pos[1] = body.ground_y + apex * (std::f32::consts::PI * s).sin().powf(0.6);
+                // The heel folds up early in swing; late in swing the foot comes down and
+                // forward on a nearly straight leg to meet the floor.
+                let late = smoothstep((s - 0.5) / 0.5);
+                pos[1] = body.ground_y
+                    + apex * (std::f32::consts::PI * s).sin().powf(0.6) * (1.0 - SWING_LOWER * late);
+                f.last_swing = Some(pos);
                 planned[k] = pos;
             }
         }
@@ -353,7 +393,11 @@ impl FootLockSolver {
                 // ankle swings up and forward about it, which lengthens the leg's reach.
                 let reach = self.max_reach * (leg.thigh_len + leg.shin_len);
                 let ball = add(planned[k], scale(foot_fwd, self.foot_length));
-                for i in 0..=14 {
+                // Only a foot behind the hip rolls up onto its ball; one still ahead of the hip
+                // (just after touchdown) stays heel down and the leg straightens instead.
+                let behind = dot(sub(planned[k], hip), body.forward) < 0.0;
+                let steps = if behind { 14 } else { 0 };
+                for i in 0..=steps {
                     let th = i as f32 * 0.087; // up to ~70 degrees
                     let ankle = add(
                         ball,
