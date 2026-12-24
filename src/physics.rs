@@ -1075,7 +1075,7 @@ impl ParkourWorld {
         }
     }
 
-    pub(crate) fn distal_point(&self, part: BodyPart, local_offset: Vector<Real>) -> Vector<Real> {
+    pub fn distal_point(&self, part: BodyPart, local_offset: Vector<Real>) -> Vector<Real> {
         let rb = &self.rigid_body_set[self.part_handle(part)];
         rb.position().transform_point(&Point::from(local_offset)).coords
     }
@@ -1107,6 +1107,7 @@ impl ParkourWorld {
             // During a fall no conscious input gets through except get up.
             let held = input;
             let input = self.update_fall(actual_dt, input, &pre);
+            let input = self.finish_rotation(input);
             self.momentum.update(actual_dt, &input);
             if pre.hands_grounded {
                 self.recent_hand_plant_timer = 0.22;

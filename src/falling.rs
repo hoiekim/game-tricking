@@ -74,6 +74,8 @@ const NOTICE_BY_EXPERIENCE: [f32; 2] = [1.35, 0.68];
 const TOPPLE_TIME: f32 = 1.1;
 /// A landing can still go wrong for this long after touchdown (s).
 const LANDING_WATCH: f32 = 0.5;
+/// The hands on the obstacle carry the body for this long after the push of a speed vault (s).
+const VAULT_CARRIES: f32 = 0.45;
 /// A landing that keeps going forward faster than this (m/s) runs on.
 pub(crate) const RUNNING: f32 = 2.5;
 /// Nobody stands leaning farther than this (rad), however they got there.
@@ -156,18 +158,26 @@ pub struct FallState {
     /// True when the get up input works.
     pub get_up_ready: bool,
     /// Seconds since the character last had support.
-    air_time: f32,
+    pub(crate) air_time: f32,
     /// Seconds left in which a tuck is still held or opening.
     tuck_time: f32,
+    /// The tuck that was held last in this flight, until the body has opened out of it.
+    pub(crate) held_tuck: Option<LimbInput>,
     /// Tilt of the trunk away from upright (rad) and its smoothed rate of change (rad/s).
-    tilt: f32,
-    tilt_rate: f32,
+    pub(crate) tilt: f32,
+    pub(crate) tilt_rate: f32,
     /// Seconds the trunk has been lying on something without a fall running.
     lying_time: f32,
     /// Seconds left in which the last landing can still go wrong.
     landing_watch: f32,
+    /// Seconds left in which a speed vault still carries the body.
+    vault_time: f32,
+    /// This flight began with a speed vault.
+    pub(crate) vaulted: bool,
     /// The last landing was that of a runner, who carries on in stride.
     runs_on: bool,
+    /// The last landing had to be fought for, so its support stays limited to what feet can give.
+    just_saved: bool,
     /// The feet are down but don't hold the body, which is going over.
     pub toppling: bool,
     /// Height of the floor below the body.
@@ -179,7 +189,7 @@ pub struct FallState {
 impl FallState {
     /// The body has just come down on its feet and isn't standing safely yet.
     pub(crate) fn is_landing(&self) -> bool {
-        self.phase == FallPhase::None && self.landing_watch > 0.0 && !self.runs_on
+        self.phase == FallPhase::None && self.landing_watch > 0.0 && (self.just_saved || !self.runs_on)
     }
 }
 
@@ -312,7 +322,14 @@ impl ParkourWorld {
                 self.fall.landing_watch -= dt;
                 let pushing_off = matches!(self.push.phase, PushPhase::Gather | PushPhase::Extend)
                     || (launched && com_vel.y > 0.0);
-                if pushing_off || self.in_controlled_ground_move(&input, telem) {
+                self.fall.vault_time =
+                    if self.speed_vault_timer > 0.0 { VAULT_CARRIES } else { self.fall.vault_time - dt };
+                self.fall.vaulted = self.fall.vault_time > 0.0
+                    || (self.fall.vaulted && (self.fall.air_time + landed_after > 0.0 || self.fall.landing_watch > 0.0));
+                if pushing_off
+                    || self.fall.vault_time > 0.0
+                    || self.in_controlled_ground_move(&input, telem)
+                {
                     self.fall.lying_time = 0.0;
                     self.fall.landing_watch = 0.0;
                     return input;
@@ -333,6 +350,7 @@ impl ParkourWorld {
                 if came_down {
                     self.fall.landing_watch = LANDING_WATCH;
                     self.fall.runs_on = self.lands_running();
+                    self.fall.just_saved = false;
                 }
                 // A shaky landing is close: the feet already reach for where the body needs them.
                 if self.fall.air_time > 0.25 && !rolls_out && self.should_prepare_landing() {
@@ -340,7 +358,7 @@ impl ParkourWorld {
                     return LimbInput::default();
                 }
                 // The feet arrive, or a landing that looked fine tips over after all.
-                if feet && !rolls_out && !(self.fall.runs_on && self.fall.tilt < 0.6) && (self.fall.landing_watch > 0.0 || self.fall.tilt > UPRIGHT_ON_FEET) {
+                if feet && !rolls_out && !(self.fall.runs_on && self.leans_like_a_runner()) && (self.fall.landing_watch > 0.0 || self.fall.tilt > UPRIGHT_ON_FEET) {
                     let t = self.touchdown();
                     match judge_landing(&t) {
                         Landing::Stable => {}
@@ -399,6 +417,7 @@ impl ParkourWorld {
                             let runs_on = self.recovery.runs_on;
                             self.end_fall();
                             self.fall.runs_on = runs_on;
+                            self.fall.just_saved = !runs_on;
                             self.fall.landing_watch = LANDING_WATCH;
                             return input;
                         }
@@ -430,7 +449,10 @@ impl ParkourWorld {
         let planting_hands = input.arm_raise < -0.25
             && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35)
             && self.fall.air_time < 0.25;
+        // Hands that just pushed the body off the floor have thrown it into its trick.
+        let off_the_hands = self.recent_hand_plant_timer > 0.0 && self.compute_com_state().1.y > -1.5;
         planting_hands
+            || off_the_hands
             || self.parkour_roll_timer > 0.0
             || self.speed_vault_timer > 0.0
             || self.takeoff_drive.remaining > 0.0
@@ -539,6 +561,26 @@ impl ParkourWorld {
         self.fall.get_up_ready = false;
         self.fall.toppling = false;
         self.fall.start_pose = self.current_joint_pose();
+    }
+
+    /// For anything that knocks a body on its feet off balance: a collision, a shove, a trip. Call
+    /// it after the knock has changed the velocities. Judges the body as it moves now, like a
+    /// landing, and starts the fight for balance or the fall that this calls for. Does nothing
+    /// while a fall or a fight is already running. A rough enough knock always costs balance.
+    pub fn react_to_knock(&mut self, rough: bool) -> Landing {
+        if self.fall.phase != FallPhase::None {
+            return Landing::Stable;
+        }
+        let landing = match judge_landing(&self.touchdown()) {
+            Landing::Stable if rough => Landing::Shaky,
+            landing => landing,
+        };
+        if landing != Landing::Stable {
+            self.fall.reaction = Reaction::Reach;
+            self.fall.impact_speed = 0.0;
+            self.leave_the_feet(landing);
+        }
+        landing
     }
 
     /// Carries on from a landing on the feet that isn't simply stable. A shaky one is fought for.

@@ -104,17 +104,29 @@ Once feet and hands leave support:
   - In mid-air, holding `Shift + Q/E` keeps both arms wrapped and knees tucked while turning the head cleanly (head turn never untucks the body).
 - **Inertia-Change Spin Acceleration (`L = I * omega`)**: Whole-body angular momentum is measured at toe-off and held after every step (`hold_flight_momentum`), so tucking speeds up the spin only because the limbs really come closer to the axis.
 - **Fröhlich Tilt-Twist Coupling**: When the takeoff gave real angular momentum, turning the head + wrapping tilts the body's long axis away from `L` at a limited rate, which turns part of the flip into twist. The total stays the same.
-- **Opening for the Landing**: The subconscious opens a tuck in time to come down feet first, by posture alone.
+- **Opening for the Landing**: The subconscious opens a tuck in time to come down feet first, by posture alone. Letting go of a tuck too early, instinct keeps it a moment longer when the rotation would otherwise stop short (`finish_rotation`). The momentum stays the same; only the shape changes.
 - **Ballistic Trajectory**: Zero mid-air horizontal steering (`WASD` does not push the CoM in free fall) and zero magic upside-down righting.
 
 ---
 
+## Landings (`src/balance.rs`)
+
+At touchdown `judge_landing` looks at the lean of the trunk a moment ahead and at the distance from the feet to the point where a foot would have to stand to stop the body. Vertical speed and experience move the limits. All thresholds are in `balance::tuning`.
+
+- **Stable**: normal control goes on. Its support is cut down to what the ground can give through the soles (`limit_to_soles`): no pull, no more grip than shoes have, and only torques that fit a point under the feet.
+- **Shaky** (`FallPhase::Recovering`): instinct fights for balance. The legs give and push, the feet step to the point that can stop the body (a linear inverted pendulum's capture point, up to 7 steps), arms and trunk work against the lean. The only outside force is `ground_reaction`: it pushes through a planted sole, stays inside the friction cone, and can't exceed what legs do. What the solver's own contacts already push is taken off first. It ends standing, running on, or in a fall.
+- **Lost**: nothing holds the body. It topples straight away, reaching for the floor, and only a get up brings it back.
+- **Running landings**: a body that comes down facing where it goes, without a rotation left, carries on in stride with the support of the run.
+- **Vaults**: the hands on the obstacle carry the body for the first 0.45 s.
+
+What still holds the body up otherwise: standing, walking and running use a balance and height force on hips and trunk (`apply_limb_controls`). It has no part in shaky or lost landings or in falls.
+
 ## Falls (`src/falling.rs`)
 
-`FallPhase` runs `None -> Bracing -> Limp -> GettingUp -> None`. While it isn't `None`, `update_fall` drops every conscious input except get up.
+`FallPhase` runs `None -> Bracing -> Limp -> GettingUp -> None`, with `Recovering` for a landing that may still be saved. While it isn't `None`, `update_fall` drops every conscious input except get up.
 
-- **Emergency**: each substep forecasts the landing on a ballistic path, with the body's rotation carried on at its current rate. A landing that is close and tipped over, or faster than 10.6 m/s, starts `Bracing`. A hard landing that ends on the trunk is a fall too, even if nothing saw it coming. A tuck that is held or still opening gets less warning, because opening it can still bring the feet round.
-- **Bracing**: the reaction is `CancelFlip`, `Stall` or `Reach`, and all of them end with the arms thrown at the floor. Only joint motors act, so angular momentum stays the same and the instinct often makes the landing worse. Feet down and upright still counts as a save.
+- **Emergency**: each substep forecasts the landing on a ballistic path, with the body's rotation carried on at its current rate. A landing that is close and tipped over, or faster than 10.6 m/s, starts `Bracing`. A hard landing that ends on the trunk is a fall too, even if nothing saw it coming. It never starts during a push-off or while the body rises, only once it comes down from the peak at 1 m/s (novice) to 3 m/s (100 experience); experience also shortens the warning. A tuck that is held or still opening gets less warning, because opening it can still bring the feet round.
+- **Bracing**: the reaction is `CancelFlip`, `Stall` or `Reach`, and all of them end with the eyes on the ground and hands and feet reaching for it. Only joint motors act, so angular momentum stays the same and the instinct often makes the landing worse. Feet that come down first are judged like any other landing.
 - **Limp**: muscle tone fades within about 0.1 s and body parts get a bouncy surface. Joint stops and contact between body parts run inside the solver instead of the hard limits and clearance pass, which move parts by hand and would push them into the floor. Damping rises after 0.5 s. `can_get_up` turns on 1 to 2 s after the impact, later for a harder one.
 - **What you see of a limp body**: the simulated parts are capsules, so `rendered_bones` lifts whatever skin would be below the floor (hands, elbows, feet) out of it. Limbs hanging over an edge stay there.
 - **Getting up** (`src/get_up.rs`): six motion capture recordings from the back, the front and the side, fitted to the character offline (`scripts/bake_mocap_get_up.py`: hands, knees and feet planted while they carry weight, nothing below the floor, a last short step into the idle stance).
