@@ -1,4 +1,5 @@
-//! Hand edits to the running motion, kept in `assets/motion/run_edits.csv`.
+//! Hand edits to the motion, kept in `assets/motion/run_edits.csv`: here to walking and running,
+//! which repeat with every stride. Those to motions that happen once are in `move_edits.rs`.
 //!
 //! The jog and the sprint come from code (`subconscious.rs`, `foot_lock.rs`) and a mocap cycle.
 //! This layer adds offsets on top of what they produce, so the motion can be shaped by hand
@@ -12,11 +13,12 @@
 //! ```text
 //! key,<gait>,<channel>,<phase>,<offset>
 //! number,<gait>,<name>,<offset>
+//! joint,... and number,<move>,...    (see `move_edits.rs`)
 //! ```
 //!
 //! Phase 0 is the moment that side's foot lands and 1 is its next landing. Points sit every
 //! [`PHASE_STEP`]; points that aren't in the file are 0, and a smooth curve runs through them.
-//! Between the jog's and the sprint's speed the two sets blend.
+//! Between the speeds of the walk, the jog and the sprint the neighbouring sets blend.
 
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -25,6 +27,7 @@ use bevy::math::{Quat, Vec3};
 
 use crate::character::{spine_thirds, RigBone};
 use crate::get_up::BonePose;
+use crate::move_edits::{Move, MoveEdits};
 
 /// Points per gait cycle (two steps) on every curve.
 pub const SLOTS: usize = 20;
@@ -33,18 +36,20 @@ pub const PHASE_STEP: f32 = 1.0 / SLOTS as f32;
 /// The edits shipped with the game.
 pub const RUN_EDITS_CSV: &str = include_str!("../assets/motion/run_edits.csv");
 
-/// The two runs that can be edited.
+/// The gaits that can be edited, from slow to fast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gait {
+    Walk,
     Jog,
     Sprint,
 }
 
 impl Gait {
-    pub const ALL: [Gait; 2] = [Gait::Jog, Gait::Sprint];
+    pub const ALL: [Gait; 3] = [Gait::Walk, Gait::Jog, Gait::Sprint];
 
     pub fn name(self) -> &'static str {
         match self {
+            Gait::Walk => "walk",
             Gait::Jog => "jog",
             Gait::Sprint => "sprint",
         }
@@ -54,10 +59,11 @@ impl Gait {
         Self::ALL.into_iter().find(|g| g.name() == s)
     }
 
-    /// Running speed (m/s) at which this gait's edits apply in full. Slower than the jog they
-    /// stay the jog's, faster than the sprint they stay the sprint's.
+    /// Speed (m/s) at which this gait's edits apply in full. Slower than the walk they stay the
+    /// walk's, faster than the sprint they stay the sprint's.
     pub fn speed(self) -> f32 {
         match self {
+            Gait::Walk => 1.1,
             Gait::Jog => 1.8,
             Gait::Sprint => 5.8,
         }
@@ -66,6 +72,7 @@ impl Gait {
     /// Thumbstick / key input (0 to 1) that runs at that speed.
     pub fn input(self) -> f32 {
         match self {
+            Gait::Walk => 0.18,
             Gait::Jog => 0.32,
             Gait::Sprint => 1.0,
         }
@@ -104,19 +111,19 @@ macro_rules! channels {
 
 channels! {
     HipHeight "hip_height" "cm" EachStep "Hip height" "up";
-    TrunkLean "trunk_lean" "deg" EachStep "Whole trunk lean" "forward";
+    TrunkLean "trunk_lean" "deg" EachStep "Whole back, lean" "forward";
     BackLow "back_low" "deg" EachStep "Lower back" "leaning forward";
     BackMid "back_mid" "deg" EachStep "Middle back" "leaning forward";
     BackTop "back_top" "deg" EachStep "Upper back" "leaning forward";
-    HeadPitch "head_pitch" "deg" EachStep "Neck and head" "forward";
+    HeadPitch "head_pitch" "deg" EachStep "Head nod" "forward";
     ChestTurn "chest_turn" "deg" Mirrored "Chest turn" "left";
-    PelvisTurn "pelvis_turn" "deg" Mirrored "Pelvis turn" "left";
-    ShoulderSwing "shoulder_swing" "deg" EachLimb "Upper arm swing" "forward";
-    ShoulderOut "shoulder_out" "deg" EachLimb "Upper arm to the side" "outward";
-    ElbowBend "elbow_bend" "deg" EachLimb "Elbow bend" "more bent";
+    PelvisTurn "pelvis_turn" "deg" Mirrored "Hip turn" "left";
+    ShoulderSwing "shoulder_swing" "deg" EachLimb "Arm swing" "forward";
+    ShoulderOut "shoulder_out" "deg" EachLimb "Arm, away from the body" "outward";
+    ElbowBend "elbow_bend" "deg" EachLimb "Elbow" "more bent";
     FootForward "foot_forward" "cm" EachLimb "Swinging foot, forward" "forward of the hip";
     FootHeight "foot_height" "cm" EachLimb "Swinging foot, height" "up";
-    FootPitch "foot_pitch" "deg" EachLimb "Swinging foot, pitch" "toes up";
+    FootPitch "foot_pitch" "deg" EachLimb "Swinging foot, tilt" "toes up";
 }
 const CHANNELS: usize = Channel::ALL.len();
 
@@ -127,11 +134,20 @@ pub enum Number {
     StepRate,
     LandingAhead,
     StepWidth,
+    /// How far the body leans into a turn, and how quickly it can turn.
+    TurnLean,
+    TurnRate,
 }
 
 impl Number {
-    pub const ALL: [Number; 4] =
-        [Number::ContactTime, Number::StepRate, Number::LandingAhead, Number::StepWidth];
+    pub const ALL: [Number; 6] = [
+        Number::ContactTime,
+        Number::StepRate,
+        Number::LandingAhead,
+        Number::StepWidth,
+        Number::TurnLean,
+        Number::TurnRate,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -139,6 +155,8 @@ impl Number {
             Number::StepRate => "step_rate",
             Number::LandingAhead => "landing_ahead",
             Number::StepWidth => "step_width",
+            Number::TurnLean => "turn_lean",
+            Number::TurnRate => "turn_rate",
         }
     }
 
@@ -147,6 +165,7 @@ impl Number {
             Number::ContactTime => "s",
             Number::StepRate => "steps/s",
             Number::LandingAhead | Number::StepWidth => "cm",
+            Number::TurnLean | Number::TurnRate => "%",
         }
     }
 
@@ -156,6 +175,8 @@ impl Number {
             Number::ContactTime => 0.2,
             Number::StepRate => 1.5,
             Number::LandingAhead | Number::StepWidth => 40.0,
+            Number::TurnLean => 100.0,
+            Number::TurnRate => 50.0,
         }
     }
 }
@@ -207,11 +228,13 @@ impl RunEdit {
     }
 }
 
-/// All edits: one set per [`Gait`].
+/// All edits: one set per [`Gait`] and one per [`Move`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RunEdits {
-    gaits: [RunEdit; 2],
+    gaits: [RunEdit; Gait::ALL.len()],
+    /// No gait has an edit.
     empty: bool,
+    pub moves: MoveEdits,
 }
 
 impl RunEdits {
@@ -230,8 +253,9 @@ impl RunEdits {
         if self.empty {
             return RunEdit::default();
         }
-        let (j, s) = (Gait::Jog.speed(), Gait::Sprint.speed());
-        RunEdit::blend(&self.gaits[0], &self.gaits[1], ((v - j) / (s - j)).clamp(0.0, 1.0))
+        let slow = if v < Gait::Jog.speed() { 0 } else { 1 };
+        let (a, b) = (Gait::ALL[slow].speed(), Gait::ALL[slow + 1].speed());
+        RunEdit::blend(&self.gaits[slow], &self.gaits[slow + 1], ((v - a) / (b - a)).clamp(0.0, 1.0))
     }
 
     pub fn parse(csv: &str) -> Result<Self, String> {
@@ -250,7 +274,11 @@ impl RunEdits {
                     Err(_) => Err(bad("not a number")),
                 }
             };
-            let gait = f.get(1).and_then(|g| Gait::from_name(g)).ok_or_else(|| bad("unknown gait"))?;
+            if f[0] == "joint" || f.get(1).is_some_and(|m| Move::from_name(m).is_some()) {
+                out.moves.read_line(&f, &value).map_err(|e| if e.starts_with("line ") { e } else { bad(&e) })?;
+                continue;
+            }
+            let gait = f.get(1).and_then(|g| Gait::from_name(g)).ok_or_else(|| bad("unknown motion"))?;
             let edit = &mut out.gaits[gait as usize];
             match (f[0], f.len()) {
                 ("key", 5) => {
@@ -282,15 +310,17 @@ impl RunEdits {
             }
         }
         out.empty = out.gaits.iter().all(RunEdit::is_zero);
+        out.moves.tidy();
         Ok(out)
     }
 
     /// The file's text: always in the same order, zeros left out, so diffs stay small.
     pub fn to_csv(&self) -> String {
         let mut s = String::from(
-            "# Hand edits to the running motion, added on top of what the code produces.\n\
+            "# Hand edits to the motion, added on top of what the code produces.\n\
              # Written by the motion editor (cargo motion-editor), see docs/MOTION_EDITOR.md.\n\
-             # key,gait,channel,phase,offset (deg or cm)   number,gait,name,offset\n",
+             # key,gait,channel,phase,offset (deg or cm)   number,gait or move,name,offset\n\
+             # joint,move,channel,seconds,offset (deg or cm)\n",
         );
         for g in Gait::ALL {
             let e = self.gait(g);
@@ -309,6 +339,7 @@ impl RunEdits {
                 }
             }
         }
+        self.moves.write_lines(&mut s);
         s
     }
 }
@@ -470,7 +501,11 @@ mod tests {
     #[test]
     fn bad_lines_are_refused_with_their_line_number() {
         for bad in [
-            "key,walk,foot_height,0.6,1",
+            "key,crawl,foot_height,0.6,1",
+            "joint,front-flip,l_knee,0.52,1",
+            "joint,front-flip,nose,0.5,1",
+            "joint,stop,l_knee,0.5,1",
+            "number,stand,push_strength,5",
             "key,jog,nose,0.6,1",
             "key,jog,foot_height,0.61,1",
             "key,jog,foot_height,1.0,1",

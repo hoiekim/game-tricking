@@ -469,6 +469,7 @@ impl ParkourWorld {
         let mut pose = BonePose { pelvis, rot };
         if let Some(moment) = self.foot_lock.run_moment() {
             crate::motion_edits::apply_to_pose(&self.foot_lock.edit, moment, &mut pose);
+            self.edit_run_pose(moment.weight, &mut pose);
         }
         if matches!(self.fall.phase, FallPhase::Bracing | FallPhase::Limp) && p.y < 3.0 + self.fall.floor {
             let floor = self.fall.floor - SKIN_GIVE;

@@ -13,6 +13,7 @@ pub mod hud;
 pub mod inversion_camera;
 pub mod mocap_reference;
 pub mod motion_edits;
+pub mod move_edits;
 pub mod physics;
 pub mod posture;
 pub mod push_off;

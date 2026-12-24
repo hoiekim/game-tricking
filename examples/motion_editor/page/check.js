@@ -58,7 +58,7 @@ async function startCheck() {
 function openCheck(open) {
   $('check').hidden = !open;
   $('editor').hidden = open;
-  $('gaits').hidden = open;
+  $('motion-title').hidden = open;
   $('back').hidden = !open;
   $('show-check').hidden = open;
   if (!open) return refresh();

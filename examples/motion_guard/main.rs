@@ -29,16 +29,16 @@ mod compare;
 #[path = "../motion_editor/cycle.rs"]
 mod cycle;
 mod draw;
-mod game;
-mod list;
-mod measure;
+pub mod game;
+pub mod list;
+pub mod measure;
 mod page;
 mod player_view;
 #[allow(dead_code)]
 #[path = "../motion_editor/recording.rs"]
 mod recording;
-mod scenario;
-mod track;
+pub mod scenario;
+pub mod track;
 mod video;
 
 use compare::Baseline;
@@ -128,7 +128,7 @@ fn cores() -> usize {
 }
 
 /// The requirements in the order of the list, each with its scene.
-fn scenes(ids: &[String]) -> Result<Vec<(Requirement, &'static Scenario)>, String> {
+pub fn scenes(ids: &[String]) -> Result<Vec<(Requirement, &'static Scenario)>, String> {
     let path = Path::new(REPO).join("motion_guard/requirements.md");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let all = list::parse(&text)?;

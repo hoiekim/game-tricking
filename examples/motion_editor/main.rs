@@ -1,5 +1,5 @@
-//! The motion editor: a local web page that shows the game's jog and sprint beside recorded
-//! runners, and edits them. Start it with `cargo motion-editor` (see `docs/MOTION_EDITOR.md`).
+//! The motion editor: a local web page that shows the game's motions, the jog and the sprint beside
+//! recorded runners, and edits them. Start it with `cargo motion-editor` (see `docs/MOTION_EDITOR.md`).
 //!
 //! The page asks this program to run the game's own simulation with the edits on screen, so what
 //! it draws is what the game will show. Saving writes `assets/motion/run_edits.csv` in this
@@ -13,6 +13,7 @@ mod cycle;
 #[allow(dead_code)]
 #[path = "../motion_guard/main.rs"]
 mod guard;
+mod play;
 mod recording;
 
 use std::fmt::Write as _;
@@ -117,7 +118,7 @@ impl Editor {
     }
 
     fn recording_json(&self, gait: Gait) -> String {
-        let r = Recording::of(gait);
+        let Some(r) = Recording::find(gait) else { return "{\"cycle\":null,\"none\":true}".into() };
         let (cycle, error) = match r.load(&self.repo) {
             Ok(c) => (c.map_or("null".into(), |c| c.to_json()), String::new()),
             Err(e) => ("null".into(), e),
@@ -150,11 +151,13 @@ impl Editor {
             format!("{{\"name\":\"{}\",\"base\":{},\"recording\":{}}}", g.name(), base.to_json(), self.recording_json(*g))
         });
         Ok(format!(
-            "{{\"slots\":{SLOTS},\"limit\":{CURVE_LIMIT},\"file\":\"{EDITS_FILE}\",\"joints\":[{}],\"channels\":[{}],\"numbers\":[{}],\"gaits\":[{}],\"saved\":{}}}",
+            "{{\"slots\":{SLOTS},\"limit\":{CURVE_LIMIT},\"file\":\"{EDITS_FILE}\",\"joints\":[{}],\"channels\":[{}],\"numbers\":[{}],\"gaits\":[{}],{},\"list\":[{}],\"saved\":{}}}",
             list(JOINTS.iter().map(|j| format!("\"{j}\"")).collect()),
             list(channels.collect()),
             list(numbers.collect()),
             list(gaits.collect()),
+            play::moves_json(),
+            play::list_json()?,
             self.saved()?
         ))
     }
@@ -181,7 +184,7 @@ impl Editor {
     }
 
     fn add_recording(&self, gait: Gait, bvh: &str) -> Reply {
-        let r = Recording::of(gait);
+        let Some(r) = Recording::find(gait) else { return refuse("400 Bad Request", "Nothing to compare it with.") };
         if let Err(e) = r.read(bvh) {
             return refuse("400 Bad Request", &e);
         }
@@ -234,6 +237,7 @@ impl Editor {
         match (r.method.as_str(), path, gait) {
             ("GET", "/", _) => self.page_file("index.html", "text/html; charset=utf-8"),
             ("GET", "/editor.js", _) => self.page_file("editor.js", "text/javascript; charset=utf-8"),
+            ("GET", "/play.js", _) => self.page_file("play.js", "text/javascript; charset=utf-8"),
             ("GET", "/check.js", _) => self.page_file("check.js", "text/javascript; charset=utf-8"),
             ("GET", "/style.css", _) => self.page_file("style.css", "text/css; charset=utf-8"),
             ("GET", "/api/setup", _) => self.setup().map_or_else(|e| refuse("500 Internal Server Error", &e), json),
@@ -241,6 +245,11 @@ impl Editor {
             ("POST", "/api/preview", Some(g)) => {
                 let cycle = body().map_err(String::from).and_then(RunEdits::parse).and_then(|e| Cycle::of_game(g, &e));
                 cycle.map_or_else(|e| refuse("400 Bad Request", &e), |c| json(c.to_json()))
+            }
+            ("POST", "/api/play", _) => {
+                let scene = query.strip_prefix("scene=").unwrap_or_default();
+                let played = body().map_err(String::from).and_then(RunEdits::parse).and_then(|e| play::play_json(scene, &e));
+                played.map_or_else(|e| refuse("400 Bad Request", &e), json)
             }
             ("POST", "/api/save", _) => {
                 body().map_or_else(|e| refuse("400 Bad Request", e), |t| self.save(t, &r.started_from))

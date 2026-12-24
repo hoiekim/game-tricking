@@ -5,6 +5,7 @@
 use bevy::math::{Quat, Vec3};
 use game_tricking::demo_scripts::DemoSequence;
 use game_tricking::motion_edits::RunEdits;
+use game_tricking::move_edits::MoveMoment;
 use game_tricking::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
 use game_tricking::tricks::{RecognizedTrick, TrickDetector};
 use rapier3d::prelude::{Rotation, Vector};
@@ -131,6 +132,8 @@ pub struct Live {
     pub facing: f32,
     /// Speed of the fastest body part (m/s).
     pub fastest_part: f32,
+    /// The jump, trick or other single move under way, for the motion editor.
+    pub moment: Option<MoveMoment>,
 }
 
 pub struct Played {
@@ -724,6 +727,7 @@ impl Scenario {
                     telemetry: now.clone(),
                     facing: world.facing_yaw,
                     fastest_part: world.rig.bodies.iter().map(fastest).fold(0.0, f32::max),
+                    moment: world.move_clock.now,
                 });
             }
             before = now;

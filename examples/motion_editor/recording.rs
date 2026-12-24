@@ -64,8 +64,13 @@ pub const RECORDINGS: [Recording; 2] = [
 ];
 
 impl Recording {
+    /// The recording of this gait. (There is none of the walk.)
+    pub fn find(gait: Gait) -> Option<&'static Recording> {
+        RECORDINGS.iter().find(|r| r.gait == gait)
+    }
+
     pub fn of(gait: Gait) -> &'static Recording {
-        RECORDINGS.iter().find(|r| r.gait == gait).expect("a recording per gait")
+        Self::find(gait).expect("a recording of this gait")
     }
 
     pub fn path(&self, repo: &Path) -> PathBuf {

@@ -342,9 +342,12 @@ pub fn judge(scene: &Scenario, req: &Requirement, played: &Played, values: &Valu
         if breaks {
             let before = then.is_some_and(|(v, _)| !limit.unwrap().holds(v));
             let line = broken(key, name, now, &limit.unwrap().text());
-            if before && !changed {
+            if before {
                 known = true;
-                later.push(format!("{line}, as before"));
+                later.push(match then {
+                    Some((v, _)) if changed => format!("{line}, {} before", words(key, v)),
+                    _ => format!("{line}, as before"),
+                });
             } else {
                 broke = true;
                 reasons.push(line);

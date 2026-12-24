@@ -1,6 +1,8 @@
 'use strict';
-// The page of the motion editor. It draws cycles that the local program measured in the game's
-// own simulation, turns drags into offsets, and asks for a new run after every change.
+// The page of the motion editor. It draws what the local program measured in the game's own
+// simulation, turns drags into offsets, and asks for a new run after every change. This file holds
+// what all motions share, and the ones that repeat with every stride. Those that happen once are
+// in play.js, and the check for regressions is in check.js.
 
 const $ = (id) => document.getElementById(id);
 const COLORS = {
@@ -16,11 +18,20 @@ const GRIPS = {
 const NUMBER_LABELS = {
   contact_time: 'Time each foot stays down', step_rate: 'Steps per second', landing_ahead: 'Landing spot, ahead of the hip',
   step_width: 'Distance between the feet, sideways',
+  turn_lean: 'Lean into the turn', turn_rate: 'How quickly it turns',
 };
+const TURNING = ['turn_lean', 'turn_rate'];
+// Headings over the curves.
+const PARTS = [
+  ['Hips and back', /^(hip|hips|trunk|back|chest|pelvis|bend|side|twist)_?/], ['Head', /^(head|nod|look)/],
+  ['Arms', /^(shoulder|elbow|[lr]_(arm|elbow))/], ['Legs', /^(foot|[lr]_(thigh|knee))/],
+];
 
 let setup, J, SLOTS;
-let gait;                       // name of the run on screen
-const gaits = {};               // per run: base, recording, edits, result, resultEdits
+let motion;                     // what is on screen, from the program's list
+let gait;                       // name of the gait on screen, if it is one
+const gaits = {};               // per gait: base, recording, edits, result, resultEdits
+const sets = {};                // everything with edits: the gaits and the single moves
 let version = '', savedText = '';
 let channel = 'foot_height';
 let playing = true, speed = 1, clock = 0;       // clock: seconds since both figures' left landing
@@ -35,13 +46,18 @@ const emptyEdits = () => ({
   curves: Object.fromEntries(setup.channels.map((c) => [c.name, new Array(slotsOf(c)).fill(0)])),
   numbers: Object.fromEntries(setup.numbers.map((n) => [n.name, 0])),
 });
+const emptyMove = (m) => ({
+  curves: Object.fromEntries(m.joints.map((j) => [j, new Array(m.slots).fill(0)])),
+  numbers: Object.fromEntries(m.efforts.map((e) => [e, 0])),
+});
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 function readEdits(text) {
-  const all = Object.fromEntries(setup.gaits.map((g) => [g.name, emptyEdits()]));
+  const all = Object.fromEntries([...setup.gaits.map((g) => [g.name, emptyEdits()]), ...setup.moves.map((m) => [m.name, emptyMove(m)])]);
   for (const line of text.split('\n')) {
     const f = line.trim().split(',');
     if (f[0] === 'key') all[f[1]].curves[f[2]][Math.round(f[3] * SLOTS)] = +f[4];
+    if (f[0] === 'joint') all[f[1]].curves[f[2]][Math.round(f[3] / setup.step)] = +f[4];
     if (f[0] === 'number') all[f[1]].numbers[f[2]] = +f[3];
   }
   return all;
@@ -56,11 +72,16 @@ function writeEdits(all = currentEdits()) {
       e.curves[c.name].forEach((v, i) => { if (v) out.push(`key,${g.name},${c.name},${(i / SLOTS).toFixed(2)},${v}`); });
     }
   }
+  for (const m of setup.moves) {
+    const e = all[m.name];
+    for (const n of m.efforts) if (e.numbers[n]) out.push(`number,${m.name},${n},${e.numbers[n]}`);
+    for (const j of m.joints) e.curves[j].forEach((v, i) => { if (v) out.push(`joint,${m.name},${j},${(i * setup.step).toFixed(2)},${v}`); });
+  }
   return out.join('\n') + '\n';
 }
 
 const unsaved = () => writeEdits(currentEdits()) !== writeEdits(readEdits(savedText));
-const currentEdits = () => Object.fromEntries(Object.entries(gaits).map(([k, g]) => [k, g.edits]));
+const currentEdits = () => Object.fromEntries(Object.entries(sets).map(([k, g]) => [k, g.edits]));
 const snapshot = () => JSON.stringify(currentEdits());
 
 function remember(before) {
@@ -74,7 +95,7 @@ function restore(from, to) {
   if (!from.length) return;
   to.push(snapshot());
   const all = JSON.parse(from.pop());
-  for (const k in all) gaits[k].edits = all[k];
+  for (const k in all) sets[k].edits = all[k];
   changed(true);
 }
 
@@ -189,6 +210,7 @@ async function call(path, body, headers = {}) {
 
 let running = false;
 async function preview() {
+  if (!motion.cycle) return previewPlay();
   if (running) return;
   running = true;
   try {
@@ -241,7 +263,7 @@ async function load(force) {
   const before = snapshot();
   adopt(s);
   const all = readEdits(s.text);
-  for (const k in all) gaits[k].edits = all[k];
+  for (const k in all) sets[k].edits = all[k];
   remember(before);
   notice('');
   changed(true);
@@ -351,6 +373,7 @@ function drawFloor(ctx, x0, x1, metres) {
 let gripsAt = [], grabbed = null, hovered = null;
 
 function drawStage() {
+  if (!motion.cycle) return drawPlay();
   const [ctx, w, h] = fit($('stage'));
   const g = gaits[gait], ours = g.result, rec = g.recording.cycle;
   layout.floor = h - 34;
@@ -397,6 +420,7 @@ function drawStage() {
 }
 
 let hintUntil = 0;
+const defaultHint = () => (motion.cycle ? DEFAULT_HINT : playHint());
 const DEFAULT_HINT = 'Drag a joint of our character to edit it at this moment, on both sides alike. Drag beside it to turn the view.';
 
 function gripUnder(e) {
@@ -406,6 +430,7 @@ function gripUnder(e) {
 }
 
 function startStage(e) {
+  if (!motion.cycle) return startPlayStage(e);
   const q = gripUnder(e);
   $('stage').setPointerCapture(e.pointerId);
   if (!q) { grabbed = { turn: true, x: e.clientX, y: e.clientY, yaw, pitch }; return; }
@@ -432,12 +457,13 @@ function startStage(e) {
 }
 
 function moveStage(e) {
+  if (grabbed && !motion.cycle) return movePlayStage(e);
   if (!grabbed) {
     const q = gripUnder(e);
     if ((q && q.name) !== (hovered && hovered.name)) { hovered = q; draw(); }
     $('stage').style.cursor = q ? 'grab' : 'default';
-    if (q) $('hint').textContent = `Drag to change: ${GRIPS[q.name.replace(/^[lr]_/, '')].map((c) => channelOf(c).label.toLowerCase()).join('; ')}`;
-    else if (performance.now() > hintUntil) $('hint').textContent = DEFAULT_HINT;
+    if (q) $('hint').textContent = `Drag to change: ${gripChannels(q).map((c) => partOf(c).label.toLowerCase()).join('; ')}`;
+    else if (performance.now() > hintUntil) $('hint').textContent = defaultHint();
     return;
   }
   const dx = e.clientX - grabbed.x, dy = e.clientY - grabbed.y;
@@ -472,8 +498,13 @@ function moveStage(e) {
 }
 
 function endStage() {
-  if (grabbed && !grabbed.turn) { remember(grabbed.before); refresh(); }
+  const done = grabbed;
   grabbed = null;
+  if (done && !done.turn) {
+    remember(done.before);
+    refresh();
+    if (!motion.cycle) reach(done);
+  }
   draw();
 }
 
@@ -492,6 +523,7 @@ function nowCurve(g, c) {
 }
 
 function drawPlot() {
+  if (!motion.cycle) return drawPlayPlot();
   const g = gaits[gait], c = channelOf(channel), [ctx, w, h] = fit($('plot'));
   const base = curve(g.base, c), now = nowCurve(g, c);
   const rec = g.recording.cycle ? curve(g.recording.cycle, c, recScale(g)) : null;
@@ -574,6 +606,7 @@ function plotSlot(e) {
 }
 
 function startPlot(e) {
+  if (!motion.cycle) return startPlayPlot(e);
   const slot = plotSlot(e);
   if (slot === null) return;
   $('plot').setPointerCapture(e.pointerId);
@@ -588,6 +621,7 @@ function startPlot(e) {
 }
 
 function movePlot(e) {
+  if (!motion.cycle) return movePlayPlot(e);
   if (!bending) {
     const s = plotSlot(e);
     if (s !== hoverSlot) { hoverSlot = s; draw(); }
@@ -599,9 +633,11 @@ function movePlot(e) {
 }
 
 function endPlot() {
-  if (bending) remember(bending.before);
+  const done = bending;
   bending = null;
+  if (done) remember(done.before);
   refresh();
+  if (done && !motion.cycle) reach(done);
 }
 
 function copyRecording() {
@@ -693,6 +729,7 @@ function showDiff({ diff, kept_files: kept }) {
   const lines = diff.split('\n').filter((l) => /^[+-](?![+-])/.test(l));
   const scenes = [...new Set(kept.map((f) => f.replace(/^.*\/|\.\w+$/g, '')))];
   const approved = scenes.length ? [`\nAlso commit motion_guard/baseline/, the versions kept for: ${scenes.join(', ')}`] : [];
+  $('diff-title').textContent = lines.length ? `Not committed yet: ${lines.length} line${lines.length > 1 ? 's' : ''}` : 'Not committed yet';
   box.replaceChildren(...(lines.length ? lines.map((l) => {
     const s = document.createElement('span');
     s.className = l[0] === '+' ? 'add' : 'del';
@@ -701,31 +738,52 @@ function showDiff({ diff, kept_files: kept }) {
   }) : [`Nothing: ${setup.file} is as last committed.`]), ...approved);
 }
 
+/** The sliders for this motion: [set, number, its words]. */
+function slidersHere() {
+  if (motion.gait) return setup.numbers.filter((n) => TURNING.includes(n.name) === !motion.cycle).map((n) => [motion.gait, n, NUMBER_LABELS[n.name]]);
+  return motion.moves.flatMap((m) => moveOf(m).efforts.map((e) => { const n = setup.efforts.find((x) => x.name === e); return [m, n, n.label]; }));
+}
+
+let slidersFor = '';
 function showNumbers() {
-  const box = $('numbers'), g = gaits[gait];
-  if (!box.children.length) {
-    for (const n of setup.numbers) {
+  const box = $('numbers'), sliders = slidersHere();
+  $('numbers-box').hidden = !sliders.length;
+  $('numbers-title').textContent = motion.cycle ? 'Timing and landing' : motion.gait ? 'Taking the turn' : 'Push';
+  if (slidersFor !== motion.id) {
+    slidersFor = motion.id;
+    box.replaceChildren(...sliders.map(([set, n, words]) => {
       const label = document.createElement('label'), out = document.createElement('output'), input = document.createElement('input');
-      Object.assign(input, { type: 'range', min: -n.limit, max: n.limit, step: n.unit === 'cm' ? 0.5 : 0.005, id: `n-${n.name}` });
+      Object.assign(input, { type: 'range', min: -n.limit, max: n.limit, step: { cm: 0.5, '%': 1, 's': 0.005 }[n.unit] || 0.005, id: `n-${n.name}` });
       out.id = `v-${n.name}`;
       let before = null;
-      input.oninput = () => { before ??= snapshot(); gaits[gait].edits.numbers[n.name] = +input.value; changed(); };
+      input.oninput = () => { before ??= snapshot(); sets[set].edits.numbers[n.name] = +input.value; changed(); };
       input.onchange = () => { if (before) remember(before); before = null; refresh(); };
-      label.append(NUMBER_LABELS[n.name], out, input);
-      box.append(label);
-    }
+      label.append(words, out, input);
+      return label;
+    }));
   }
-  for (const n of setup.numbers) {
-    const v = g.edits.numbers[n.name];
+  for (const [set, n] of sliders) {
+    const v = sets[set].edits.numbers[n.name], g = gaits[gait];
     $(`n-${n.name}`).value = v;
-    const total = { contact_time: `${g.result.ground_time.toFixed(2)} s`, step_rate: (2 / g.result.cycle_time).toFixed(2) }[n.name];
-    $(`v-${n.name}`).textContent = `${v > 0 ? '+' : ''}${v} ${n.unit}` + (total ? ` (now ${total})` : '');
+    const total = motion.cycle && { contact_time: `${g.result.ground_time.toFixed(2)} s`, step_rate: (2 / g.result.cycle_time).toFixed(2) }[n.name];
+    $(`v-${n.name}`).textContent = `${v > 0 ? '+' : ''}${v}${n.unit === '%' ? '%' : ` ${n.unit}`}` + (total ? ` (now ${total})` : '');
   }
+}
+
+/** The list of curves under headings, `item` making each button. */
+function underHeadings(list, item) {
+  return PARTS.flatMap(([title, those]) => {
+    const here = list.filter((c) => those.test(c.name));
+    if (!here.length) return [];
+    const h = document.createElement('h3');
+    h.textContent = title;
+    return [h, ...here.map(item)];
+  });
 }
 
 function showChannels() {
   const g = gaits[gait];
-  $('channels').replaceChildren(...setup.channels.map((c) => {
+  $('channels').replaceChildren(...underHeadings(setup.channels, (c) => {
     const b = document.createElement('button'), name = document.createElement('span'), gap = document.createElement('span');
     b.setAttribute('role', 'option');
     b.setAttribute('aria-selected', c.name === channel);
@@ -751,6 +809,7 @@ function showMissing() {
   const r = gaits[gait].recording, box = $('missing');
   box.hidden = !!r.cycle;
   if (r.cycle) return;
+  if (r.none) { box.textContent = 'There is no recording of a walk here to compare with.'; return; }
   const why = document.createElement('div'), list = document.createElement('ol'), pick = document.createElement('input');
   why.textContent = r.error ? `Can't read ${r.file}: ${r.error}` : "This recording isn't in the repository, because its licence doesn't allow that. To compare with it:";
   const link = document.createElement('a');
@@ -773,6 +832,7 @@ function showMissing() {
 }
 
 function showViews() {
+  if (!motion.cycle) return showPlayViews();
   for (const b of $('views').children) b.setAttribute('aria-pressed', Math.abs(yaw - VIEWS[b.dataset.view]) < 0.01 && pitch === 0);
 }
 
@@ -780,6 +840,13 @@ function select(name) { channel = name; hoverSlot = null; }
 
 function draw() {
   if (!setup || $('editor').hidden) return;
+  if (!motion.cycle) {
+    const t = Math.max(0, clock);
+    $('scrub').value = t / lengthOf();
+    $('moment').textContent = `${t.toFixed(2)} s of ${lengthOf().toFixed(1)} s`;
+    drawStage();
+    return drawPlot();
+  }
   const g = gaits[gait], p = wrap(clock / g.result.cycle_time);
   $('scrub').value = p;
   $('moment').textContent = `${Math.round(p * 100)}% of the stride, ${(p * g.result.cycle_time).toFixed(2)} s`;
@@ -788,21 +855,30 @@ function draw() {
 }
 
 function refresh() {
-  const g = gaits[gait], dirty = unsaved();
-  for (const b of $('gaits').children) b.setAttribute('aria-pressed', b.dataset.gait === gait);
+  const g = motion.cycle ? gaits[gait] : plays[motion.id], dirty = unsaved();
+  showMotions();
   for (const b of $('speeds').children) b.setAttribute('aria-pressed', +b.dataset.speed === speed);
   $('save').disabled = !dirty;
   $('undo').disabled = !undo.length;
   $('redo').disabled = !redo.length;
-  $('state').textContent = g.failed ? `The game can't run this: ${g.failed}` : dirty ? 'Unsaved edits' : 'Saved';
+  $('state').textContent = g && g.failed ? `The game can't run this: ${g.failed}` : dirty ? 'Unsaved edits' : 'Saved';
   $('spread-value').textContent = $('spread').value;
-  $('credit').textContent = g.recording.cycle ? `Recording: ${g.recording.credit}. Shown at our character's leg length.` : '';
+  $('alike-box').hidden = $('all-stats').hidden = motion.cycle;
+  $('copy').hidden = true;
+  $('about').textContent = motion.note;
+  $('about').hidden = !motion.note;
+  $('stats-title').textContent = motion.cycle ? 'Against the recording' : 'Without and with edits';
+  $('credit').textContent = motion.cycle && g.recording.cycle ? `Recording: ${g.recording.credit}. Shown at our character's leg length.` : '';
   showViews();
-  showMissing();
-  showChannels();
   showNumbers();
-  showStats();
-  showEdits();
+  if (motion.cycle) {
+    $('curves').hidden = false;
+    $('key-rec').hidden = !g.recording.cycle;
+    showMissing();
+    showChannels();
+    showStats();
+    showEdits();
+  } else showPlay();
   showCheckState();
   draw();
 }
@@ -817,43 +893,69 @@ function setPlaying(on) {
   if (on === playing) return;
   // Continue from the moment on screen.
   playing = on;
-  clock = wrap(clock / gaits[gait].result.cycle_time) * gaits[gait].result.cycle_time;
+  if (motion.cycle) clock = wrap(clock / gaits[gait].result.cycle_time) * gaits[gait].result.cycle_time;
   $('play').textContent = on ? 'Pause' : 'Play';
 }
 
-function setGait(name) {
-  const p = gait ? wrap(clock / gaits[gait].result.cycle_time) : 0;
-  gait = name;
-  clock = p * gaits[name].result.cycle_time;
-  refresh();
+function setMotion(id) {
+  const next = setup.list.find((m) => m.id === id) || setup.list.find((m) => m.cycle);
+  const p = motion && motion.cycle ? wrap(clock / gaits[gait].result.cycle_time) : 0;
+  motion = next;
+  [hovered, grabbed, bending, hoverSlot] = [null, null, null, null];
+  history.replaceState(null, '', `#${motion.id}`);
+  $('hint').textContent = defaultHint();
+  if (motion.cycle) {
+    gait = motion.gait;
+    if (!setup.channels.some((c) => c.name === channel)) channel = 'foot_height';
+    clock = p * gaits[gait].result.cycle_time;
+    refresh();
+  } else openPlay();
+  preview();
+}
+
+/** Every motion of the game, in the order and the groups of the motion guard's list. */
+function showMotions() {
+  const used = (name) => { const e = sets[name].edits; return [...Object.values(e.curves).flat(), ...Object.values(e.numbers)].some(Boolean); };
+  const turned = (g) => TURNING.some((n) => gaits[g].edits.numbers[n]);
+  const items = [];
+  let group = '';
+  for (const m of setup.list) {
+    if (m.group !== group) items.push(Object.assign(document.createElement('h3'), { textContent: group = m.group }));
+    const b = document.createElement('button'), name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = m.title;
+    b.append(name);
+    if (!m.gait && !m.moves.length) b.append(Object.assign(document.createElement('small'), { textContent: 'watch' }));
+    b.className = (m.cycle ? used(m.gait) : m.gait ? turned(m.gait) : m.moves.some(used)) ? 'edited' : '';
+    b.setAttribute('aria-current', m === motion);
+    b.onclick = () => setMotion(m.id);
+    items.push(b);
+  }
+  const at = $('motions').scrollTop;
+  $('motions').replaceChildren(...items);
+  $('motions').scrollTop = at;
+  $('motion-title').textContent = motion.title;
 }
 
 let last = 0;
 function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (playing && setup) { clock += dt * speed; draw(); }
+  if (playing && motion && (motion.cycle || playNow())) { clock += dt * speed; draw(); }
   requestAnimationFrame(tick);
 }
 
 function wire() {
-  $('gaits').replaceChildren(...setup.gaits.map((g) => {
-    const b = document.createElement('button');
-    b.dataset.gait = g.name;
-    b.textContent = g.name[0].toUpperCase() + g.name.slice(1);
-    b.onclick = () => setGait(g.name);
-    return b;
-  }));
   $('play').onclick = () => { setPlaying(!playing); draw(); };
   for (const b of $('speeds').children) b.onclick = () => { speed = +b.dataset.speed; refresh(); };
-  for (const b of $('views').children) b.onclick = () => { yaw = VIEWS[b.dataset.view]; pitch = 0; refresh(); };
-  $('scrub').oninput = () => { const p = +$('scrub').value; setPlaying(false); clock = Math.min(p, 0.9999) * gaits[gait].result.cycle_time; draw(); };
+  for (const b of $('views').children) b.onclick = () => { if (motion.cycle) { yaw = VIEWS[b.dataset.view]; pitch = 0; } else lookFrom(b.dataset.view); refresh(); };
+  $('scrub').oninput = () => { const p = +$('scrub').value; setPlaying(false); if (!motion.cycle) { clock = p * lengthOf(); return draw(); } clock = Math.min(p, 0.9999) * gaits[gait].result.cycle_time; draw(); };
   $('spread').oninput = () => { $('spread-value').textContent = $('spread').value; };
   $('save').onclick = save;
   $('undo').onclick = () => restore(undo, redo);
   $('redo').onclick = () => restore(redo, undo);
   $('copy').onclick = copyRecording;
-  $('clear-channel').onclick = () => { const before = snapshot(); gaits[gait].edits.curves[channel].fill(0); remember(before); changed(true); };
+  $('clear-channel').onclick = () => { if (!motion.cycle) return clearPlayChannel(); const before = snapshot(); gaits[gait].edits.curves[channel].fill(0); remember(before); changed(true); };
   const stage = $('stage'), plot = $('plot');
   stage.onpointerdown = startStage; stage.onpointermove = moveStage; stage.onpointerup = stage.onpointercancel = endStage;
   stage.onpointerleave = () => { if (hovered && !grabbed) { hovered = null; draw(); } };
@@ -868,10 +970,11 @@ function wire() {
     if (e.target.matches('#approve input') || (!cmd && $('editor').hidden)) return;
     if (cmd && key === 's') { e.preventDefault(); if (unsaved()) save(); }
     else if (cmd && key === 'z') { e.preventDefault(); if (e.shiftKey) restore(redo, undo); else restore(undo, redo); }
-    else if (key === ' ' && !/BUTTON|INPUT/.test(e.target.tagName)) { e.preventDefault(); $('play').click(); }
+    else if (key === ' ' && !/BUTTON|INPUT|SUMMARY/.test(e.target.tagName)) { e.preventDefault(); $('play').click(); }
     else if ((key === 'arrowleft' || key === 'arrowright') && e.target.tagName !== 'INPUT') {
       e.preventDefault();
       setPlaying(false);
+      if (!motion.cycle) return stepPlay(key === 'arrowright' ? 1 : -1);
       const T = gaits[gait].result.cycle_time, s = Math.round(wrap(clock / T) * SLOTS) + (key === 'arrowright' ? 1 : -1);
       clock = wrap(s / SLOTS) * T;
       draw();
@@ -887,15 +990,14 @@ function wire() {
     J = Object.fromEntries(s.joints.map((n, i) => [n, i]));
     const all = readEdits(s.saved.text);
     for (const g of s.gaits) {
-      gaits[g.name] = { base: g.base, recording: g.recording, edits: all[g.name], result: g.base, resultEdits: emptyEdits(), tried: JSON.stringify(emptyEdits()), failed: '' };
+      gaits[g.name] = sets[g.name] = { base: g.base, recording: g.recording, edits: all[g.name], result: g.base, resultEdits: emptyEdits(), tried: JSON.stringify(emptyEdits()), failed: '' };
     }
+    for (const m of s.moves) sets[m.name] = { edits: all[m.name] };
     adopt(s.saved);
     wire();
-    $('hint').textContent = DEFAULT_HINT;
     $('editor').hidden = false;
     wireCheck();
-    setGait('sprint');
-    preview();
+    setMotion(location.hash.slice(1) || 'sprint');
     requestAnimationFrame(tick);
   } catch (e) {
     $('state').textContent = '';

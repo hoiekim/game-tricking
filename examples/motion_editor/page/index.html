@@ -10,7 +10,7 @@
 <body>
 <header>
   <h1>Motion editor</h1>
-  <div class="group" id="gaits" role="tablist" aria-label="Run to edit"></div>
+  <h2 id="motion-title"></h2>
   <button id="back" hidden>Back to editing</button>
   <div class="grow"></div>
   <span id="state" role="status">Loading</span>
@@ -21,6 +21,7 @@
 </header>
 <div id="notice" hidden></div>
 <main id="editor" hidden>
+  <nav id="motions" aria-label="Motions"></nav>
   <section id="stage-box">
     <canvas id="stage"></canvas>
     <div id="missing" hidden></div>
@@ -39,15 +40,17 @@
       </div>
     </div>
     <p id="hint"></p>
+    <p id="about" hidden></p>
   </section>
   <section id="curves">
     <div id="channels" role="listbox" aria-label="What to edit"></div>
     <div id="plot-box">
       <div id="plot-head">
         <h2 id="plot-title"></h2>
-        <span class="key rec">Recorded</span><span class="key base">Without edits</span><span class="key now">With edits</span>
+        <span class="key rec" id="key-rec">Recorded</span><span class="key base">Without edits</span><span class="key now">With edits</span>
         <div class="grow"></div>
-        <label>Neighbours that follow <input id="spread" type="range" min="0" max="5" step="1" value="2"><output id="spread-value"></output></label>
+        <label id="alike-box" hidden><input id="alike" type="checkbox"> Left and right alike</label>
+        <label>Points beside it that follow <input id="spread" type="range" min="0" max="5" step="1" value="2"><output id="spread-value"></output></label>
         <button id="copy"></button>
         <button id="clear-channel">Clear this curve</button>
       </div>
@@ -56,22 +59,23 @@
     </div>
   </section>
   <aside>
-    <section>
-      <h2>Timing and landing</h2>
+    <section id="numbers-box">
+      <h2 id="numbers-title"></h2>
       <div id="numbers"></div>
     </section>
     <section>
-      <h2>Against the recording</h2>
-      <table id="stats"></table>
-    </section>
-    <section>
-      <h2>Your edits</h2>
+      <h2>Your edits here</h2>
       <div id="edits"></div>
     </section>
-    <section>
-      <h2>Not committed yet</h2>
+    <details open>
+      <summary id="stats-title"></summary>
+      <table id="stats"></table>
+      <details id="all-stats" hidden></details>
+    </details>
+    <details>
+      <summary id="diff-title">Not committed yet</summary>
       <pre id="diff"></pre>
-    </section>
+    </details>
     <p id="credit"></p>
   </aside>
 </main>
@@ -96,6 +100,7 @@
   <p id="check-credit" class="small"></p>
 </div>
 <script src="/editor.js"></script>
+<script src="/play.js"></script>
 <script src="/check.js"></script>
 </body>
 </html>
