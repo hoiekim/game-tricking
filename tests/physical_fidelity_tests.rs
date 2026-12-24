@@ -560,7 +560,8 @@ fn fidelity_f4_inertia_conservation_accelerates_existing_spin_only() {
             if t >= 0.60 && t <= 0.90 && !telem.feet_grounded {
                 peak_w_tuck_window = peak_w_tuck_window.max(telem.pitch_flip_rate.abs());
             }
-            if t >= 1.03 && t <= 1.10 && !telem.feet_grounded {
+            // (Instinct holds a tuck let go too early a little longer.)
+            if t >= 1.03 && !telem.feet_grounded {
                 w_after_open = telem.pitch_flip_rate.abs();
             }
         }

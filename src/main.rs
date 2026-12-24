@@ -496,6 +496,7 @@ fn simulation_and_input_system(
         raw
     };
 
+    sim.world.experience = sim.detector.experience;
     let telem = sim.world.step(sim_dt, input);
     sim.detector.update(real_dt, sim_dt, &telem, &input);
 
@@ -674,6 +675,11 @@ fn camera_follow_system(
                 // Fixed-height side view that tracks the runner, low enough to see the floor.
                 Vec3::new(p.x - 3.6, 1.05, p.z + 0.2),
                 Vec3::new(p.x, 0.7, p.z),
+            ),
+            // Coming down from a container: from the side, above its edge.
+            CaptureMode::FallVideo if std::env::args().skip_while(|a| a != "--clip").nth(1).as_deref() == Some("14") => (
+                Vec3::new(p.x - 1.0, 2.0, p.z + 4.2),
+                Vec3::new(p.x, (p.y * 0.62 + 0.30).max(0.45), p.z),
             ),
             CaptureMode::FallVideo => (
                 // Fixed-height 3/4 side view, wide enough for the drop and low enough for the floor.
@@ -1125,6 +1131,8 @@ struct FallScene {
     vel: rapier3d::prelude::Vector<f32>,
     spin: rapier3d::prelude::Vector<f32>,
     held: LimbInput,
+    /// Instead of dropping the body: plays these keys from a standstill.
+    script: Option<fn(f32) -> LimbInput>,
 }
 
 fn fall_scenes() -> Vec<FallScene> {
@@ -1135,6 +1143,11 @@ fn fall_scenes() -> Vec<FallScene> {
         vel: Vector::from(vel),
         spin: Vector::from(spin),
         held,
+        script: None,
+    };
+    let play = |z: f32, script: fn(f32) -> LimbInput| FallScene {
+        script: Some(script),
+        ..scene([0.0, 0.94, z], [0.0; 3], [0.0; 3], [0.0; 3], LimbInput::default())
     };
     let tuck = LimbInput { arm_tuck: true, ..Default::default() };
     let run = LimbInput { move_dir: [0.0, 1.0], ..Default::default() };
@@ -1151,7 +1164,35 @@ fn fall_scenes() -> Vec<FallScene> {
         scene([-1.2, 1.6, -1.0], [1.5, 0.0, 0.0], [0.0; 3], [0.0; 3], LimbInput::default()),
         scene([-1.2, 1.6, -1.0], [-1.5, 0.0, 0.0], [0.0; 3], [0.0; 3], LimbInput::default()),
         scene([-1.2, 1.6, -1.0], [0.0, 0.0, 1.5], [0.0; 3], [0.0; 3], LimbInput::default()),
+        // Landings from here on. 7: plain jump, 8 to 10: a backflip opened in time, a corkscrew,
+        // and a backflip opened far too early
+        play(0.0, |t| LimbInput { push_off: (0.3..0.42).contains(&t), ..Default::default() }),
+        play(0.0, |t| backflip(t, 0.70)),
+        play(0.0, |t| DemoSequence::Corkscrew.sample_input(t)),
+        play(0.0, |t| backflip(t, 0.30)),
+        // 11 and 12: tipping over backward and sideways, but not beyond saving
+        scene([0.0, 1.6, 0.0], [0.20, 0.0, 0.0], [0.0, -1.0, 0.9], [0.0; 3], LimbInput::default()),
+        scene([0.0, 1.6, 0.0], [0.0, 0.0, 0.15], [-0.9, -1.0, 0.0], [0.0; 3], LimbInput::default()),
+        // 13: the feet come down far behind the body
+        scene([0.0, 1.15, 0.0], [-0.85, 0.0, 0.0], [0.0, -3.0, -2.2], [0.0; 3], LimbInput::default()),
+        // 14: running off a container
+        FallScene {
+            pos: Vector::new(6.0, 2.44, -3.5),
+            ..play(0.0, |t| LimbInput { move_dir: [if t < 0.85 { -1.0 } else { 0.0 }, 0.0], ..Default::default() })
+        },
     ]
+}
+
+/// Standing backflip with the tuck held for `tuck` seconds.
+fn backflip(t: f32, tuck: f32) -> LimbInput {
+    let t = t - 0.4;
+    if (0.0..0.14).contains(&t) {
+        LimbInput { torso_pitch: -1.0, arm_raise: 1.0, push_off: true, ..Default::default() }
+    } else if (0.14..0.14 + tuck).contains(&t) {
+        LimbInput { torso_pitch: -1.0, arm_tuck: true, ..Default::default() }
+    } else {
+        LimbInput::default()
+    }
 }
 
 /// Automated deterministic screenshot capture driver for `--capture-demo <dir>` and `--capture-scenarios <dir>`.
@@ -1378,17 +1419,21 @@ fn capture_demo_driver_system(
         }
         let (scene, frame) = (&scenes[cap.stage / CLIP], cap.stage % CLIP);
         if frame == 0 {
-            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(0.0, 0.94, 0.0));
+            let start = rapier3d::prelude::Vector::new(0.0, 0.94, 0.0);
+            sim.world = ParkourWorld::new_at(if scene.script.is_some() { scene.pos } else { start });
             for _ in 0..10 {
                 sim.world.step(1.0 / 60.0, scene.held);
             }
-            sim.world.launch_body(scene.pos, scene.rot, scene.vel, scene.spin);
+            if scene.script.is_none() {
+                sim.world.launch_body(scene.pos, scene.rot, scene.vel, scene.spin);
+            }
             sim.detector = TrickDetector::new(55.0);
             sim.active_demo = None;
             cap.sim_elapsed = 0.0;
         }
-        for _ in 0..2 {
-            let mut input = scene.held;
+        for half in 0..2 {
+            let time = (frame as f32 + 0.5 * half as f32) / FPS;
+            let mut input = scene.script.map_or(scene.held, |keys| keys(time));
             // `sim_elapsed` counts the time since get up unlocked.
             input.get_up = cap.sim_elapsed > 0.5;
             if sim.world.fall.get_up_ready {

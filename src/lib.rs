@@ -1,3 +1,4 @@
+pub mod balance;
 pub mod camera_room;
 pub mod character;
 pub mod character_mesh;

@@ -32,14 +32,14 @@ impl DemoSequence {
                 ..Default::default()
             },
             DemoSequence::Corkscrew => {
-                // Phase 1 (0.00..0.44s): Sprint forward to build momentum
-                if t < 0.44 {
+                // Phase 1 (0.00..0.47s): Sprint forward to build momentum
+                if t < 0.474 {
                     LimbInput {
                         move_dir: [0.0, 1.0],
                         ..Default::default()
                     }
                 }
-                // Phase 2 (0.44..0.60s): Push with the kick, the arch and the arms together. The legs
+                // Phase 2 (0.47..0.60s): Push with the kick, the arch and the arms together. The legs
                 // coil first and the limbs are thrown as they extend, which is where the spin comes from.
                 else if t < 0.60 {
                     LimbInput {
@@ -72,15 +72,15 @@ impl DemoSequence {
                 }
             }
             DemoSequence::CartFull => {
-                // Phase 1 (0.00..0.38s): Sprint forward to build horizontal speed
-                if t < 0.38 {
+                // Phase 1 (0.00..0.40s): Sprint forward to build horizontal speed
+                if t < 0.398 {
                     LimbInput {
                         move_dir: [0.0, 1.0],
                         ..Default::default()
                     }
                 }
-                // Phase 2 (0.38..0.78s): Brisk straight-arm weight-bearing cartwheel through handstand -> Hand-Plant Slow-Mo!
-                else if t < 0.78 {
+                // Phase 2 (0.40..0.77s): Brisk straight-arm weight-bearing cartwheel through handstand -> Hand-Plant Slow-Mo!
+                else if t < 0.772 {
                     LimbInput {
                         move_dir: [0.0, 0.9],
                         torso_pitch: 0.65,
@@ -89,8 +89,8 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 3 (0.78..0.90s): Legs whip over past vertical & hands push off floor -> rising Full launch!
-                else if t < 0.90 {
+                // Phase 3 (0.77..0.94s): Legs whip over past vertical & hands push off floor -> rising Full launch!
+                else if t < 0.941 {
                     LimbInput {
                         move_dir: [0.0, 0.6],
                         torso_pitch: 0.20,
@@ -103,8 +103,8 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 4 (0.90..1.38s): Airborne slow-mo! Tight chest-wrap + pinched straight legs + 360+ Full twist
-                else if t < 1.38 {
+                // Phase 4 (0.94..1.42s): Airborne slow-mo! Tight chest-wrap + pinched straight legs + 360+ Full twist
+                else if t < 1.421 {
                     LimbInput {
                         head_turn: -1.0,
                         arm_tuck: true,
@@ -113,7 +113,7 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 5 (1.38..2.20s): Open early, spot concrete tiles, absorb impact & stick upright landing!
+                // Phase 5 (1.42..2.20s): Open early, spot concrete tiles, absorb impact & stick upright landing!
                 else {
                     LimbInput {
                         move_dir: [0.0, 0.15],

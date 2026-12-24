@@ -224,6 +224,8 @@ pub struct PhysicsTelemetry {
     pub total_angular_momentum: [f32; 3],
     /// Where the character is in a fall (`falling.rs`)
     pub fall_phase: crate::falling::FallPhase,
+    /// Steps taken so far to save the last shaky landing (0 for one that needed none).
+    pub balance_steps: u32,
     /// True while lying down with the get up input available
     pub can_get_up: bool,
 }
@@ -443,12 +445,22 @@ pub struct ParkourWorld {
     /// Seconds the visual foot planner keeps running after the body last counted as settled
     /// running.
     pub foot_lock_grace: f32,
+    /// Floor under the last planned step, from the hips (m).
+    foot_lock_floor: f32,
+    /// Height of the floor in the last step (m), and whether the body has left an edge since it stood.
+    foot_lock_ground: f32,
+    stepped_off: bool,
     /// Horizontal speed held over about a stride (m/s). Choosing between the mocap and the
     /// procedural gait by it (rather than by the speed of the moment, which rises and falls
     /// within every step) keeps the blend from flickering step to step.
     pub gait_speed: f32,
     /// Bracing, impact and getting up. While a fall runs it replaces the limb controls.
     pub fall: crate::falling::FallState,
+    /// The fight for balance after a shaky landing, while one runs.
+    pub recovery: crate::balance::Recovery,
+    /// How practised the character is (0 to 100, the trick detector's experience). Experience
+    /// keeps a body calmer in the air and saves shakier landings.
+    pub experience: f32,
     /// The recording that brings the character back to its feet, while one plays.
     pub get_up: Option<crate::get_up::GetUp>,
 }
@@ -597,8 +609,13 @@ impl ParkourWorld {
             posture_authority: crate::posture::PostureAuthority::default(),
             familiar_motion_cap: 1.0,
             foot_lock_grace: 0.0,
+            foot_lock_floor: -0.94,
+            foot_lock_ground: 0.0,
+            stepped_off: false,
             gait_speed: 0.0,
             fall: crate::falling::FallState::default(),
+            recovery: crate::balance::Recovery::default(),
+            experience: 55.0,
             get_up: None,
         }
     }
@@ -1071,7 +1088,7 @@ impl ParkourWorld {
         }
     }
 
-    pub(crate) fn distal_point(&self, part: BodyPart, local_offset: Vector<Real>) -> Vector<Real> {
+    pub fn distal_point(&self, part: BodyPart, local_offset: Vector<Real>) -> Vector<Real> {
         let rb = &self.rigid_body_set[self.part_handle(part)];
         rb.position().transform_point(&Point::from(local_offset)).coords
     }
@@ -1101,7 +1118,9 @@ impl ParkourWorld {
 
             let pre = self.compute_telemetry();
             // During a fall no conscious input gets through except get up.
+            let held = input;
             let input = self.update_fall(actual_dt, input, &pre);
+            let input = self.finish_rotation(input);
             self.momentum.update(actual_dt, &input);
             if pre.hands_grounded {
                 self.recent_hand_plant_timer = 0.22;
@@ -1110,7 +1129,7 @@ impl ParkourWorld {
                 self.apply_limb_controls(actual_dt, input, &pre);
             } else {
                 self.move_clock = Default::default();
-                self.apply_fall_controls(actual_dt);
+                self.apply_fall_controls(actual_dt, &held);
             }
 
             self.physics_pipeline.step(
@@ -1197,7 +1216,10 @@ impl ParkourWorld {
         if !self.prev_feet_grounded && telem.feet_grounded && pelvis_linvel.y < -1.8 {
             let impact_speed = -pelvis_linvel.y;
             let impact = ((impact_speed - 1.5) / 8.0).clamp(0.22, 1.0);
-            self.landing_crouch = self.landing_crouch.max(impact);
+            // At a run the next stride takes up the impact, so the legs don't stop to squat.
+            let runs_on = self.fall.is_running_on();
+            let squat = if runs_on { impact.min(crate::falling::RUNNING_CROUCH) } else { impact };
+            self.landing_crouch = self.landing_crouch.max(squat);
             self.step_landed_speed = self.step_landed_speed.max(impact_speed);
             if impact_speed > 2.2
                 && wants_roll_input
@@ -1212,6 +1234,10 @@ impl ParkourWorld {
                 self.landing_crouch = 0.0;
                 self.momentum.bend_fwd_energy = 0.0;
                 self.step_rolled = true;
+            }
+            // (A safety roll that starts here counts as a vault from the next step on.)
+            if runs_on && !self.fall.vaulted && self.parkour_roll_timer <= 0.0 {
+                self.carry_on_the_stride(telem);
             }
         } else if telem.feet_grounded
             && self.landing_crouch > 0.22
@@ -1497,6 +1523,7 @@ impl ParkourWorld {
             kick_windup: self.push.kick_windup(),
             wall_brace,
             airborne_neutral,
+            feet_reach: (airborne_neutral && !self.fall.vaulted).then(|| self.feet_reach()),
             breath_phase: self.sim_time * 1.9,
             accel_drive,
             speed_vault,
@@ -1915,12 +1942,6 @@ impl ParkourWorld {
                 vertical_support,
                 fz * (pelvis_h_share + torso_h_share),
             ];
-            let pelvis_rb = &mut self.rigid_body_set[pelvis_h];
-            pelvis_rb.add_force(
-                vector![fx * pelvis_h_share, vertical_support * 0.58, fz * pelvis_h_share],
-                true,
-            );
-            pelvis_rb.add_torque(tilt_torque, true);
 
             let torso_angvel = *self.rigid_body_set[torso_h].angvel();
             let torso_scale = self.subconscious.torso;
@@ -1928,12 +1949,20 @@ impl ParkourWorld {
             let torso_tilt = torso_up_w.cross(&target_up) * (310.0 * torso_scale)
                 + vector![0.0, torso_yaw, 0.0]
                 - torso_angvel * (26.0 * torso_scale);
-            let torso_rb = &mut self.rigid_body_set[torso_h];
-            torso_rb.add_force(
+            let mut forces = [
+                vector![fx * pelvis_h_share, vertical_support * 0.58, fz * pelvis_h_share],
                 vector![fx * torso_h_share, vertical_support * 0.42, fz * torso_h_share],
-                true,
-            );
-            torso_rb.add_torque(torso_tilt, true);
+            ];
+            let mut torques = [tilt_torque, torso_tilt];
+            // A landing gets no more help than the ground can give through the feet.
+            if self.fall.is_landing() {
+                (forces, torques) = self.limit_to_soles(forces, torques);
+            }
+            for (h, (f, t)) in [pelvis_h, torso_h].into_iter().zip(forces.into_iter().zip(torques)) {
+                let rb = &mut self.rigid_body_set[h];
+                rb.add_force(f, true);
+                rb.add_torque(t, true);
+            }
         }
 
         // 3. Weight-Bearing Straight-Arm Cartwheel Entry (Cart-Full initiation — zero faceplant!)
@@ -2165,7 +2194,7 @@ impl ParkourWorld {
                 };
                 let roll_tq = roll_axis * ((desired_w - cur_w) * 185.0).clamp(-560.0, 560.0);
                 let target_h = if self.parkour_roll_timer > 0.15 {
-                    0.58_f32
+                    0.48_f32
                 } else {
                     0.78_f32
                 };
@@ -2179,9 +2208,9 @@ impl ParkourWorld {
                 // Elastic Rooftops & Alleys spring-out: critically damped rise cleanly back onto feet!
                 let target_h = 0.91_f32;
                 let lift = (875.0 + (target_h - pelvis_h_above) * 2000.0 - avg_vy * 620.0).clamp(0.0, 1950.0);
-                let righting_p = local_up.cross(&Vector::y()) * 460.0 - pelvis_angvel * 36.0;
+                let righting_p = local_up.cross(&Vector::y()) * 460.0 - pelvis_angvel * 65.0;
                 let torso_angvel = *self.rigid_body_set[torso_h].angvel();
-                let righting_t = torso_up_w.cross(&Vector::y()) * 390.0 - torso_angvel * 30.0;
+                let righting_t = torso_up_w.cross(&Vector::y()) * 390.0 - torso_angvel * 55.0;
                 self.rigid_body_set[pelvis_h].add_force(vector![fwd_push.x * 0.6, lift * 0.6, fwd_push.z * 0.6], true);
                 self.rigid_body_set[torso_h].add_force(vector![fwd_push.x * 0.4, lift * 0.4, fwd_push.z * 0.4], true);
                 self.rigid_body_set[pelvis_h].add_torque(righting_p, true);
@@ -2945,6 +2974,17 @@ impl ParkourWorld {
         1.0 + 0.01 * self.run_edits.at_speed(self.gait_speed).number(n)
     }
 
+    /// Landing at a run is one more stride: the foot in front has just touched down, the other one
+    /// swings through next.
+    fn carry_on_the_stride(&mut self, telem: &PhysicsTelemetry) {
+        let ahead = |p: [f32; 3]| -p[0] * self.facing_yaw.sin() - p[2] * self.facing_yaw.cos();
+        let left_leads = ahead(telem.left_foot_pos) > ahead(telem.right_foot_pos);
+        // At a sine of +1 the left foot strikes the floor, at -1 it pushes off behind.
+        let struck = std::f32::consts::PI - LANDED_STRIDE;
+        self.gait_phase = if left_leads { struck } else { struck + std::f32::consts::PI } % std::f32::consts::TAU;
+        self.run_blend = self.run_blend.max((telem.speed_horiz / crate::falling::FULL_RUN).min(1.0));
+    }
+
     /// Steps the visual foot planner from the current body poses.
     fn update_foot_lock(&mut self, dt: f32, prev_gait_phase: f32) {
         if !self.foot_lock_enabled {
@@ -2956,7 +2996,9 @@ impl ParkourWorld {
         // A settled run keeps its planted feet through brief bounces of the supported body off
         // the floor (up to `FOOT_LOCK_GRACE` s), but not through jumps, rolls or vaults.
         const FOOT_LOCK_GRACE: f32 = 0.3;
-        let settled = self.steady_run_time > 0.15 && self.run_blend > 0.15 && telem.feet_grounded;
+        let settled = (self.steady_run_time > 0.15 || self.fall.is_running_on() && !self.fall.vaulted)
+            && self.run_blend > 0.15
+            && telem.feet_grounded;
         let interrupted = self.takeoff_drive.remaining > 0.0
             || self.push.phase != crate::push_off::PushPhase::Idle
             || self.push.launched
@@ -2970,7 +3012,19 @@ impl ParkourWorld {
         } else {
             (self.foot_lock_grace - dt).max(0.0)
         };
-        let running = settled || self.foot_lock_grace > 0.0;
+        // Off an edge the floor is suddenly far below: the plan ends, and its floor falls along
+        // with the body while it fades out, so no leg lunges down after it.
+        let pelvis_y = telem.pelvis_pos[1];
+        let over_the_edge = telem.ground_y < self.foot_lock_ground - 0.25;
+        self.foot_lock_ground = telem.ground_y;
+        self.stepped_off = (self.stepped_off || over_the_edge) && !telem.feet_grounded;
+        if self.stepped_off {
+            self.foot_lock_grace = 0.0;
+        } else {
+            self.foot_lock_floor = telem.ground_y - pelvis_y;
+        }
+        let ground_y = pelvis_y + self.foot_lock_floor;
+        let running = self.foot_lock_grace > 0.0;
         let cycle_rate = if dt > 0.0 { dphi / std::f32::consts::TAU / dt } else { 0.0 };
         let body = crate::foot_lock::BodyInput {
             running,
@@ -2982,7 +3036,7 @@ impl ParkourWorld {
             .rem_euclid(1.0),
             cycle_rate,
             velocity: [telem.pelvis_vel[0], 0.0, telem.pelvis_vel[2]],
-            ground_y: telem.ground_y,
+            ground_y,
             forward: [-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()],
             bank: self.visible_bank,
         };
@@ -3153,6 +3207,7 @@ impl ParkourWorld {
             in_parkour_roll: self.parkour_roll_timer > 0.0,
             total_angular_momentum: [l_com.x, l_com.y, l_com.z],
             fall_phase: self.fall.phase,
+            balance_steps: self.recovery.steps,
             can_get_up: self.fall.get_up_ready,
         }
     }
@@ -3245,6 +3300,9 @@ pub fn jog_cadence(v: f32) -> f32 {
     let steps = 2.52 + 0.20 * ((v - 1.55) / 2.35).clamp(0.0, 1.0);
     std::f32::consts::PI * steps
 }
+
+/// How far before mid-stance the leading foot of a landing at a run is (rad of the gait cycle).
+const LANDED_STRIDE: f32 = 0.8;
 
 /// Most a shoulder's forward/back target may lead the arm's actual angle (rad).
 pub const SHOULDER_LEAD: f32 = 1.4;

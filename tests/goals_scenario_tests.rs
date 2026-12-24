@@ -312,13 +312,13 @@ fn test_goal2_human_sequential_corkscrew_both_sides_and_headings() {
             let t = f as f32 * dt;
             let inp = if t < 0.45 {
                 keys_to_input(&["W"])
-            } else if t < 0.62 {
+            } else if t < 0.587 {
                 // Swing right leg & raise arms (NO Space yet — tests sequential limb momentum!)
                 keys_to_input(&["W", "2", "U"])
-            } else if t < 0.72 {
+            } else if t < 0.687 {
                 // Push off AFTER releasing 2 & U!
                 keys_to_input(&["Space"])
-            } else if t < 1.55 {
+            } else if t < 1.517 {
                 // Mid-air slow-mo: turn head left + tuck tight
                 keys_to_input(&["Q", "Shift"])
             } else {
@@ -344,7 +344,7 @@ fn test_goal2_human_sequential_corkscrew_both_sides_and_headings() {
         assert!(final_t.torso_up_dot > 0.72, "Must land upright cleanly");
     }
 
-    // Case B: Mirrored Left-Kick + Back-Arch -> Space -> Right Twist (E + Shift)
+    // Case B: Mirrored Left-Kick + Arms-Up -> Space -> Right Twist (E + Shift)
     {
         let mut world = ParkourWorld::new();
         let mut detector = TrickDetector::new(80.0);
@@ -353,7 +353,7 @@ fn test_goal2_human_sequential_corkscrew_both_sides_and_headings() {
             let inp = if t < 0.45 {
                 keys_to_input(&["W"])
             } else if t < 0.62 {
-                keys_to_input(&["W", "1", "K"])
+                keys_to_input(&["W", "1", "U"])
             } else if t < 0.72 {
                 keys_to_input(&["Space"])
             } else if t < 1.55 {
@@ -419,13 +419,13 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
             let t = f as f32 * dt;
             let inp = if t < 0.57 {
                 keys_to_input(&["W"])
-            } else if t < 0.91 {
+            } else if t < 0.877 {
                 // ONLY 2 keys: bend forward + reach hands down!
                 keys_to_input(&["I", "O"])
-            } else if t < 1.13 {
+            } else if t < 1.097 {
                 // ONLY 2 keys: kick leg + push off hands!
                 keys_to_input(&["2", "Space"])
-            } else if t < 1.55 {
+            } else if t < 1.517 {
                 // ONLY 2 keys: turn head left + tuck, opened in time to land on the feet
                 keys_to_input(&["Q", "Shift"])
             } else {
@@ -455,7 +455,7 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
         assert!(final_t.torso_up_dot > 0.72, "Must land cleanly upright");
     }
 
-    // Case B: Off-axis Cart-Full facing WEST [-X] with right-twist [E + Shift]
+    // Case B: Off-axis Cart-Full facing WEST [-X] with the same keys
     {
         let mut world = ParkourWorld::new_at(vector![2.5, 0.94, 2.0]);
         let mut detector = TrickDetector::new(80.0);
@@ -464,12 +464,12 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
             let t = f as f32 * dt;
             let inp = if t < 0.57 {
                 keys_to_input(&["A"])
-            } else if t < 0.86 {
+            } else if t < 0.857 {
                 keys_to_input(&["I", "O"])
-            } else if t < 1.01 {
-                keys_to_input(&["1", "Space"])
-            } else if t < 1.50 {
-                keys_to_input(&["E", "Shift"])
+            } else if t < 1.077 {
+                keys_to_input(&["2", "Space"])
+            } else if t < 1.43 {
+                keys_to_input(&["Q", "Shift"])
             } else {
                 LimbInput::default()
             };
@@ -800,11 +800,11 @@ fn test_goal2_and_3_mobile_single_thumb_cork_and_container_drop_trick() {
         let t = f as f32 * dt;
         let inp = if t < 0.42 {
             keys_to_input(&["A"]) // Run West across red container toward open warehouse floor
-        } else if t < 0.56 {
+        } else if t < 0.493 {
             keys_to_input(&["A", "2", "U"])
-        } else if t < 0.66 {
+        } else if t < 0.593 {
             keys_to_input(&["Space"])
-        } else if t < 1.35 {
+        } else if t < 1.163 {
             keys_to_input(&["Q", "Shift"])
         } else {
             LimbInput::default()

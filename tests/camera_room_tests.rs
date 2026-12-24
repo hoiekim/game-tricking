@@ -122,7 +122,8 @@ fn camera_keeps_out_of_solids_and_the_character_in_view() {
                 assert!(hidden < 0.5, "{what}: the character was hidden for {hidden:.2} s");
                 // The wide camera swings round twice as far out, so it moves twice as fast.
                 assert!(step < if preset == 2 { 16.0 } else { 10.0 }, "{what}: the camera jumped at {step:.1} m/s");
-                assert!(spells.iter().all(|s| *s > 0.6), "{what}: the camera pumped in and out, {spells:.1?} s");
+                // (Going down into a landing and up again takes half a second and shows from the wide camera.)
+                assert!(spells.iter().all(|s| *s > 0.45), "{what}: the camera pumped in and out, {spells:.1?} s");
             }
         }
     }

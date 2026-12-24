@@ -432,23 +432,24 @@ fn test_full_player_session_sequence() {
     assert!(rec_angles.neck[1].abs().to_degrees() < 12.0, "Phase 5 subconscious must re-center head");
     assert!(rec_angles.l_shoulder[0].abs().to_degrees() < 18.0, "Phase 5 subconscious must relax arms back to sides");
 
-    // Phase 6: Execute Cart-Full using clean, human-playable keyboard chords!
-    //   0.00..0.50s: [W]             (sprint forward)
-    //   0.50..0.79s: [I + J + O]     (bend forward-left & reach hands down -> hand-plant slow-mo!)
-    //   0.79..0.94s: [2 + Q + Space] (kick & push off hands -> launch!)
-    //   0.94..1.40s: [Q + Shift]     (turn head left + tuck tight -> full 360+ twist!)
-    //   1.40..3.30s: Release all keys (open up, spot ground, land!)
+    // Phase 6 (from the spawn point again): Execute Cart-Full using clean, human-playable keyboard chords!
+    //   0.00..0.57s: [W]             (sprint forward)
+    //   0.57..0.88s: [I + O]         (bend forward & reach hands down -> hand-plant slow-mo!)
+    //   0.88..1.10s: [2 + Space]     (kick & push off hands -> launch!)
+    //   1.10..1.52s: [Q + Shift]     (turn head left + tuck tight -> full 360+ twist!)
+    //   1.52..3.30s: Release all keys (open up, spot ground, land!)
+    world.reset();
     let mut saw_hand_plant = false;
     let mut min_time_scale = 1.0_f32;
     for f in 0..198 {
         let t = f as f32 * dt;
-        let inp = if t < 0.50 {
+        let inp = if t < 0.57 {
             keys_to_input(&["W"])
-        } else if t < 0.79 {
-            keys_to_input(&["I", "J", "O"])
-        } else if t < 0.94 {
-            keys_to_input(&["2", "Q", "Space"])
-        } else if t < 1.40 {
+        } else if t < 0.877 {
+            keys_to_input(&["I", "O"])
+        } else if t < 1.097 {
+            keys_to_input(&["2", "Space"])
+        } else if t < 1.517 {
             keys_to_input(&["Q", "Shift"])
         } else {
             LimbInput::default()

@@ -19,6 +19,14 @@ use rapier3d::prelude::*;
 use crate::move_edits::Move;
 use crate::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
 
+/// Stepping off an edge: how far ahead the next step would come down (s), how much lower the ground
+/// there has to be (m), and the most that the last push may change the speed over ground (m/s).
+const NEXT_STEP: f32 = 0.2;
+const EDGE_DROP: f32 = 0.35;
+const EDGE_PUSH: f32 = 0.35;
+/// The same for the first step out of a safety roll.
+const ROLL_OUT_PUSH: f32 = 0.7;
+
 /// A foot closer than this to the surface under it can push (m).
 pub const FOOT_CONTACT_HEIGHT: f32 = 0.06;
 /// While the leg extends, the foot stays planted up to this clearance (m).
@@ -606,11 +614,47 @@ impl ParkourWorld {
             let head_turn = if self.push.opening && nearly_up { 0.0 } else { head_turn };
             self.steer_twist(l, dt, head_turn);
         }
+        if self.push.flight_l.is_none() && !self.push.launched && self.push.phase == PushPhase::Idle {
+            self.last_push_of_the_foot();
+        }
         let now = self.compute_angular_momentum_com();
         match self.push.flight_l {
             None => self.push.flight_l = Some([now.x, now.y, now.z]),
             Some(l) => self.add_angular_momentum(Vector::from(l) - now),
         }
+    }
+
+    /// Swinging legs carry rotation that the next step gives back to the ground. Off an edge there is
+    /// no next step, so the last push of the foot takes it out: a small sideways push at the sole.
+    /// So does the first step that runs out of a safety roll, which has the roll itself to stop.
+    fn last_push_of_the_foot(&mut self) {
+        let (com, vel) = self.compute_com_state();
+        let feet = [BodyPart::LeftShin, BodyPart::RightShin].map(|p| self.distal_point(p, vector![0.0, -0.24, 0.0]));
+        let foot = if feet[0].y < feet[1].y { feet[0] } else { feet[1] };
+        let next = com + vector![vel.x, 0.0, vel.z] * NEXT_STEP;
+        let drop = foot.y - self.sample_surface_y(next.x, foot.y + 0.35, next.z, 8.0);
+        let out_of_a_roll = self.parkour_roll_cooldown > 0.0 && self.parkour_roll_timer <= 0.0;
+        let most = if out_of_a_roll {
+            ROLL_OUT_PUSH
+        } else if drop > EDGE_DROP && !self.fall.vaulted {
+            EDGE_PUSH
+        } else {
+            return;
+        };
+        if self.fall.tilt > 0.6 || vel.y > 0.6 {
+            return;
+        }
+        let l = self.compute_angular_momentum_com();
+        let mass = self.rig_mass();
+        let r = foot - com;
+        let h = (-r.y).max(0.5);
+        let push = vector![-l.z / h, 0.0, l.x / h].cap_magnitude(most * mass);
+        for &body in &self.rig.bodies {
+            let rb = &mut self.rigid_body_set[body];
+            let v = *rb.linvel();
+            rb.set_linvel(v + push / mass, true);
+        }
+        self.add_angular_momentum(r.cross(&push));
     }
 
     /// Spotting the landing. Opening slows a flip but can't stop it, so the time to open is when the
