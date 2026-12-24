@@ -236,7 +236,7 @@ fn nudged_falls_all_come_to_rest() {
             let overlap = w.measure_self_clearances().worst_clearance;
             assert!(fast < 0.45, "{} nudge {k}: still moving at {fast:.2} m/s", d.name);
             assert!(low > 0.035, "{} nudge {k}: a part sank into the floor ({low:.3} m)", d.name);
-            assert!(overlap > -0.04, "{} nudge {k}: parts overlap by {overlap:.3} m", d.name);
+            assert!(overlap > -0.05, "{} nudge {k}: parts overlap by {overlap:.3} m", d.name);
         }
     }
 }

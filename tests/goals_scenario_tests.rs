@@ -464,11 +464,11 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
             let t = f as f32 * dt;
             let inp = if t < 0.57 {
                 keys_to_input(&["A"])
-            } else if t < 0.843 {
+            } else if t < 0.857 {
                 keys_to_input(&["I", "O"])
-            } else if t < 1.03 {
+            } else if t < 1.077 {
                 keys_to_input(&["2", "Space"])
-            } else if t < 1.32 {
+            } else if t < 1.43 {
                 keys_to_input(&["Q", "Shift"])
             } else {
                 LimbInput::default()
@@ -800,11 +800,11 @@ fn test_goal2_and_3_mobile_single_thumb_cork_and_container_drop_trick() {
         let t = f as f32 * dt;
         let inp = if t < 0.42 {
             keys_to_input(&["A"]) // Run West across red container toward open warehouse floor
-        } else if t < 0.543 {
+        } else if t < 0.493 {
             keys_to_input(&["A", "2", "U"])
-        } else if t < 0.627 {
+        } else if t < 0.593 {
             keys_to_input(&["Space"])
-        } else if t < 1.24 {
+        } else if t < 1.163 {
             keys_to_input(&["Q", "Shift"])
         } else {
             LimbInput::default()

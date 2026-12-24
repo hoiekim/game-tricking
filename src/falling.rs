@@ -179,7 +179,7 @@ pub struct FallState {
     /// The last landing was that of a runner, who carries on in stride.
     runs_on: bool,
     /// The last landing had to be fought for, so its support stays limited to what feet can give.
-    just_saved: bool,
+    pub(crate) just_saved: bool,
     /// The feet are down but don't hold the body, which is going over.
     pub toppling: bool,
     /// Height of the floor below the body.
@@ -358,10 +358,10 @@ impl ParkourWorld {
                 }
                 let tipped = self.fall.tilt.cos() < LANDABLE_UP;
                 let rolls_out = input.torso_pitch > 0.35 && telem.torso_up_dot > 0.10;
-                let came_down = landed_after > 0.20 && com_vel.y < -1.0;
+                let came_down = landed_after > 0.10 && com_vel.y < -1.0;
                 if came_down {
                     self.fall.landing_watch = LANDING_WATCH;
-                    self.fall.runs_on = self.lands_running();
+                    self.fall.runs_on = self.lands_running() && (self.fall.vaulted || self.wants_to_run(&input) || com_vel.xz().norm() > crate::balance::tuning::RUNS_ON_ALONE);
                     self.fall.just_saved = false;
                 }
                 // A shaky landing is close: the feet already reach for where the body needs them.
@@ -373,13 +373,13 @@ impl ParkourWorld {
                 if feet && !rolls_out && !(self.fall.runs_on && self.leans_like_a_runner()) && (self.fall.landing_watch > 0.0 || self.fall.tilt > UPRIGHT_ON_FEET) {
                     let t = self.touchdown();
                     match judge_landing(&t) {
-                        Landing::Stable => {}
+                        Landing::Stable if came_down || !self.needs_a_step(&input) => {}
                         // Straightening up from a landing takes a moment, so a steady one gets it.
-                        Landing::Shaky if !came_down && t.instability() < STILL_STANDING => {}
+                        Landing::Shaky if !came_down && t.instability() < STILL_STANDING && !self.is_tipping_over() && !self.needs_a_step(&input) => {}
                         landing => {
                             self.fall.reaction = Reaction::Reach;
                             self.fall.impact_speed = t.speed;
-                            self.leave_the_feet(landing);
+                            self.leave_the_feet(if landing == Landing::Lost { landing } else { Landing::Shaky });
                             return LimbInput::default();
                         }
                     }
@@ -421,8 +421,12 @@ impl ParkourWorld {
             }
             FallPhase::Recovering => {
                 self.fall.impact_speed = self.fall.impact_speed.max(-com_vel.y);
-                if self.trunk_on_floor() {
+                // Hips against a rail or an edge don't end it while the trunk is upright.
+                if self.trunk_on_floor() && telem.torso_up_dot < 0.70 {
                     self.hit_the_ground();
+                } else if self.is_kneeling() {
+                    // Down on a knee the fight is lost: standing up from there takes a get up.
+                    self.leave_the_feet(Landing::Lost);
                 } else {
                     match self.update_recovery(dt, &input) {
                         Some(true) => {
@@ -542,6 +546,14 @@ impl ParkourWorld {
         })
     }
 
+    /// A knee is on the floor.
+    fn is_kneeling(&self) -> bool {
+        [BodyPart::LeftThigh, BodyPart::RightThigh].into_iter().any(|thigh| {
+            let knee = self.distal_point(thigh, vector![0.0, -0.21, 0.0]);
+            knee.y - self.sample_surface_y(knee.x, knee.y + 0.2, knee.z, 2.0) < 0.10
+        })
+    }
+
     fn trunk_on_floor(&self) -> bool {
         [BodyPart::Pelvis, BodyPart::Torso, BodyPart::Head]
             .into_iter()
@@ -624,7 +636,7 @@ impl ParkourWorld {
         self.set_body_surface(0.0, 1.1);
     }
 
-    fn end_fall(&mut self) {
+    pub(crate) fn end_fall(&mut self) {
         self.set_body_surface(0.0, 1.1);
         self.fall = FallState::default();
         self.prev_pose = None;

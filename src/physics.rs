@@ -1498,6 +1498,7 @@ impl ParkourWorld {
             kick_windup: self.push.kick_windup(),
             wall_brace,
             airborne_neutral,
+            feet_reach: (airborne_neutral && !self.fall.vaulted).then(|| self.feet_reach()),
             breath_phase: self.sim_time * 1.9,
             accel_drive,
             speed_vault,
@@ -2166,7 +2167,7 @@ impl ParkourWorld {
                 };
                 let roll_tq = roll_axis * ((desired_w - cur_w) * 185.0).clamp(-560.0, 560.0);
                 let target_h = if self.parkour_roll_timer > 0.15 {
-                    0.58_f32
+                    0.48_f32
                 } else {
                     0.78_f32
                 };
@@ -2180,9 +2181,9 @@ impl ParkourWorld {
                 // Elastic Rooftops & Alleys spring-out: critically damped rise cleanly back onto feet!
                 let target_h = 0.91_f32;
                 let lift = (875.0 + (target_h - pelvis_h_above) * 2000.0 - avg_vy * 620.0).clamp(0.0, 1950.0);
-                let righting_p = local_up.cross(&Vector::y()) * 460.0 - pelvis_angvel * 36.0;
+                let righting_p = local_up.cross(&Vector::y()) * 460.0 - pelvis_angvel * 65.0;
                 let torso_angvel = *self.rigid_body_set[torso_h].angvel();
-                let righting_t = torso_up_w.cross(&Vector::y()) * 390.0 - torso_angvel * 30.0;
+                let righting_t = torso_up_w.cross(&Vector::y()) * 390.0 - torso_angvel * 55.0;
                 self.rigid_body_set[pelvis_h].add_force(vector![fwd_push.x * 0.6, lift * 0.6, fwd_push.z * 0.6], true);
                 self.rigid_body_set[torso_h].add_force(vector![fwd_push.x * 0.4, lift * 0.4, fwd_push.z * 0.4], true);
                 self.rigid_body_set[pelvis_h].add_torque(righting_p, true);

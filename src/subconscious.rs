@@ -226,6 +226,8 @@ pub struct PoseContext {
     pub wall_brace: f32,
     /// True when airborne in a normal jump/drop (not actively twisting/flipping in a trick)
     pub airborne_neutral: bool,
+    /// Hip pitch and knee of each leg that bring the feet to where a landing needs them.
+    pub feet_reach: Option<[[f32; 2]; 2]>,
     /// Subtle continuous breathing phase (radians) for relaxed idle micro-motion
     pub breath_phase: f32,
     /// Explosive forward sprint-acceleration drive `[0.0, 1.0]` when bursting into speed
@@ -264,6 +266,7 @@ impl Default for PoseContext {
             kick_windup: [false; 2],
             wall_brace: 0.0,
             airborne_neutral: false,
+            feet_reach: None,
             breath_phase: 0.0,
             accel_drive: 0.0,
             speed_vault: 0.0,
@@ -774,10 +777,10 @@ pub fn compute_coordinated_pose(
             sub_l_knee_x = -0.98;
             sub_r_knee_x = -0.70;
         } else {
-            sub_l_hip_x = 0.24;
-            sub_r_hip_x = 0.18;
-            sub_l_knee_x = -0.34;
-            sub_r_knee_x = -0.28;
+            // The feet go where the landing needs them.
+            let [l, r] = ctx.feet_reach.unwrap_or([[0.24, -0.34], [0.18, -0.28]]);
+            [sub_l_hip_x, sub_l_knee_x] = l;
+            [sub_r_hip_x, sub_r_knee_x] = r;
         }
     }
 

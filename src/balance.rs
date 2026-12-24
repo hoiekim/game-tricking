@@ -27,18 +27,18 @@ pub mod tuning {
     /// Trunk lean (rad), and distance from the feet to where the body is heading (m), that each
     /// alone make a landing `1.0` unstable.
     pub const LEAN_SCALE: f32 = 1.15;
-    pub const REACH_SCALE: f32 = 0.822;
+    pub const REACH_SCALE: f32 = 0.79;
     /// How far ahead the lean is judged with the current rotation (s).
-    pub const LOOK_AHEAD: f32 = 0.0649;
+    pub const LOOK_AHEAD: f32 = 0.0687;
     /// This long before a shaky landing the legs start reaching for the right spot (s), if the body
     /// won't lean more than `PREPARE_LEAN` (rad) by then.
-    pub const PREPARE_TIME: f32 = 0.113;
+    pub const PREPARE_TIME: f32 = 0.173;
     /// And this much longer for every meter that the feet are away from it (s/m).
-    pub const PREPARE_PER_M: f32 = 0.139;
-    pub const PREPARE_LEAN: f32 = 1.47;
+    pub const PREPARE_PER_M: f32 = 0.0722;
+    pub const PREPARE_LEAN: f32 = 1.55;
     /// Below this instability a landing is stable, above `LOST` it can't be saved.
     pub const STABLE: f32 = 0.42;
-    pub const LOST: f32 = 1.14;
+    pub const LOST: f32 = 1.02;
     /// Vertical speed (m/s) from which hard landings get less forgiving, and at which legs fold.
     pub const HARD_LANDING: f32 = 6.5;
     /// Horizontal speed (m/s) that legs can simply carry on running out of, by direction.
@@ -48,23 +48,23 @@ pub mod tuning {
     pub const LOST_BY_EXPERIENCE: [f32; 2] = [0.88, 1.10];
 
     /// The legs also start reaching when more rotation than this is left (rad/s).
-    pub const PREPARE_SPIN: f32 = 2.1;
+    pub const PREPARE_SPIN: f32 = 1.71;
     /// The feet come down where the landing takes `ROTATION_TAKEN` of the rotation and
     /// `BRAKE_ON_LANDING` of the speed over ground out of the body, while the legs drive it up at
     /// `LEG_DRIVE` (m/s). They reach up to `REACH_LIMIT` (m) from the hips, and go `REACH_SHARE` of the way from where they are now. Legs that swing far in the
     /// air turn the trunk the other way.
-    pub const ROTATION_TAKEN: f32 = 1.5;
-    pub const BRAKE_ON_LANDING: f32 = 0.504;
-    pub const LEG_DRIVE: f32 = 2.35;
-    pub const REACH_LIMIT: f32 = 0.483;
-    pub const REACH_SHARE: f32 = 0.824;
+    pub const ROTATION_TAKEN: f32 = 1.42;
+    pub const BRAKE_ON_LANDING: f32 = 0.54;
+    pub const LEG_DRIVE: f32 = 3.81;
+    pub const REACH_LIMIT: f32 = 0.583;
+    pub const REACH_SHARE: f32 = 0.856;
 
     /// A tuck let go early is held on while the open body, with this inertia (kg m^2), would come
     /// to the floor more than `SHORT_OF_UPRIGHT` (rad) short of upright. The center of mass is
     /// `LANDING_HEIGHT` (m) up at touchdown.
-    pub const OPEN_INERTIA: f32 = 8.15;
+    pub const OPEN_INERTIA: f32 = 7.98;
     pub const SHORT_OF_UPRIGHT: f32 = -0.6;
-    pub const LANDING_HEIGHT: f32 = 1.02;
+    pub const LANDING_HEIGHT: f32 = 1.01;
 
     /// Strongest push of both legs and of one (N), for a body of 64 kg.
     pub const LEGS_FORCE: f32 = 6000.0;
@@ -72,12 +72,12 @@ pub mod tuning {
     /// Power (W) that legs can put into the speed over ground.
     pub const LEG_POWER: f32 = 3500.0;
     /// The legs never drive the body faster over ground than it came down, or than this (m/s).
-    pub const CATCH_UP_SPEED: f32 = 1.74;
+    pub const CATCH_UP_SPEED: f32 = 2.19;
     /// Push (N) of a leg that isn't under the body, while still coming down fast and after. More
     /// would only throw the body farther away. It never drops below `LEAST_PUSH` of the weight.
-    pub const THROW_FALLING: f32 = 4350.0;
-    pub const THROW_FORCE: f32 = 1550.0;
-    pub const LEAST_PUSH: f32 = 0.312;
+    pub const THROW_FALLING: f32 = 4030.0;
+    pub const THROW_FORCE: f32 = 1860.0;
+    pub const LEAST_PUSH: f32 = 0.311;
     /// Shoe on concrete.
     pub const FRICTION: f32 = 1.0;
     /// Sole from the ankle: toes, heel and half the width (m).
@@ -86,46 +86,66 @@ pub mod tuning {
     pub const HALF_WIDTH: f32 = 0.08;
     /// Stiffness (1/s^2) and damping (1/s) with which the legs right the trunk and lift the hips to
     /// `STAND_HEIGHT` (m).
-    pub const RIGHTING: [f32; 2] = [133.0, 17.2];
-    pub const STAND_UP: [f32; 2] = [117.0, 23.7];
-    pub const STAND_HEIGHT: f32 = 0.939;
+    pub const RIGHTING: [f32; 2] = [180.0, 17.7];
+    pub const STAND_UP: [f32; 2] = [135.0, 18.4];
+    pub const STAND_HEIGHT: f32 = 0.954;
     /// How hard the legs brake the speed over ground (1/s), and how far beyond the stopping point
     /// the soles press.
-    pub const BRAKE: f32 = 3.0;
-    pub const PRESS: f32 = 1.04;
+    pub const BRAKE: f32 = 1.0;
+    pub const PRESS: f32 = 1.26;
     /// Share of the sideways push that goes into righting the body, the rest brakes it.
     pub const RIGHTING_SHARE: f32 = 1.0;
     /// Share that goes over to braking once the body is upright and calm.
-    pub const BRAKE_UPRIGHT: f32 = 0.5;
+    pub const BRAKE_UPRIGHT: f32 = 0.126;
+    /// It counts as upright and calm well below this lean (rad) and rotation (rad/s).
+    pub const UPRIGHT_LEAN: f32 = 0.175;
+    pub const UPRIGHT_SPIN: f32 = 2.1;
+    /// The floor holds a planted sole with this stiffness (N/m) and damping (N s/m), up to friction.
+    pub const HOLD: [f32; 2] = [3080.0, 102.0];
+    /// A step keeps the hips within this length of leg from both soles, and this much lower (m).
+    pub const LEG_REACH: f32 = 1.11;
+    pub const STEP_CROUCH: f32 = 0.011;
     /// Lever (s) with which a rotation moves the stopping point.
-    pub const SPIN_LEVER: f32 = 0.15;
+    pub const SPIN_LEVER: f32 = 0.177;
     pub const LEG_STIFFNESS: f32 = 7500.0;
 
     /// The stopping point this far outside the soles (m) calls for a step, once the legs have
     /// slowed the drop to `ABSORBED` (m/s).
-    pub const OUT_OF_BALANCE: f32 = 0.15;
-    pub const ABSORBED: f32 = 0.0;
+    pub const OUT_OF_BALANCE: f32 = 0.135;
+    pub const ABSORBED: f32 = -0.309;
     /// Balance steps: how many, how long each takes (s), more per meter, and how far a foot
     /// reaches (m).
     pub const MAX_STEPS: u32 = 7;
-    pub const STEP_TIME: f32 = 0.195;
-    pub const STEP_TIME_PER_M: f32 = 0.144;
+    pub const STEP_TIME: f32 = 0.164;
+    pub const STEP_TIME_PER_M: f32 = 0.0725;
     pub const STEP_REACH: f32 = 0.70;
     /// The foot goes this far past the stopping point (m), as reckoned this long after it lands (s).
-    pub const STEP_MARGIN: f32 = -0.0438;
-    pub const STEP_DELAY: f32 = 0.0305;
+    pub const STEP_MARGIN: f32 = 0.0488;
+    pub const STEP_DELAY: f32 = 0.0848;
     /// Lift of a step (m), the part of it spent moving across, how much of its speed the leg motors
     /// are told, and how close to its goal the foot may land early (m).
-    pub const STEP_LIFT: f32 = 0.0875;
-    pub const SWING_ACROSS: f32 = 0.846;
-    pub const SWING_LEAD: f32 = 0.874;
+    pub const STEP_LIFT: f32 = 0.164;
+    pub const SWING_ACROSS: f32 = 0.815;
+    pub const SWING_LEAD: f32 = 0.971;
     pub const STEP_ARRIVED: f32 = 0.03;
     /// The feet stay this far apart sideways (m). Stepping twice with one foot counts as this much
     /// farther from the goal (m), and a planted leg longer than `LEG_LET_GO` (m) comes off.
-    pub const FEET_APART: f32 = 0.191;
-    pub const SAME_FOOT: f32 = 0.00456;
+    pub const FEET_APART: f32 = 0.184;
+    pub const SAME_FOOT: f32 = 0.000443;
     pub const LEG_LET_GO: f32 = 1.0;
 
+    /// A lean (rad) that grows faster than this (rad/s) after a landing calls for the fight.
+    pub const TIPPING: [f32; 2] = [0.25, 0.3];
+    /// So does a stopping point this far beyond the soles (m).
+    pub const STEP_NOW: f32 = 0.25;
+    /// In a plain drop the feet come down at most this far from under the body (m), with the hips
+    /// this high above them (m).
+    pub const FEET_OFF_CENTER: f32 = 0.15;
+    pub const LEG_LENGTH_DOWN: f32 = 0.82;
+    /// Rotation (rad/s) up to which a landing at a run is run out of, and the speed (m/s) from
+    /// which the body runs on even with the stick let go.
+    pub const RUNNER_SPIN: f32 = 3.5;
+    pub const RUNS_ON_ALONE: f32 = 2.0;
     /// Lean (rad) that a landing at a run still runs out of, forward and any other way.
     pub const RUNNER_LEAN: [f32; 2] = [0.85, 0.45];
     /// Faster ahead than this (m/s), leaning less (rad) and rotating slower (rad/s), a saved
@@ -431,6 +451,43 @@ impl ParkourWorld {
         if vel.y > -0.5 { f32::MAX } else { gap.max(0.0) / -vel.y }
     }
 
+    /// Hip pitch and knee of each leg that let a drop come down on the right spot, one foot a
+    /// little ahead of the other when the body moves on.
+    pub(crate) fn feet_reach(&self) -> [[f32; 2]; 2] {
+        let m = self.balance_motion();
+        let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
+        let spot = (flat(self.landing_spot(&m) - m.com)).cap_magnitude(FEET_OFF_CENTER);
+        [0, 1].map(|i| {
+            let hip = self.hip(i);
+            let along = (m.com + spot - hip).dot(&fwd);
+            let (hip, knee) = self.leg_to(i, hip + fwd * along - Vector::y() * LEG_LENGTH_DOWN);
+            [hip[0], knee]
+        })
+    }
+
+    /// The body has landed and moves on beyond its feet, faster than they can stop it on the spot.
+    pub(crate) fn needs_a_step(&self, input: &LimbInput) -> bool {
+        let m = self.balance_motion();
+        let soles: Vec<V> = (0..2).filter_map(|i| self.near_floor(i, 0.09)).collect();
+        if soles.is_empty() || m.vel.y < -0.6 || !self.fall.is_landing() {
+            return false;
+        }
+        let stop = m.catch - flat(self.recovery_velocity(input)) * 0.3;
+        self.under(&soles, stop).1 > STEP_NOW
+    }
+
+    /// The stick points on along the way the body faces.
+    pub(crate) fn wants_to_run(&self, input: &LimbInput) -> bool {
+        let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
+        vector![input.move_dir[0], 0.0, -input.move_dir[1]].dot(&fwd) > 0.2
+    }
+
+    /// The trunk leans and goes on leaning farther.
+    pub(crate) fn is_tipping_over(&self) -> bool {
+        let m = self.balance_motion();
+        m.up.y < TIPPING[0].cos() && m.spin.cross(&m.up).y < -TIPPING[1]
+    }
+
     pub(crate) fn begin_recovery(&mut self) {
         let mut r = Recovery::default();
         for i in 0..2 {
@@ -726,7 +783,19 @@ impl ParkourWorld {
         if planted > 0 {
             let height = hips.y - m.floor;
             // The legs give under the impact, then straighten.
-            let target = STAND_HEIGHT;
+            // No higher than a standing leg reaches, and lower while a foot is off for a step.
+            let far = (0..2)
+                .filter_map(|i| match self.recovery.feet[i] {
+                    Foot::Planted(p) => Some(flat(p - self.hip(i)).norm()),
+                    Foot::Swinging(_, to, t, d) => {
+                        Some(flat(to - self.hip(i) - m.vel * ((1.0 - t).max(0.0) * d)).norm())
+                    }
+                    Foot::Loose => None,
+                })
+                .fold(0.0, f32::max);
+            let stepping = planted < 2;
+            let target = STAND_HEIGHT
+                .min(0.09 + (LEG_REACH.powi(2) - far * far).max(0.09).sqrt() - if stepping { STEP_CROUCH } else { 0.0 });
             let strength = if planted == 2 { LEGS_FORCE } else { LEG_FORCE }
                 * (0.55 + 0.45 * ((height - 0.42) / 0.25).clamp(0.0, 1.0));
             let rise = (target - height).clamp(-0.1, 0.35);
@@ -749,7 +818,7 @@ impl ParkourWorld {
                 let torque = upright * (inertia * RIGHTING[0]) - m.spin * (inertia * RIGHTING[1]);
                 let brake = (want_vel - flat(m.vel)) * (mass * BRAKE);
                 // Upright again, the legs brake the drift.
-                let tipping = (m.up.y.clamp(-1.0, 1.0).acos() / 0.30).max(m.spin.norm() / 2.0);
+                let tipping = (m.up.y.clamp(-1.0, 1.0).acos() / UPRIGHT_LEAN).max(m.spin.norm() / UPRIGHT_SPIN);
                 let righting = RIGHTING_SHARE - BRAKE_UPRIGHT * smooth(1.0 - tipping);
                 let (force, torque) = ground_reaction(cop - m.com, push, torque, brake, righting, m.vel, self.recovery.top_speed);
                 self.recovery.peak_push = self.recovery.peak_push.max(force.y);
@@ -762,6 +831,17 @@ impl ParkourWorld {
                 }
                 self.ground_assist_force = [force.x, force.y, force.z];
             }
+        }
+        // Shoes don't slide under a leg that swings the other one: the floor holds a planted sole.
+        for i in 0..2 {
+            let Some(spot) = self.recovery.planted(i) else { continue };
+            let sole = self.sole(i);
+            let shin = self.part_handle([BodyPart::LeftShin, BodyPart::RightShin][i]);
+            let rb = &mut self.rigid_body_set[shin];
+            let vel = rb.velocity_at_point(&Point::from(sole));
+            let hold = flat(spot - sole) * HOLD[0] - flat(vel) * HOLD[1];
+            let grip = FRICTION * self.ground_assist_force[1] / planted as f32;
+            rb.add_force_at_point(hold.cap_magnitude(grip), Point::from(sole), true);
         }
         // Soles grip a little against turning on the spot.
         if planted > 0 {
@@ -863,7 +943,7 @@ impl ParkourWorld {
     pub(crate) fn lands_running(&self) -> bool {
         let m = self.balance_motion();
         let t = self.touchdown();
-        t.run > RUNNING && t.speed < TOO_FAST_TO_LAND && m.spin.norm() < 2.5 && self.leans_like_a_runner()
+        t.run > RUNNING && t.speed < TOO_FAST_TO_LAND && m.spin.norm() < RUNNER_SPIN && self.leans_like_a_runner()
     }
 
     /// A runner catches a lean the way they run with the next strides, but none to the side or back.
