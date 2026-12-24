@@ -76,6 +76,8 @@ const TOPPLE_TIME: f32 = 1.1;
 const LANDING_WATCH: f32 = 0.5;
 /// The hands on the obstacle carry the body for this long after the push of a speed vault (s).
 const VAULT_CARRIES: f32 = 0.45;
+/// Coming up out of a safety roll into the run takes this long (s).
+const ROLL_CARRIES: f32 = 0.75;
 /// A landing that keeps going forward faster than this (m/s) runs on.
 pub(crate) const RUNNING: f32 = 2.5;
 /// Nobody stands leaning farther than this (rad), however they got there.
@@ -170,7 +172,7 @@ pub struct FallState {
     lying_time: f32,
     /// Seconds left in which the last landing can still go wrong.
     landing_watch: f32,
-    /// Seconds left in which a speed vault still carries the body.
+    /// Seconds left in which a speed vault or a safety roll still carries the body.
     vault_time: f32,
     /// This flight began with a speed vault.
     pub(crate) vaulted: bool,
@@ -323,7 +325,13 @@ impl ParkourWorld {
                 let pushing_off = matches!(self.push.phase, PushPhase::Gather | PushPhase::Extend)
                     || (launched && com_vel.y > 0.0);
                 self.fall.vault_time =
-                    if self.speed_vault_timer > 0.0 { VAULT_CARRIES } else { self.fall.vault_time - dt };
+                    if self.speed_vault_timer > 0.0 {
+                        VAULT_CARRIES
+                    } else if self.parkour_roll_timer > 0.0 {
+                        ROLL_CARRIES
+                    } else {
+                        self.fall.vault_time - dt
+                    };
                 self.fall.vaulted = self.fall.vault_time > 0.0
                     || (self.fall.vaulted && (self.fall.air_time + landed_after > 0.0 || self.fall.landing_watch > 0.0));
                 if pushing_off
@@ -332,6 +340,10 @@ impl ParkourWorld {
                 {
                     self.fall.lying_time = 0.0;
                     self.fall.landing_watch = 0.0;
+                    return input;
+                }
+                // On the way up nobody feels like falling, however crooked the push was.
+                if com_vel.y > 0.25 && !self.trunk_on_floor() {
                     return input;
                 }
                 if self.fall.air_time > 0.12 {

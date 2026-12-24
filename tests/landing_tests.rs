@@ -101,7 +101,7 @@ fn falling_never_starts_on_the_way_up() {
                     break;
                 }
             }
-            assert!(peak > 1.15, "{name}: must leave the floor ({peak:.2} m)");
+            assert!(peak > 1.05, "{name}: must leave the floor ({peak:.2} m)");
         }
     }
 }

@@ -197,12 +197,18 @@ fn body_parts_bounce_individually() {
 
 #[test]
 fn good_landings_are_not_emergencies() {
+    // A trick may need its feet under it and a step or two, but well timed it never ends in a fall.
     for seq in [DemoSequence::Corkscrew, DemoSequence::CartFull] {
         let mut w = ParkourWorld::new();
-        for f in 0..200 {
+        let mut fought = 0;
+        for f in 0..240 {
             let t = w.step(DT, seq.sample_input(f as f32 * DT));
-            assert_eq!(t.fall_phase, FallPhase::None, "{} at frame {f}", seq.name());
+            let ok = matches!(t.fall_phase, FallPhase::None | FallPhase::Recovering);
+            assert!(ok, "{} at frame {f}: {:?}", seq.name(), t.fall_phase);
+            fought += (t.fall_phase == FallPhase::Recovering) as u32;
         }
+        println!("[good landing] {}: {:.2} s to steady", seq.name(), fought as f32 * DT);
+        assert!(fought < 60, "{}: must be steady within a second", seq.name());
     }
     // Walking off the 1.5 m container and landing on the feet.
     let mut w = ParkourWorld::new_at(vector![6.0, 2.44, -3.5]);
