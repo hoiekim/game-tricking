@@ -24,7 +24,7 @@ compares scenes that have no kept version with the same game under the edits in 
 | Result | Meaning |
 |---|---|
 | `SAME` | It moves like the version kept in `motion_guard/baseline/`, and keeps its limits. |
-| `CHANGED` | It moves differently, but keeps its limits. Somebody has to look. |
+| `CHANGED` | It moves differently, but breaks no limit that the kept version keeps. Somebody has to look. |
 | `BROKEN` | It breaks a limit that the kept version keeps. |
 | `KNOWN FAULT` | It breaks a limit, and the kept version breaks it too. |
 | `NEW` | There is no kept version yet. |
