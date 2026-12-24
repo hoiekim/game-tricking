@@ -10,7 +10,8 @@
 //! `character.rs` applies the result to the skinned mesh, and the gait report scores it.
 //!
 //! Stance length per cycle (duty factor) follows runners' contact times (Burns et al. 2021) and the
-//! 100STYLE jog: about 0.50 at 1.5 m/s, 0.39 at 2.3 m/s, 0.32 at 3.9 m/s and 0.26 at 6.4 m/s.
+//! 100STYLE jog, made bouncier so a jog shows a short hop between steps: about 0.42 at 1.5 m/s,
+//! 0.32 from 2.3 to 3.9 m/s and 0.26 at 6.4 m/s.
 
 type V3 = [f32; 3];
 
@@ -48,16 +49,18 @@ fn smoothstep(u: f32) -> f32 {
 /// Share of the stance length the foot lands ahead of the hip.
 pub const TOUCHDOWN_SHARE: f32 = 0.42;
 
-/// Peak pelvis dip at mid-stance while running at `v` m/s (about 4 cm at a slow jog, 5 cm at a
-/// jog and 6-7 cm at 3.9 m/s; runners' pelvis rises and falls 5-8 cm per step).
+/// Peak pelvis dip at mid-stance while running at `v` m/s (about 5 cm at a slow jog, 7 cm at a
+/// jog and 8.5 cm from 3.4 m/s): the body rises off each push and drops into the next landing.
 pub fn bob_amplitude(v: f32) -> f32 {
-    (0.02 + 0.012 * v).clamp(0.0, 0.07)
+    (0.03 + 0.016 * v).clamp(0.0, 0.085)
 }
 
-/// Ground contact time (s) of a jogging runner at `v` m/s: about 0.40 s at 1.5 m/s (the 100STYLE
-/// jog), 0.29 s at 2.3 m/s and 0.24 s at 3.9 m/s (Burns et al. 2021).
+/// Ground contact time (s) of a jogging runner at `v` m/s: about 0.33 s at 1.5 m/s and 0.23 s at
+/// 2.3 m/s, which leaves a short hop between steps even in a slow jog (the 100STYLE jog barely
+/// leaves the ground, so this is shorter than its 0.40 s), and about 0.24 s from 3 m/s
+/// (Burns et al. 2021).
 pub fn jog_contact_time(v: f32) -> f32 {
-    0.23 + 0.17 * (-(v - 1.5).max(0.0) / 0.75).exp()
+    0.20 + 0.13 * (-(v - 1.5).max(0.0) / 0.5).exp()
 }
 
 /// Stance share of a gait cycle at running speed `v` (m/s): contact time over the jogging
@@ -419,7 +422,7 @@ mod tests {
 
     #[test]
     fn duty_factor_matches_runner_data() {
-        assert!((duty_factor(1.5) - 0.50).abs() < 0.01);
+        assert!((duty_factor(1.5) - 0.42).abs() < 0.01);
         assert!((duty_factor(3.9) - 0.32).abs() < 0.01);
         assert!((duty_factor(6.4) - 0.26).abs() < 0.01);
     }
