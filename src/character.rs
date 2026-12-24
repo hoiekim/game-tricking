@@ -455,6 +455,9 @@ pub fn bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
     }
 }
 
+/// Share of the lumbar forward bend the visible pelvis takes while running.
+const PELVIS_LEAN_SHARE: f32 = 0.6;
+
 fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
     let telem = world.compute_telemetry();
 
@@ -545,6 +548,18 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
             q_rshin = (shin_fix * q_rshin).normalize();
         }
     }
+
+    // While running the visible pelvis takes part of the lumbar bend (forward pitch only), so the
+    // hips and thighs lean with the trunk instead of staying upright under it. The torso and legs
+    // keep their world orientation; only the bend between them moves down into the pelvis.
+    let run_w = leg_solves.iter().flatten().map(|s| s.weight).fold(0.0f32, f32::max);
+    let q_pelvis = if run_w > 0.0 {
+        let rel = (q_pelvis.inverse() * q_torso).normalize();
+        let pitch = Quat::from_xyzw(rel.x, 0.0, 0.0, rel.w).normalize();
+        (q_pelvis * Quat::IDENTITY.slerp(pitch, PELVIS_LEAN_SHARE * run_w)).normalize()
+    } else {
+        q_pelvis
+    };
 
     let rb = world.run_blend.clamp(0.0, 1.0);
     let walk_f = rb.sqrt();

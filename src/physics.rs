@@ -3131,7 +3131,7 @@ pub const SHOULDER_LEAD: f32 = 1.4;
 /// targets a little, so without this each foot would be furthest forward before the opposite
 /// hand peaked. Measured on the visible character.
 pub fn visible_leg_delay(v: f32) -> f32 {
-    const PTS: [(f32, f32); 4] = [(1.36, 0.07), (2.24, 0.18), (3.74, 0.235), (5.84, 0.26)];
+    const PTS: [(f32, f32); 4] = [(1.36, 0.32), (2.24, 0.35), (3.74, 0.32), (5.84, 0.30)];
     if v <= PTS[0].0 {
         return PTS[0].1 * (v / PTS[0].0).clamp(0.0, 1.0);
     }
