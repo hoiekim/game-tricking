@@ -367,6 +367,9 @@ pub struct ParkourWorld {
     /// atan(v * turn rate / g), built up like `turn_lean`. Drawing only (the simulation keeps
     /// its own balance).
     pub visible_bank: f32,
+    /// How far the facing is turned to the left of the direction of travel (rad), smoothed: in a
+    /// curve the body faces a little into it.
+    pub travel_lead: f32,
     /// Smooth landing shock-absorption crouch intensity `[0..1]`
     pub landing_crouch: f32,
     pub prev_feet_grounded: bool,
@@ -552,6 +555,7 @@ impl ParkourWorld {
             turn_rate: 0.0,
             turn_lean: 0.0,
             visible_bank: 0.0,
+            travel_lead: 0.0,
             landing_crouch: 0.0,
             prev_feet_grounded: true,
             prev_push_off: false,
@@ -1303,10 +1307,17 @@ impl ParkourWorld {
             self.turn_lean += (bank - self.turn_lean) * (1.0 - (-dt / bank_time).exp());
             let full = (v_turn * self.turn_rate / 9.81).atan().clamp(-VISIBLE_MAX_BANK, VISIBLE_MAX_BANK);
             self.visible_bank += (full - self.visible_bank) * (1.0 - (-dt / bank_time).exp());
+            let lead = if telem.speed_horiz > 0.8 {
+                wrap_pi(self.facing_yaw - (-telem.pelvis_vel[0]).atan2(-telem.pelvis_vel[2]))
+            } else {
+                0.0
+            };
+            self.travel_lead += (lead - self.travel_lead) * (1.0 - (-dt / 0.3).exp());
         } else {
             self.turn_rate *= (-dt * 10.0).exp();
             self.turn_lean *= (-dt * 8.0).exp();
             self.visible_bank *= (-dt * 8.0).exp();
+            self.travel_lead *= (-dt * 8.0).exp();
         }
 
         // Heading basis vectors in world XZ plane (+Y up, right-handed: heading_right x heading_fwd = +Y)

@@ -797,13 +797,19 @@ fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Q
     // (`turn_lean_shares`); the back's lean replaces the simulation's own sideways bend, and the
     // head leans a little less than the back (it stays nearer level).
     let (hips_share, back_share) = crate::gait_profile::turn_lean_shares(fl.speed, fl.leg_len);
-    let bank = world.visible_bank.to_degrees() * back_share;
+    // The back's share is its lean seen along the path. In a curve the body faces a little into
+    // the turn, which already shows some of its forward lean as a lean into the turn; the lean
+    // about the body's own facing is what is left.
+    let back_fwd = (pl.get(Channel::SpineLow) + pl.get(Channel::SpineMid) + pl.get(Channel::SpineUp)) / 3.0;
+    let along_path = (world.visible_bank * back_share).tan();
+    let lead = world.travel_lead;
+    let bank = ((along_path - back_fwd.to_radians().tan() * lead.sin()) / lead.cos()).atan().to_degrees();
     // The lowest third of the back is the pelvis, which leans as the hips do; the two thirds
     // above lean further, so the back as a whole leans its share.
     let low_bank = world.visible_bank.to_degrees() * hips_share;
     let high_bank = 0.5 * (3.0 * bank - low_bank);
-    let bank_w = (bank.abs() / 3.0).clamp(0.0, 1.0);
-    let bank_q = bank_rotation(world, back_share);
+    let bank_w = (world.visible_bank.to_degrees().abs() / 3.0).clamp(0.0, 1.0);
+    let bank_q = Quat::from_axis_angle(f, -bank.to_radians());
     // Side-view angle `a` (deg from vertical, + = forward), keeping the line's sideways part
     // (or, in a turn, leaning it `-side` degrees into the turn).
     let set_leaning = |rot: &mut [Quat; RigBone::COUNT], b: usize, child: usize, a: f32, side: f32, follow: &[usize]| {
@@ -816,9 +822,6 @@ fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Q
         let kept = (f * (m * sa) + up * (m * ca) + right * z).normalize_or_zero();
         let banked = (f * a.to_radians().tan() + up + right * side.to_radians().tan()).normalize_or_zero();
         aim(rot, b, child, kept.lerp(banked, bank_w) * d.length(), follow);
-    };
-    let set = |rot: &mut [Quat; RigBone::COUNT], b: usize, child: usize, a: f32, follow: &[usize]| {
-        set_leaning(rot, b, child, a, -bank, follow)
     };
     // Turn bones about the vertical through their own joints.
     let spin = |rot: &mut [Quat; RigBone::COUNT], bs: &[usize], deg: f32| {
@@ -841,13 +844,19 @@ fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Q
     // world, not relative to the skeleton's standing pose), through the pelvis, spine and chest
     // bones. The head takes the profile's neck-to-head lean.
     let target = [pl.get(Channel::SpineLow), pl.get(Channel::SpineMid), pl.get(Channel::SpineUp)];
-    for _ in 0..4 {
+    // In a turn the upper two thirds take what keeps the line from the hips to the neck at the
+    // back's lean (the pelvis's own lean also carries the hips out a little).
+    let side_of = |d: Vec3| d.dot(right).atan2(d.y).to_degrees();
+    let mut high_side = -high_bank;
+    for _ in 0..5 {
         let j = joints(&rot);
         let got = spine_thirds(&j, lean);
         let e: [f32; 3] = std::array::from_fn(|k| target[k] - got[k]);
         set_leaning(&mut rot, 0, 1, lean(j[1] - j[0]) + e[0], -low_bank, &[]);
-        set_leaning(&mut rot, 1, 2, lean(j[2] - j[1]) + e[1], -high_bank, &[]);
-        set_leaning(&mut rot, 2, 3, lean(j[3] - j[2]) + e[2], -high_bank, &[5, 9]);
+        set_leaning(&mut rot, 1, 2, lean(j[2] - j[1]) + e[1], high_side, &[]);
+        set_leaning(&mut rot, 2, 3, lean(j[3] - j[2]) + e[2], high_side, &[5, 9]);
+        let j = joints(&rot);
+        high_side += 1.5 * (-bank - side_of(j[3] - hipmid(&j)));
     }
     set_leaning(&mut rot, 3, 4, pl.get(Channel::Head), -0.6 * bank, &[4]);
     for _ in 0..2 {
