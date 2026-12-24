@@ -29,14 +29,14 @@ pub mod tuning {
     pub const LEAN_SCALE: f32 = 1.15;
     pub const REACH_SCALE: f32 = 0.78;
     /// How far ahead the lean is judged with the current rotation (s).
-    pub const LOOK_AHEAD: f32 = 0.0475;
+    pub const LOOK_AHEAD: f32 = 0.04;
     /// This long before a shaky landing the legs start reaching for the right spot (s), if the body
     /// won't lean more than `PREPARE_LEAN` (rad) by then.
-    pub const PREPARE_TIME: f32 = 0.141;
-    pub const PREPARE_LEAN: f32 = 1.45;
+    pub const PREPARE_TIME: f32 = 0.169;
+    pub const PREPARE_LEAN: f32 = 1.34;
     /// Below this instability a landing is stable, above `LOST` it can't be saved.
     pub const STABLE: f32 = 0.42;
-    pub const LOST: f32 = 1.16;
+    pub const LOST: f32 = 1.18;
     /// Vertical speed (m/s) from which hard landings get less forgiving, and at which legs fold.
     pub const HARD_LANDING: f32 = 6.5;
     /// Horizontal speed (m/s) that legs can simply carry on running out of, by direction.
@@ -46,85 +46,85 @@ pub mod tuning {
     pub const LOST_BY_EXPERIENCE: [f32; 2] = [0.88, 1.10];
 
     /// The legs also start reaching when more rotation than this is left (rad/s).
-    pub const PREPARE_SPIN: f32 = 1.45;
+    pub const PREPARE_SPIN: f32 = 2.31;
     /// The feet come down where the landing takes `ROTATION_TAKEN` of the rotation and
     /// `BRAKE_ON_LANDING` of the speed over ground out of the body, while the legs drive it up at
     /// `LEG_DRIVE` (m/s). They reach up to `REACH_LIMIT` (m) from the hips, and go `REACH_SHARE` of the way from where they are now. Legs that swing far in the
     /// air turn the trunk the other way.
-    pub const ROTATION_TAKEN: f32 = 0.806;
-    pub const BRAKE_ON_LANDING: f32 = 0.326;
-    pub const LEG_DRIVE: f32 = 1.51;
-    pub const REACH_LIMIT: f32 = 0.453;
-    pub const REACH_SHARE: f32 = 0.928;
+    pub const ROTATION_TAKEN: f32 = 1.12;
+    pub const BRAKE_ON_LANDING: f32 = 0.418;
+    pub const LEG_DRIVE: f32 = 2.36;
+    pub const REACH_LIMIT: f32 = 0.413;
+    pub const REACH_SHARE: f32 = 0.922;
 
     /// A tuck let go early is held on while the open body, with this inertia (kg m^2), would come
     /// to the floor more than `SHORT_OF_UPRIGHT` (rad) short of upright. The center of mass is
     /// `LANDING_HEIGHT` (m) up at touchdown.
-    pub const OPEN_INERTIA: f32 = 8.76;
-    pub const SHORT_OF_UPRIGHT: f32 = -0.238;
-    pub const LANDING_HEIGHT: f32 = 0.831;
+    pub const OPEN_INERTIA: f32 = 8.11;
+    pub const SHORT_OF_UPRIGHT: f32 = -0.439;
+    pub const LANDING_HEIGHT: f32 = 0.847;
 
     /// Strongest push of both legs and of one (N), for a body of 64 kg.
     pub const LEGS_FORCE: f32 = 6000.0;
     pub const LEG_FORCE: f32 = 4200.0;
     /// Power (W) that legs can put into the speed over ground.
-    pub const LEG_POWER: f32 = 1400.0;
+    pub const LEG_POWER: f32 = 3500.0;
     /// Push (N) of a leg that isn't under the body, while still coming down fast and after. More
     /// would only throw the body farther away. It never drops below `LEAST_PUSH` of the weight.
-    pub const THROW_FALLING: f32 = 3130.0;
-    pub const THROW_FORCE: f32 = 1120.0;
-    pub const LEAST_PUSH: f32 = 0.2;
+    pub const THROW_FALLING: f32 = 3160.0;
+    pub const THROW_FORCE: f32 = 1720.0;
+    pub const LEAST_PUSH: f32 = 0.285;
     /// Shoe on concrete.
     pub const FRICTION: f32 = 1.0;
     /// Sole from the ankle: toes, heel and half the width (m).
-    pub const TOES: f32 = 0.17;
-    pub const HEEL: f32 = 0.09;
-    pub const HALF_WIDTH: f32 = 0.05;
+    pub const TOES: f32 = 0.21;
+    pub const HEEL: f32 = 0.12;
+    pub const HALF_WIDTH: f32 = 0.08;
     /// Stiffness (1/s^2) and damping (1/s) with which the legs right the trunk and lift the hips to
     /// `STAND_HEIGHT` (m).
-    pub const RIGHTING: [f32; 2] = [104.0, 13.8];
-    pub const STAND_UP: [f32; 2] = [141.0, 26.3];
-    pub const STAND_HEIGHT: f32 = 0.966;
+    pub const RIGHTING: [f32; 2] = [81.9, 16.2];
+    pub const STAND_UP: [f32; 2] = [148.0, 24.2];
+    pub const STAND_HEIGHT: f32 = 0.96;
     /// How hard the legs brake the speed over ground (1/s), and how far beyond the stopping point
     /// the soles press.
-    pub const BRAKE: f32 = 2.77;
-    pub const PRESS: f32 = 1.49;
+    pub const BRAKE: f32 = 2.7;
+    pub const PRESS: f32 = 1.74;
     /// Share of the sideways push that goes into righting the body, the rest brakes it.
     pub const RIGHTING_SHARE: f32 = 1.0;
     /// Lever (s) with which a rotation moves the stopping point.
-    pub const SPIN_LEVER: f32 = 0.0253;
-    pub const LEG_STIFFNESS: f32 = 5270.0;
+    pub const SPIN_LEVER: f32 = 0.0806;
+    pub const LEG_STIFFNESS: f32 = 5890.0;
 
     /// The stopping point this far outside the soles (m) calls for a step, once the legs have
     /// slowed the drop to `ABSORBED` (m/s).
-    pub const OUT_OF_BALANCE: f32 = 0.0872;
+    pub const OUT_OF_BALANCE: f32 = 0.109;
     pub const ABSORBED: f32 = 0.0;
     /// Balance steps: how many, how long each takes (s), more per meter, and how far a foot
     /// reaches (m).
     pub const MAX_STEPS: u32 = 7;
-    pub const STEP_TIME: f32 = 0.162;
-    pub const STEP_TIME_PER_M: f32 = 0.05;
+    pub const STEP_TIME: f32 = 0.176;
+    pub const STEP_TIME_PER_M: f32 = 0.115;
     pub const STEP_REACH: f32 = 0.70;
     /// The foot goes this far past the stopping point (m), as reckoned this long after it lands (s).
-    pub const STEP_MARGIN: f32 = 0.0281;
-    pub const STEP_DELAY: f32 = 0.0704;
+    pub const STEP_MARGIN: f32 = 0.0304;
+    pub const STEP_DELAY: f32 = 0.0565;
     /// Lift of a step (m), the part of it spent moving across, how much of its speed the leg motors
     /// are told, and how close to its goal the foot may land early (m).
     pub const STEP_LIFT: f32 = 0.12;
-    pub const SWING_ACROSS: f32 = 0.74;
-    pub const SWING_LEAD: f32 = 0.729;
+    pub const SWING_ACROSS: f32 = 0.821;
+    pub const SWING_LEAD: f32 = 0.765;
     pub const STEP_ARRIVED: f32 = 0.03;
     /// The feet stay this far apart sideways (m). Stepping twice with one foot counts as this much
     /// farther from the goal (m), and a planted leg longer than `LEG_LET_GO` (m) comes off.
-    pub const FEET_APART: f32 = 0.108;
-    pub const SAME_FOOT: f32 = 0.124;
+    pub const FEET_APART: f32 = 0.115;
+    pub const SAME_FOOT: f32 = 0.0975;
     pub const LEG_LET_GO: f32 = 1.0;
 
     /// Lean (rad) that a landing at a run still runs out of, forward and any other way.
     pub const RUNNER_LEAN: [f32; 2] = [0.85, 0.45];
     /// Faster ahead than this (m/s), leaning less (rad) and rotating slower (rad/s), a saved
     /// landing carries on as a run.
-    pub const RUN_ON: [f32; 3] = [1.14, 0.3, 2.0];
+    pub const RUN_ON: [f32; 3] = [1.06, 0.3, 2.0];
     /// The fight is lost beyond this lean (rad), below this pelvis height (m) or after this (s).
     pub const GIVE_UP_LEAN: f32 = 1.10;
     pub const GIVE_UP_HEIGHT: f32 = 0.40;
