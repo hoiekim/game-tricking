@@ -1355,6 +1355,18 @@ impl ParkourWorld {
                 }
                 _ => procedural,
             };
+            // Once a run has held its pace for a moment it takes its step rate from the gait
+            // profiles (relative to leg length); short run-ups into tricks keep the timing above.
+            let v = telem.speed_horiz.max(1.2 * effective_run_mag);
+            let held = ((self.steady_run_time - 0.6) / 0.6).clamp(0.0, 1.0);
+            let held = held * held * (3.0 - 2.0 * held) * settled;
+            let cadence = if v < 1.2 {
+                cadence
+            } else {
+                let profile =
+                    std::f32::consts::TAU / crate::gait_profile::stride_time(v, crate::gait_profile::RUN_LEG);
+                cadence + (profile - cadence) * held
+            };
             self.gait_phase = (self.gait_phase + dt * cadence) % (std::f32::consts::TAU);
         } else {
             self.run_blend = (self.run_blend - dt * 6.5).max(0.0);
