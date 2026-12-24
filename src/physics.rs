@@ -1747,7 +1747,9 @@ impl ParkourWorld {
             input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35);
 
         // 2. Subconscious Active Balance, Surface-Aware Support & Wall-Safe Locomotion
-        if telem.feet_grounded
+        // (A run that has only bounced off the ground for a moment, as in a hard turn, is still
+        // held up: a runner's legs don't fold under them between two steps.)
+        if (telem.feet_grounded || (bouncing && pelvis_iso.translation.vector.y - telem.ground_y < pose.target_pelvis_height))
             && !wants_bend_down
             && self.takeoff_drive.remaining <= 0.0
             && self.push.phase != PushPhase::Extend
@@ -1788,11 +1790,11 @@ impl ParkourWorld {
             let mut desired_vel = if cmd_speed > 1e-3 {
                 let align = (cmd.dot(&heading_fwd) / cmd_speed).max(0.0);
                 // A sprinter steers round a curve rather than braking to turn: speed drops only
-                // somewhat (to 75% for a quarter turn, half for a U-turn) while the heading
+                // somewhat (to 85% for a quarter turn, 70% for a U-turn) while the heading
                 // bends, and the curve tightens as the speed comes off.
                 let sprint = ((self.gait_speed - SPRINT_TURN_FROM) / 2.0).clamp(0.0, 1.0);
                 let cos_d = cmd.dot(&heading_fwd) / cmd_speed;
-                let curve = 1.0 - 0.25 * (1.0 - cos_d);
+                let curve = 1.0 - 0.15 * (1.0 - cos_d);
                 let align = align + (curve - align) * sprint;
                 let along = heading_fwd * (cmd_speed * align);
                 let k = ((telem.speed_horiz - 0.5) / 2.5).clamp(0.0, 1.0);
@@ -3184,7 +3186,7 @@ pub const SHOULDER_LEAD: f32 = 1.4;
 /// targets a little, so without this each foot would be furthest forward before the opposite
 /// hand peaked. Measured on the visible character.
 pub fn visible_leg_delay(v: f32) -> f32 {
-    const PTS: [(f32, f32); 4] = [(1.36, 0.12), (2.24, 0.16), (3.74, 0.17), (5.84, 0.09)];
+    const PTS: [(f32, f32); 4] = [(1.36, 0.12), (2.24, 0.16), (3.74, 0.17), (5.84, 0.13)];
     if v <= PTS[0].0 {
         return PTS[0].1 * (v / PTS[0].0).clamp(0.0, 1.0);
     }

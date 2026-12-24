@@ -65,9 +65,10 @@ pub const BRUSH_HEIGHT: f32 = 0.025;
 pub const RUN_LIFT: f32 = 0.09;
 
 /// Rise and fall of the hips over each step while running at `v` m/s: about 9 cm in a jog (the
-/// recorded jog bobs 9 cm at 1.6 m/s), easing to 7 cm at a sprint, whose steps are flatter.
+/// recorded jog bobs 9 cm at 1.6 m/s), flattening to 3.5 cm at a sprint (the recorded sprint,
+/// LAFAN1 sprint1, bobs about 3 cm at 5.6 m/s).
 pub fn bob_amplitude(v: f32) -> f32 {
-    (0.09 - 0.005 * (v - 1.8).max(0.0)).clamp(0.07, 0.09)
+    (0.09 - 0.0135 * (v - 1.8).max(0.0)).clamp(0.035, 0.09)
 }
 
 /// Shape of the hips' bob over a step, from -1 (lowest) to 1 (highest), at gait cycle phase
@@ -88,7 +89,8 @@ pub fn bob_shape(cycle_phase: f32, duty: f32) -> f32 {
 
 /// Ground contact time (s) of a runner at `v` m/s: about 0.32 s at 1.4 m/s, which with the
 /// cadence leaves the short hop of the recorded jog (both feet off the ground for about 80 ms),
-/// 0.30 s at 2.2 m/s, 0.20 s at 3.7 m/s and 0.11 s at a sprint, where the flight is longer.
+/// 0.30 s at 2.2 m/s, 0.20 s at 3.7 m/s and 0.15 s at a sprint (the recorded sprint spends
+/// about 0.2 s on the ground and 70 ms in the air per step at 5.6 m/s, counted in 33 ms frames).
 pub fn jog_contact_time(v: f32) -> f32 {
     // Faster runners spend less time on the ground: about 0.17 s at 3.7 m/s and 0.11 s at a
     // sprint, which keeps the stance short enough to stay under and behind the hips.
@@ -97,12 +99,12 @@ pub fn jog_contact_time(v: f32) -> f32 {
     } else if v < 3.74 {
         0.29 - 0.073 * (v - 2.5)
     } else {
-        (0.20 - 0.043 * (v - 3.74)).max(0.11)
+        (0.20 - 0.024 * (v - 3.74)).max(0.14)
     }
 }
 
 /// Stance share of a gait cycle at running speed `v` (m/s): contact time over the cycle time
-/// (0.40 at 1.5 m/s, 0.26 at 3.9 m/s and 0.20 at 6.4 m/s).
+/// (0.40 at 1.5 m/s, 0.26 at 3.9 m/s and 0.25 at 6.4 m/s).
 pub fn duty_factor(v: f32) -> f32 {
     let cycle_hz = 1.26 + 0.10 * ((v - 1.55) / 2.35).clamp(0.0, 1.0) + 0.17 * (v - 3.9).max(0.0);
     (jog_contact_time(v) * cycle_hz).clamp(0.18, 0.55)
@@ -289,7 +291,9 @@ impl FootLockSolver {
         let leg_len = legs[0].thigh_len + legs[0].shin_len;
         let stance_len = speed * stance_time;
         let touch = TOUCHDOWN_AHEAD - 0.025 * (speed - 2.5).clamp(0.0, 3.5);
-        let ahead = (touch * leg_len).max(stance_len - MAX_BEHIND * leg_len);
+        // A sprinter's push-off reaches further behind (the stance is long at speed).
+        let behind = MAX_BEHIND + 0.06 * smoothstep((speed - 3.74) / 2.1);
+        let ahead = (touch * leg_len).max(stance_len - behind * leg_len);
         let half_stance = if speed > 1e-3 { scale(v, ahead / speed) } else { [0.0; 3] };
         let swing_time = (1.0 - duty) / rate;
 
@@ -577,7 +581,7 @@ mod tests {
     fn duty_factor_matches_runner_data() {
         assert!((duty_factor(1.5) - 0.40).abs() < 0.01);
         assert!((duty_factor(3.9) - 0.26).abs() < 0.01);
-        assert!((duty_factor(6.4) - 0.20).abs() < 0.01);
+        assert!((duty_factor(6.4) - 0.25).abs() < 0.01);
     }
 
     /// Runs the planner on a body moving at `speed` and returns the max planted-foot slip (m) and

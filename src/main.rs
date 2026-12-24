@@ -1101,8 +1101,8 @@ fn capture_demo_driver_system(
             // The full-speed turns start where the floor is clear all the way round the turn.
             let start = match clip {
                 7 => rapier3d::prelude::Vector::new(-1.0, 0.94, 5.0),
-                8 => rapier3d::prelude::Vector::new(-8.0, 0.94, 4.0),
-                9 => rapier3d::prelude::Vector::new(0.0, 0.94, 0.0),
+                8 => rapier3d::prelude::Vector::new(6.0, 0.94, 4.0),
+                9 => rapier3d::prelude::Vector::new(-1.0, 0.94, 5.0),
                 _ => rapier3d::prelude::Vector::new(0.0, 0.94, 5.0),
             };
             sim.world = ParkourWorld::new_at(start);
@@ -1111,7 +1111,9 @@ fn capture_demo_driver_system(
             sim.active_demo = None;
             cap.sim_elapsed = 0.0;
             let mag = if clip >= 6 { 1.0 } else { 0.4 };
-            let warm = LimbInput { move_dir: [0.0, mag], ..Default::default() };
+            // Clip 8 sets off along -X (so its right turn has clear floor), the rest along -Z.
+            let warm_dir = if clip == 8 { [-mag, 0.0] } else { [0.0, mag] };
+            let warm = LimbInput { move_dir: warm_dir, ..Default::default() };
             // Long enough for the run to settle (the subconscious takes over after about 1.4 s).
             for _ in 0..(if clip >= 7 { 80 } else { 100 }) {
                 sim.world.step(1.0 / 60.0, warm);
@@ -1132,7 +1134,8 @@ fn capture_demo_driver_system(
                 4 if t > 0.8 => dir(-20.0, 0.4),
                 5 => dir(10.0 * (std::f32::consts::TAU * 1.3 * t).sin(), 0.4),
                 7 if t > 0.4 => dir(45.0, 1.0),
-                8 if t > 0.4 => [1.0, 0.0],
+                8 if t > 0.4 => [0.0, 1.0],
+                8 => [-1.0, 0.0],
                 9 if t > 0.4 => [0.0, -1.0],
                 6..=9 => [0.0, 1.0],
                 _ => [0.0, 0.4],
