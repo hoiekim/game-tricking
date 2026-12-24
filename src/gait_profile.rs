@@ -31,20 +31,46 @@ pub enum Channel {
     Knee,
     /// Ankle-to-toe line below horizontal, + = toes down (deg).
     FootPitch,
-    /// Lean of hips to neck from vertical, + = forward (deg).
-    Trunk,
-    /// Lean of mid-back to neck (deg).
-    UpperTrunk,
+    /// Lean from vertical (+ = forward, deg) of the lowest third of the back: from the point
+    /// between the hip joints, along the spine joints, a third of the way to the neck.
+    SpineLow,
+    /// Lean of the middle third of the back (deg).
+    SpineMid,
+    /// Lean of the top third of the back, up to the neck (deg).
+    SpineUp,
     /// Lean of neck to head (deg).
     Head,
-    /// Shoulder-to-elbow angle from the upper trunk's downward line, + = elbow forward (deg).
+    /// Shoulder-to-elbow angle from the downward line of the top third of the back, + = elbow
+    /// forward (deg).
     UpperArm,
     /// Elbow bend (deg).
     Elbow,
+    /// Turn of the shoulder line about the vertical, + = right shoulder forward (deg).
+    ChestTurn,
+    /// Turn of the hip line, + = right hip forward (deg).
+    PelvisTurn,
+    /// Upper arm's angle out to the side (seen from the front), + = elbow out (deg).
+    ArmOut,
+    /// Forearm's angle out to the side, + = hand out from the elbow (deg).
+    ForearmOut,
 }
-pub const CHANNELS: usize = 9;
-const NAMES: [&str; CHANNELS] =
-    ["hip_height", "thigh", "knee", "foot_pitch", "trunk", "upper_trunk", "head", "upper_arm", "elbow"];
+pub const CHANNELS: usize = 14;
+const NAMES: [&str; CHANNELS] = [
+    "hip_height",
+    "thigh",
+    "knee",
+    "foot_pitch",
+    "spine_low",
+    "spine_mid",
+    "spine_up",
+    "head",
+    "upper_arm",
+    "elbow",
+    "chest_turn",
+    "pelvis_turn",
+    "arm_out",
+    "forearm_out",
+];
 
 #[derive(Debug, Clone)]
 pub struct GaitProfile {
@@ -60,7 +86,7 @@ pub struct GaitProfile {
     /// played relative to it, since each skeleton's ankle-to-toe line slopes differently.
     pub flat_pitch: f32,
     /// Lean (deg) of the recorded skeleton's trunk, upper trunk and head lines with the actor
-    /// standing still; those channels are played relative to it.
+    /// standing still (for reference; the game plays those lines as seen).
     pub rest: [f32; 3],
     pub samples: Vec<[f32; CHANNELS]>,
 }
@@ -179,20 +205,6 @@ pub fn foot_lift(v: f32, leg: f32, p: f32) -> f32 {
     let s = sprint_share(v, leg);
     let flat = jog().flat_pitch + (sprint().flat_pitch - jog().flat_pitch) * s;
     pose(v, leg, p).get(Channel::FootPitch) - flat
-}
-
-/// Trunk, upper trunk and head lean (deg) at stride phase `p`, above the recorded skeleton's
-/// standing lean.
-pub fn trunk_lean(v: f32, leg: f32, p: f32) -> [f32; 3] {
-    let s = sprint_share(v, leg);
-    let g = pose(v, leg, p);
-    let (a, b) = (jog().rest, sprint().rest);
-    let rest: [f32; 3] = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * s);
-    [
-        g.get(Channel::Trunk) - rest[0],
-        g.get(Channel::UpperTrunk) - rest[1],
-        g.get(Channel::Head) - rest[2],
-    ]
 }
 
 /// The blended pose of the left side at stride phase `p` (use `p + 0.5` for the right side).

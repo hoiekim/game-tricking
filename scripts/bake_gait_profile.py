@@ -13,15 +13,21 @@ travel:
   thigh        thigh angle from straight down, + = knee forward (deg)
   knee         knee bend (deg)
   foot_pitch   ankle-to-toe line below horizontal, + = toes down (deg)
-  trunk        lean of hips-to-neck from vertical, + = forward (deg)
-  upper_trunk  lean of mid-back-to-neck (deg)
+  spine_low    lean from vertical (+ = forward, deg) of the lowest third of the back, from the
+               point between the hip joints along the spine joints to the neck
+  spine_mid    lean of the middle third of the back (deg)
+  spine_up     lean of the top third of the back, up to the neck (deg)
   head         lean of neck-to-head (deg)
-  upper_arm    shoulder-to-elbow angle, + = elbow forward, measured from the upper trunk's
-               downward line (deg)
+  upper_arm    shoulder-to-elbow angle, + = elbow forward, measured from the downward line of
+               the top third of the back (deg)
   elbow        elbow bend (deg)
+  chest_turn   turn of the shoulder line about the vertical, + = right shoulder forward (deg)
+  pelvis_turn  turn of the hip line, + = right hip forward (deg)
+  arm_out      upper arm's angle out to the side (from the front), + = elbow out (deg)
+  forearm_out  forearm's angle out to the side, + = hand out from the elbow (deg)
 Header values: speed_hat (speed / sqrt(g * leg)), stride_time_hat (stride time /
-sqrt(leg / g)), duty (share of the stride a foot is on the floor), step_width (ankle's
-distance out from the middle, in leg lengths), flat_pitch (foot pitch with the foot flat on
+sqrt(leg / g)), duty (share of the stride a foot is on the floor), step_width (a footprint's
+distance out from the line the hips travel along, in leg lengths), flat_pitch (foot pitch with the foot flat on
 the floor: the lowest pitch during the stance) and rest_trunk, rest_upper_trunk and rest_head
 (those lines' lean with the actor standing still). The game plays these four channels relative
 to their flat or standing values, since every skeleton places its joints differently.
@@ -105,6 +111,22 @@ def angle(a, b):
     return np.degrees(np.arccos(np.clip(c, -1, 1)))
 
 
+SPINE = ['Chest', 'Chest2', 'Chest3', 'Chest4']
+
+
+def along(pts, t):
+    """Point a share `t` of the way along each frame's polyline `pts` (frames, k, 3)."""
+    seg = np.linalg.norm(np.diff(pts, axis=1), axis=2)
+    cum = np.concatenate([np.zeros((len(pts), 1)), np.cumsum(seg, 1)], 1)
+    x = t * cum[:, -1]
+    out = np.zeros((len(pts), 3))
+    for f in range(len(pts)):
+        i = min(np.searchsorted(cum[f], x[f], side='right') - 1, pts.shape[1] - 2)
+        u = (x[f] - cum[f, i]) / max(seg[f, i], 1e-9)
+        out[f] = pts[f, i] * (1 - u) + pts[f, i + 1] * u
+    return out
+
+
 def main():
     clip, out, name = sys.argv[1:4]
     vmin, vmax = (float(sys.argv[4]), float(sys.argv[5])) if len(sys.argv) > 5 else (1.4, 2.2)
@@ -112,9 +134,11 @@ def main():
     n = len(J['Hips'])
     names = dict(hip='Hip', knee='Knee', ankle='Ankle', toe='Toe', shoulder='Shoulder', elbow='Elbow', wrist='Wrist')
     mid, neck, head = J['Chest2'], J['Neck'], J['Head']
+    spine_names = SPINE
     leg = np.mean([np.linalg.norm(J[s + 'Hip'] - J[s + 'Knee'], axis=1).mean()
                    + np.linalg.norm(J[s + 'Knee'] - J[s + 'Ankle'], axis=1).mean() for s in ('Left', 'Right')])
     hipmid = (J['LeftHip'] + J['RightHip']) / 2
+    spine_pts = np.stack([hipmid] + [J[k] for k in spine_names] + [neck], 1)
     vel = np.gradient(hipmid[:, [0, 2]], dt, axis=0)
     k = 15
     vs = np.array([vel[max(0, i - k):i + k + 1].mean(0) for i in range(n)])
@@ -136,17 +160,30 @@ def main():
         c['knee'] = angle(J[s + 'Knee'] - J[s + 'Hip'], J[s + 'Ankle'] - J[s + 'Knee'])
         x, y = sag(fwd, J[s + 'Toe'] - J[s + 'Ankle'])
         c['foot_pitch'] = -np.degrees(np.arctan2(y, x))
-        c['trunk'] = lean(fwd, neck - hipmid)
-        c['upper_trunk'] = lean(fwd, neck - mid)
+        # The back from the hips to the neck, in three equal lengths along the spine joints:
+        # their lean shows how the back rounds.
+        for name, lo, hi in (('spine_low', 0.0, 1 / 3), ('spine_mid', 1 / 3, 2 / 3), ('spine_up', 2 / 3, 1.0)):
+            c[name] = lean(fwd, along(spine_pts, hi) - along(spine_pts, lo))
         c['head'] = lean(fwd, head - neck)
-        c['upper_arm'] = wrap(lean(fwd, J[s + 'Elbow'] - J[s + 'Shoulder']) - lean(fwd, mid - neck))
+        c['upper_arm'] = wrap(lean(fwd, J[s + 'Elbow'] - J[s + 'Shoulder']) - c['spine_up'] - 180.0)
         c['elbow'] = angle(J[s + 'Elbow'] - J[s + 'Shoulder'], J[s + 'Wrist'] - J[s + 'Elbow'])
-        side = np.stack([fwd[:, 1], -fwd[:, 0]], 1)  # right of travel
-        lat = (J[s + 'Ankle'] - hipmid)[:, [0, 2]]
-        c['width'] = np.abs(np.sum(lat * side, 1)) / leg
+        right = np.stack([-fwd[:, 1], np.zeros(n), fwd[:, 0]], 1)  # right of travel (x, y, z)
+        fwd3 = np.stack([fwd[:, 0], np.zeros(n), fwd[:, 1]], 1)
+        dotr = lambda v: np.sum(v * right, 1)
+        dotf = lambda v: np.sum(v * fwd3, 1)
+        turn = lambda v: np.degrees(np.arctan2(dotf(v), dotr(v)))
+        c['chest_turn'] = turn(J['RightShoulder'] - J['LeftShoulder'])
+        c['pelvis_turn'] = turn(J['RightHip'] - J['LeftHip'])
+        outward = 1.0 if s == 'Right' else -1.0
+        def side_angle(v):
+            return np.degrees(np.arctan2(outward * dotr(v), np.hypot(dotf(v), v[:, 1])))
+        c['arm_out'] = side_angle(J[s + 'Elbow'] - J[s + 'Shoulder'])
+        c['forearm_out'] = side_angle(J[s + 'Wrist'] - J[s + 'Elbow'])
+        c['lat'] = dotr(J[s + 'Ankle'] - hipmid)
         ch[s] = c
-    keys = ['hip_height', 'thigh', 'knee', 'foot_pitch', 'trunk', 'upper_trunk', 'head', 'upper_arm', 'elbow']
-    rows, times, duties, widths, speeds = [], [], [], [], []
+    keys = ['hip_height', 'thigh', 'knee', 'foot_pitch', 'spine_low', 'spine_mid', 'spine_up', 'head', 'upper_arm', 'elbow',
+            'chest_turn', 'pelvis_turn', 'arm_out', 'forearm_out']
+    rows, times, duties, widths, speeds, prints = [], [], [], [], [], []
     for s, o in (('Left', 'Right'), ('Right', 'Left')):
         td = [i for i in range(1, n) if contact[s][i] and not contact[s][i - 1]]
         for a, b in zip(td, td[1:]):
@@ -161,11 +198,34 @@ def main():
             while e < b and contact[s][e]:
                 e += 1
             t = np.linspace(a, b, N, endpoint=False)
-            rows.append([np.interp(t, np.arange(n), ch[s][k_]) for k_ in keys])
+            flip = {'chest_turn', 'pelvis_turn'} if s == 'Right' else set()
+            rows.append([(-1 if k_ in flip else 1) * np.interp(t, np.arange(n), ch[s][k_]) for k_ in keys])
             times.append((b - a) * dt)
             duties.append((e - a) / (b - a))
-            widths.append(ch[s]['width'][a:b].mean())
+            # Footprints: the ankle at mid-stance, for the step width below.
+            prints.append((a, s, J[s + 'Ankle'][(a + e) // 2][[0, 2]]))
             speeds.append(np.linalg.norm((hipmid[b] - hipmid[a])[[0, 2]]) / ((b - a) * dt))
+    # Step width: how far each footprint sits from the line joining the two footprints of the
+    # other foot either side of it (half the sideways gap between the feet).
+    allprints = []
+    for s_ in ('Left', 'Right'):
+        e_ = 0
+        for i in range(1, n):
+            if contact[s_][i] and not contact[s_][i - 1]:
+                e_ = i
+                while e_ < n and contact[s_][e_]:
+                    e_ += 1
+                if vmin <= speed[i] <= vmax:
+                    allprints.append((i, s_, J[s_ + 'Ankle'][(i + e_) // 2][[0, 2]]))
+    allprints.sort(key=lambda x: x[0])
+    for (i0, s0, p0), (i1, s1, p1), (i2, s2, p2) in zip(allprints, allprints[1:], allprints[2:]):
+        straight = np.degrees(np.arccos(np.clip(np.dot(fwd[i0], fwd[i2]), -1, 1))) < 8
+        steady = vmin <= speed[i0:i2].min() and speed[i0:i2].max() <= vmax
+        if s0 == s2 != s1 and (i2 - i0) * dt < 1.1 and straight and steady:
+            d = (p2 - p0) / max(np.linalg.norm(p2 - p0), 1e-6)
+            gap = abs(d[0] * (p1 - p0)[1] - d[1] * (p1 - p0)[0])
+            widths.append(0.5 * gap / leg)
+    print(f'step width from {len(widths)} footprints: {np.median(widths) * leg * 100:.1f} cm out from the middle')
     rows = np.mean(rows, 0)
     T, v = float(np.mean(times)), float(np.mean(speeds))
     print(f'{len(times)} strides, {v:.2f} m/s, stride {T:.3f} s, duty {np.mean(duties):.3f}, leg {leg:.3f} m')
@@ -183,7 +243,7 @@ def main():
         face *= np.sign(np.median(toe_dir[:, 0] * face[:, 0] + toe_dir[:, 2] * face[:, 1]))
         rest = [np.median(lean(face[still], (b - a)[still])) for a, b in ((hipmid, neck), (mid, neck), (neck, head))]
         f.write(f'speed_hat={v / np.sqrt(G * leg):.4f} stride_time_hat={T / np.sqrt(leg / G):.4f} '
-                f'duty={np.mean(duties):.4f} step_width={np.mean(widths):.4f} flat_pitch={stance.min():.2f} '
+                f'duty={np.mean(duties):.4f} step_width={np.median(widths):.4f} flat_pitch={stance.min():.2f} '
                 f'rest_trunk={rest[0]:.2f} rest_upper_trunk={rest[1]:.2f} rest_head={rest[2]:.2f}\n')
         f.write('phase,' + ','.join(keys) + '\n')
         for i in range(N):

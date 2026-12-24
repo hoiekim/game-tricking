@@ -731,6 +731,26 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
 /// While running, the visible trunk, head, arms and swinging feet take the gait profile's
 /// side-view angles at the visible legs' phase (`crate::gait_profile`). Sideways lean and twist
 /// stay as simulated; only the angle in the side view of the direction of travel changes.
+/// Lean (deg) of the lowest, middle and top thirds of the line from the point between the hip
+/// joints along the spine joints to the neck, measured by `lean`.
+pub fn spine_thirds(j: &[Vec3; RigBone::COUNT], lean: impl Fn(Vec3) -> f32) -> [f32; 3] {
+    let pts = [0.5 * (j[13] + j[17]), j[1], j[2], j[3]];
+    let seg: [f32; 3] = std::array::from_fn(|i| (pts[i + 1] - pts[i]).length());
+    let total: f32 = seg.iter().sum();
+    let at = |t: f32| {
+        let mut x = t * total;
+        for i in 0..3 {
+            if x <= seg[i] || i == 2 {
+                return pts[i].lerp(pts[i + 1], (x / seg[i].max(1e-6)).clamp(0.0, 1.0));
+            }
+            x -= seg[i];
+        }
+        pts[3]
+    };
+    let q = [at(0.0), at(1.0 / 3.0), at(2.0 / 3.0), at(1.0)];
+    std::array::from_fn(|k| lean(q[k + 1] - q[k]))
+}
+
 fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Quat; RigBone::COUNT] {
     use crate::gait_profile::{pose, Channel};
     let fl = &world.foot_lock;
@@ -743,21 +763,17 @@ fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Q
     let up = Vec3::Y;
     let right = Vec3::new(-f.z, 0.0, f.x);
     let lean = |d: Vec3| d.dot(f).atan2(d.y).to_degrees();
+    let turn_of = |d: Vec3| d.dot(f).atan2(d.dot(right)).to_degrees();
     let wrap = |a: f32| (a + 180.0).rem_euclid(360.0) - 180.0;
     let pl = pose(fl.speed, fl.leg_len, fl.cycle_phase);
     let pr = pose(fl.speed, fl.leg_len, fl.cycle_phase + 0.5);
     let mut rot = bones;
     let joints = |rot: &[Quat; RigBone::COUNT]| crate::get_up::BonePose { pelvis: Vec3::ZERO, rot: *rot }.joints();
-    // Turn bone `b` so the line from its joint to `child`'s has side-view angle `a` (deg from
-    // vertical, + = forward), keeping its sideways part; `follow` bones turn with it.
-    let set = |rot: &mut [Quat; RigBone::COUNT], b: usize, child: usize, a: f32, follow: &[usize]| {
+    // Turn bone `b` so the line from its joint to `child`'s points along `dir` (scaled to the
+    // line's length); `follow` bones turn with it.
+    let aim = |rot: &mut [Quat; RigBone::COUNT], b: usize, child: usize, dir: Vec3, follow: &[usize]| {
         let j = joints(rot);
-        let d = j[child] - j[b];
-        let (x, y, z) = (d.dot(f), d.y, d.dot(right));
-        let m = (x * x + y * y).sqrt();
-        let (sa, ca) = a.to_radians().sin_cos();
-        let nd = f * (m * sa) + up * (m * ca) + right * z;
-        if let (Some(d0), Some(d1)) = (d.try_normalize(), nd.try_normalize()) {
+        if let (Some(d0), Some(d1)) = ((j[child] - j[b]).try_normalize(), dir.try_normalize()) {
             let q = Quat::from_rotation_arc(d0, d1);
             rot[b] = (q * rot[b]).normalize();
             for &c in follow {
@@ -765,39 +781,64 @@ fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Q
             }
         }
     };
-    let hipmid = |j: &[Vec3; RigBone::COUNT]| 0.5 * (j[13] + j[17]);
-    // The upper trunk (mid-back to neck) and head take their angles above this skeleton's
-    // standing ones (each skeleton curves its spine and places its head joint differently); the
-    // lower trunk (pelvis and spine bones) then leans so the whole trunk, hips to neck, has the
-    // profile's lean.
-    let rest = {
-        let j = joints(&[Quat::IDENTITY; RigBone::COUNT]);
-        [lean(j[3] - hipmid(&j)), lean(j[3] - j[2]), lean(j[4] - j[3])]
+    // Side-view angle `a` (deg from vertical, + = forward), keeping the line's sideways part.
+    let set = |rot: &mut [Quat; RigBone::COUNT], b: usize, child: usize, a: f32, follow: &[usize]| {
+        let j = joints(rot);
+        let d = j[child] - j[b];
+        let (x, y, z) = (d.dot(f), d.y, d.dot(right));
+        let m = (x * x + y * y).sqrt();
+        let (sa, ca) = a.to_radians().sin_cos();
+        aim(rot, b, child, f * (m * sa) + up * (m * ca) + right * z, follow);
     };
-    let lift = crate::gait_profile::trunk_lean(fl.speed, fl.leg_len, fl.cycle_phase);
-    set(&mut rot, 2, 3, rest[1] + lift[1], &[5, 9]);
-    set(&mut rot, 3, 4, rest[2] + lift[2], &[4]);
-    // The whole trunk's lean is taken as it is (the line from the hips to the neck sits the same
-    // way in any skeleton standing upright, within a few degrees), so it reads the same side by
-    // side with the recording.
-    let trunk = pose(fl.speed, fl.leg_len, fl.cycle_phase).get(Channel::Trunk);
-    let _ = rest[0] + lift[0];
-    for _ in 0..3 {
+    // Turn bones about the vertical through their own joints.
+    let spin = |rot: &mut [Quat; RigBone::COUNT], bs: &[usize], deg: f32| {
+        let q = Quat::from_rotation_y(deg.to_radians());
+        for &b in bs {
+            rot[b] = (q * rot[b]).normalize();
+        }
+    };
+    let hipmid = |j: &[Vec3; RigBone::COUNT]| 0.5 * (j[13] + j[17]);
+    // Hips and shoulders turn about the vertical as the profile has them (+ = right side forward).
+    // A turn of the hip line is applied to the pelvis bone (the thighs are placed in the world
+    // by the foot planner and stay put).
+    {
         let j = joints(&rot);
-        let err = trunk - lean(j[3] - hipmid(&j));
-        let a0 = lean(j[1] - j[0]) + 1.6 * err;
-        let a1 = lean(j[2] - j[1]) + 1.6 * err;
-        set(&mut rot, 0, 1, a0, &[]);
-        set(&mut rot, 1, 2, a1, &[]);
+        let err = pl.get(Channel::PelvisTurn) - turn_of(j[17] - j[13]);
+        spin(&mut rot, &[0], err);
     }
-    // Moving the lower trunk moved the joints above it, not their bones' angles, so the upper
-    // trunk and head keep theirs.
-    for (g, (sh, el, hand)) in [(pl, (6usize, 7usize, 8usize)), (pr, (10, 11, 12))] {
+    // The back rounds as the recording's does: the lowest, middle and top thirds of the line
+    // from the hips along the spine joints to the neck each take the profile's lean (in the
+    // world, not relative to the skeleton's standing pose), through the pelvis, spine and chest
+    // bones. The head takes the profile's neck-to-head lean.
+    let target = [pl.get(Channel::SpineLow), pl.get(Channel::SpineMid), pl.get(Channel::SpineUp)];
+    for _ in 0..4 {
         let j = joints(&rot);
-        let trunk_down = lean(j[2] - j[3]);
+        let got = spine_thirds(&j, lean);
+        let e: [f32; 3] = std::array::from_fn(|k| target[k] - got[k]);
+        set(&mut rot, 0, 1, lean(j[1] - j[0]) + e[0], &[]);
+        set(&mut rot, 1, 2, lean(j[2] - j[1]) + e[1], &[]);
+        set(&mut rot, 2, 3, lean(j[3] - j[2]) + e[2], &[5, 9]);
+    }
+    set(&mut rot, 3, 4, pl.get(Channel::Head), &[4]);
+    for _ in 0..2 {
+        let j = joints(&rot);
+        let err = pl.get(Channel::ChestTurn) - turn_of(j[10] - j[6]);
+        spin(&mut rot, &[2, 5, 9], err);
+    }
+    // Arms point where the recording's do in the world: the upper arm's side-view angle is the
+    // profile's angle from the recording's own upper trunk line, and both arm bones take their
+    // angle out to the side.
+    let trunk_down = pl.get(Channel::SpineUp) + 180.0;
+    for (g, side, (sh, el, hand)) in [(pl, -1.0f32, (6usize, 7usize, 8usize)), (pr, 1.0, (10, 11, 12))] {
+        let dir = |sag: f32, out: f32| {
+            let (sa, ca) = sag.to_radians().sin_cos();
+            let (so, co) = out.to_radians().sin_cos();
+            f * (sa * co) + up * (ca * co) + right * (side * so)
+        };
         let ua = wrap(g.get(Channel::UpperArm) + trunk_down);
-        set(&mut rot, sh, el, ua, &[]);
-        set(&mut rot, el, hand, wrap(ua - g.get(Channel::Elbow)), &[hand]);
+        aim(&mut rot, sh, el, dir(ua, g.get(Channel::ArmOut)), &[]);
+        let fa = wrap(ua - g.get(Channel::Elbow));
+        aim(&mut rot, el, hand, dir(fa, g.get(Channel::ForearmOut)), &[hand]);
     }
     // A swinging foot takes the profile's pitch above flat (a planted one is already set by the
     // planner). This skeleton's ankle-to-toe line slopes down by `flat` with the foot flat.
