@@ -418,6 +418,10 @@ pub struct ParkourWorld {
     /// Seconds the visual foot planner keeps running after the body last counted as settled
     /// running.
     pub foot_lock_grace: f32,
+    /// Horizontal speed held over about a stride (m/s). Choosing between the mocap and the
+    /// procedural gait by it (rather than by the speed of the moment, which rises and falls
+    /// within every step) keeps the blend from flickering step to step.
+    pub gait_speed: f32,
 }
 
 /// Knobs for how much of grounded running the legs do versus external support forces (issue #1).
@@ -557,6 +561,7 @@ impl ParkourWorld {
             posture_authority: crate::posture::PostureAuthority::default(),
             familiar_motion_cap: 1.0,
             foot_lock_grace: 0.0,
+            gait_speed: 0.0,
         }
     }
 
@@ -1249,10 +1254,19 @@ impl ParkourWorld {
             && !input.arm_tuck
             && !input.push_off;
         self.steady_run_time = if plain_run { self.steady_run_time + dt } else { 0.0 };
+        // Follows rises at once and falls slowly: the top speed of the current stride.
+        let tau = if telem.speed_horiz > self.gait_speed { 0.03 } else { 0.6 };
+        self.gait_speed += (telem.speed_horiz - self.gait_speed) * (1.0 - (-dt / tau).exp());
         if wants_run && effective_run_mag > 0.08 {
             self.run_blend = (self.run_blend + dt * 5.0 * effective_run_mag).min(effective_run_mag);
-            let procedural = (3.0 + telem.speed_horiz * 1.32).clamp(3.2, 11.2);
-            let w = self.reference_weight(telem.speed_horiz);
+            // Jogging cadence doesn't drop below what runners use (about 2.5-2.7 steps/s
+            // between 1.5 and 3.9 m/s); the original formula gave under 2 steps/s at a jog,
+            // which made each stance long and the stride heavy.
+            // (It eases in as the run settles, so run-ups into tricks keep their timing.)
+            let base = (3.0 + telem.speed_horiz * 1.32).clamp(3.2, 11.2);
+            let settled = self.posture_authority.motor_share();
+            let procedural = base + (base.max(jog_cadence(telem.speed_horiz)) - base) * settled;
+            let w = self.reference_weight(self.gait_speed);
             let cadence = match &self.run_reference {
                 // Advance the reference cycle by distance travelled, so steps match the ground.
                 Some(r) if w > 0.0 => {
@@ -1365,7 +1379,7 @@ impl ParkourWorld {
             reference: self.run_reference.as_ref().map(|r| {
                 r.sample(crate::mocap_reference::cycle_phase_from_gait(self.gait_phase))
             }),
-            reference_weight: self.reference_weight(telem.speed_horiz),
+            reference_weight: self.reference_weight(self.gait_speed),
             settled: self.posture_authority.motor_share(),
         };
 
@@ -1603,9 +1617,12 @@ impl ParkourWorld {
                 (1900.0, 96.0, 1500.0, 1600.0, 86.0)
             };
 
-        // Leg motors keep their own gains: stiffer legs make the supported body bounce off the
-        // floor at speed. The rendered legs follow the targets instead (posture authority and
-        // visual foot planting in `character.rs`).
+        // Leg motors stiffen too, under the same walking/jogging-speed fade (stiffer legs at a
+        // run or sprint bounce the supported body off the floor).
+        let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) = {
+            let g = gain(auth.legs[0].min(auth.legs[1]));
+            (hip_stiff * g, hip_damp * g.sqrt(), hip_z_stiff * g, knee_stiff * g, knee_damp * g.sqrt())
+        };
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.l_hip) {
             let t = sph_targets(pose.l_hip);
             j.data.set_motor_position(JointAxis::AngX, t[0], hip_stiff, hip_damp);
@@ -3051,4 +3068,15 @@ pub const TURN_ACCEL: f32 = 60.0;
 /// held at `TURN_LATERAL_ACCEL` sideways when moving (about 3 rad/s at a 2.3 m/s jog).
 pub fn turn_rate_limit(v: f32) -> f32 {
     (TURN_LATERAL_ACCEL / v.max(0.1)).min(TURN_PIVOT_RATE)
+}
+
+/// Gait clock rate (rad/s, one cycle = two steps) of a jogging runner at `v` m/s: 2.52 steps/s
+/// at 1.55 m/s (the 100STYLE jog) rising to 2.72 at 3.9 m/s (Burns et al. 2021). Zero below a
+/// walk-to-jog speed of 1.2 m/s, where the original walking cadence applies.
+pub fn jog_cadence(v: f32) -> f32 {
+    if v < 1.2 {
+        return 0.0;
+    }
+    let steps = 2.52 + 0.20 * ((v - 1.55) / 2.35).clamp(0.0, 1.0);
+    std::f32::consts::PI * steps
 }

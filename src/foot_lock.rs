@@ -4,12 +4,13 @@
 //! running. This module plans where the *rendered* feet go instead: during plain grounded running
 //! each foot is planted on the floor for the stance part of its gait cycle, at the spot the hip
 //! will pass over at mid-stance, and swings to the next spot along an arc in between. The visible
-//! thigh and shin are then solved with two-bone IK from the physics hip, and the visible pelvis is
-//! lowered when a leg could not otherwise reach its foot. The simulation is unchanged;
+//! thigh and shin are then solved with two-bone IK from the physics hip. The visible pelvis dips
+//! smoothly through each stance and rises through flight (a runner's bob), and settles a little
+//! lower if a planted leg could not otherwise reach its foot. The simulation is unchanged;
 //! `character.rs` applies the result to the skinned mesh, and the gait report scores it.
 //!
-//! Stance length per cycle (duty factor) follows trained runners (Burns et al. 2021) and the
-//! 100STYLE jog: about 0.50 at 1.5 m/s, 0.32 at 3.9 m/s and 0.26 at 6.4 m/s.
+//! Stance length per cycle (duty factor) follows runners' contact times (Burns et al. 2021) and the
+//! 100STYLE jog: about 0.50 at 1.5 m/s, 0.39 at 2.3 m/s, 0.32 at 3.9 m/s and 0.26 at 6.4 m/s.
 
 type V3 = [f32; 3];
 
@@ -44,10 +45,27 @@ fn smoothstep(u: f32) -> f32 {
     u * u * (3.0 - 2.0 * u)
 }
 
-/// Stance share of a gait cycle at running speed `v` (m/s).
+/// Share of the stance length the foot lands ahead of the hip.
+pub const TOUCHDOWN_SHARE: f32 = 0.42;
+
+/// Peak pelvis dip at mid-stance while running at `v` m/s (about 4 cm at a slow jog, 5 cm at a
+/// jog and 6-7 cm at 3.9 m/s; runners' pelvis rises and falls 5-8 cm per step).
+pub fn bob_amplitude(v: f32) -> f32 {
+    (0.02 + 0.012 * v).clamp(0.0, 0.07)
+}
+
+/// Ground contact time (s) of a jogging runner at `v` m/s: about 0.40 s at 1.5 m/s (the 100STYLE
+/// jog), 0.29 s at 2.3 m/s and 0.24 s at 3.9 m/s (Burns et al. 2021).
+pub fn jog_contact_time(v: f32) -> f32 {
+    0.23 + 0.17 * (-(v - 1.5).max(0.0) / 0.75).exp()
+}
+
+/// Stance share of a gait cycle at running speed `v` (m/s): contact time over the jogging
+/// cycle time up to 3.9 m/s, then the trained-runner trend (0.26 at 6.4 m/s).
 pub fn duty_factor(v: f32) -> f32 {
     if v <= 3.9 {
-        (0.50 - 0.075 * (v - 1.5)).clamp(0.32, 0.55)
+        let cycle_hz = 1.26 + 0.10 * ((v - 1.55) / 2.35).clamp(0.0, 1.0);
+        (jog_contact_time(v) * cycle_hz).clamp(0.32, 0.55)
     } else {
         (0.32 - 0.024 * (v - 3.9)).clamp(0.24, 0.32)
     }
@@ -156,6 +174,8 @@ pub struct FootLockSolver {
     pub solves: [Option<LegSolve>; 2],
     /// Last visible pelvis drop (m, positive = lower).
     pub pelvis_drop: f32,
+    residual_drop: f32,
+    residual_drop_vel: f32,
 }
 
 impl Default for FootLockSolver {
@@ -171,6 +191,8 @@ impl Default for FootLockSolver {
             max_twist: 0.6,
             solves: [None, None],
             pelvis_drop: 0.0,
+            residual_drop: 0.0,
+            residual_drop_vel: 0.0,
         }
     }
 }
@@ -201,8 +223,9 @@ impl FootLockSolver {
         let rate = body.cycle_rate.max(0.3);
         let duty = duty_factor(speed);
         let stance_time = duty / rate;
-        // Plant where the hip will be at mid-stance.
-        let half_stance = scale(v, stance_time * 0.5);
+        // Plant a little ahead of the hip (runners land with the foot ahead of the body, and the
+        // longer part of stance is behind it, where the heel lifts toward toe-off).
+        let half_stance = scale(v, stance_time * TOUCHDOWN_SHARE);
 
         let mut planned = [[0.0_f32; 3]; 2];
         let mut planted_now = [false; 2];
@@ -261,22 +284,45 @@ impl FootLockSolver {
             }
         }
 
-        // Lower the visible pelvis just enough for both legs to reach their feet.
+        // The pelvis dips smoothly through each stance (lowest at mid-stance, as the knee
+        // flexes to take the weight) and rises through flight: a runner's vertical bob.
+        let bob = if w > 0.0 {
+            let u = body.cycle_phase - 0.5 * duty;
+            0.5 * bob_amplitude(speed) * (1.0 + (4.0 * std::f32::consts::PI * u).cos()) * w
+        } else {
+            0.0
+        };
+        // Lower the visible pelvis further only if a planted leg still can't reach its foot.
+        // (A swinging foot just tucks up short of its arc; behind the hip, the heel lifts and
+        // the ankle rolls up and forward over the ball of the foot, which adds reach.)
         let mut need = 0.0_f32;
         if w > 0.0 {
             for k in 0..2 {
+                if !planted_now[k] {
+                    continue;
+                }
                 let leg = &legs[k];
                 let reach = self.max_reach * (leg.thigh_len + leg.shin_len);
-                let t = lerp(leg.ankle, planned[k], w);
-                let dh = ((t[0] - leg.hip[0]).powi(2) + (t[2] - leg.hip[2]).powi(2)).sqrt();
+                let t = planned[k];
+                let rel = [t[0] - leg.hip[0], 0.0, t[2] - leg.hip[2]];
+                let mut dh = len(rel);
+                let mut ty = t[1];
+                if dot(rel, body.forward) < 0.0 {
+                    dh = (dh - self.foot_length).max(0.0);
+                    ty += 0.9 * self.foot_length;
+                }
                 let max_h = (reach * reach - dh.min(reach) * dh.min(reach)).sqrt();
-                need = need.max((leg.hip[1] - t[1]) - max_h);
+                need = need.max((leg.hip[1] - bob - ty) - max_h);
             }
         }
         let need = need.clamp(0.0, self.max_drop) * w;
-        // Drop quickly, recover gently, so the body doesn't jitter.
-        let max_rate = if need > self.drop { 2.5 } else { 0.8 };
-        self.drop += (need - self.drop).clamp(-max_rate * dt, max_rate * dt);
+        // Follow it with a critically damped spring: quickly down, and only slowly back up, so
+        // the extra drop settles to a steady offset instead of a second bounce per step.
+        let omega = if need > self.residual_drop { 40.0 } else { 3.0 };
+        let acc = omega * omega * (need - self.residual_drop) - 2.0 * omega * self.residual_drop_vel;
+        self.residual_drop_vel += acc * dt;
+        self.residual_drop = (self.residual_drop + self.residual_drop_vel * dt).max(0.0);
+        self.drop = (bob + self.residual_drop).min(self.max_drop + 0.02);
         self.pelvis_drop = self.drop;
 
         let mut out = [LegSolve {
