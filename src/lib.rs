@@ -8,6 +8,7 @@ pub mod gait_metrics;
 pub mod gait_profile;
 pub mod get_up;
 pub mod hud;
+pub mod inversion_camera;
 pub mod mocap_reference;
 pub mod motion_edits;
 pub mod physics;

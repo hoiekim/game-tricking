@@ -185,3 +185,176 @@ pub const PUSH_CASES: [(&str, f32, PushScript); 17] = [
         ..Default::default()
     }),
 ];
+
+/// How a case of `INVERSION_CASES` starts when it doesn't start on its feet: in the air at `height`
+/// above the floor, turned by the Euler angles `rot` and spinning at `spin` (rad/s).
+#[derive(Clone, Copy)]
+pub struct ThrownStart {
+    pub height: f32,
+    pub rot: [f32; 3],
+    pub vel: [f32; 3],
+    pub spin: [f32; 3],
+}
+
+/// One move that turns the body over, or nearly does, for checking the inversion-following camera.
+pub struct InversionCase {
+    pub name: &'static str,
+    /// Length in simulated seconds.
+    pub seconds: f32,
+    /// How often the camera has to turn over and back.
+    pub inversions: usize,
+    pub thrown: Option<ThrownStart>,
+    pub script: PushScript,
+}
+
+fn sprint() -> LimbInput {
+    LimbInput { move_dir: [0.0, 1.0], ..Default::default() }
+}
+
+/// Sprint, then `launch` with the push, then `air` until `open`, then nothing.
+fn running_trick(t: f32, launch: LimbInput, air: LimbInput, open: f32) -> LimbInput {
+    match t {
+        t if t < 0.40 => sprint(),
+        t if t < 0.54 => LimbInput { move_dir: [0.0, 1.0], push_off: true, ..launch },
+        t if t < open => LimbInput { arm_tuck: true, ..air },
+        _ => LimbInput::default(),
+    }
+}
+
+/// Moves for `tests/inversion_camera_tests.rs` and `--capture-demo-video DIR --inversion-review`.
+pub const INVERSION_CASES: [InversionCase; 12] = [
+    InversionCase {
+        name: "front_flip",
+        seconds: 2.0,
+        inversions: 1,
+        thrown: None,
+        script: |t| running_trick(t, bend(1.0, 0.0, false), bend(1.0, 0.0, false), 1.02),
+    },
+    InversionCase {
+        name: "back_flip",
+        seconds: 2.0,
+        inversions: 1,
+        thrown: None,
+        script: |t| match t {
+            t if t < 0.3 => LimbInput::default(),
+            t if t < 0.44 => LimbInput { arm_raise: 1.0, ..bend(-1.0, 0.0, true) },
+            t if t < 1.14 => LimbInput { arm_tuck: true, ..bend(-1.0, 0.0, false) },
+            _ => LimbInput::default(),
+        },
+    },
+    InversionCase {
+        name: "side_flip",
+        seconds: 2.0,
+        inversions: 1,
+        thrown: None,
+        script: |t| running_trick(t, bend(0.0, 1.0, false), bend(0.0, 1.0, false), 1.02),
+    },
+    InversionCase {
+        name: "cartwheel",
+        seconds: 2.0,
+        inversions: 1,
+        thrown: None,
+        script: |t| match t {
+            t if t < 0.38 => sprint(),
+            t if t < 1.0 => LimbInput {
+                move_dir: [0.0, 0.9],
+                arm_raise: -1.0,
+                ..bend(0.65, -1.0, false)
+            },
+            _ => LimbInput::default(),
+        },
+    },
+    InversionCase {
+        name: "corkscrew",
+        seconds: 2.1,
+        inversions: 1,
+        thrown: None,
+        script: |t| DemoSequence::Corkscrew.sample_input(t),
+    },
+    InversionCase {
+        name: "cart_full",
+        seconds: 2.4,
+        inversions: 1,
+        thrown: None,
+        script: |t| DemoSequence::CartFull.sample_input(t),
+    },
+    InversionCase {
+        name: "b_twist",
+        seconds: 2.0,
+        inversions: 1,
+        thrown: None,
+        script: |t| {
+            let head = LimbInput { head_turn: -1.0, ..Default::default() };
+            running_trick(t, LimbInput { torso_pitch: 0.75, ..head }, head, 1.20)
+        },
+    },
+    InversionCase {
+        name: "safety_roll",
+        seconds: 2.2,
+        inversions: 0,
+        thrown: Some(ThrownStart { height: 2.2, rot: [0.0; 3], vel: [0.0, 0.0, -4.0], spin: [0.0; 3] }),
+        script: |t| LimbInput { torso_pitch: if t < 0.9 { 0.9 } else { 0.0 }, ..sprint() },
+    },
+    InversionCase {
+        name: "two_cartwheels",
+        seconds: 3.0,
+        inversions: 2,
+        thrown: None,
+        script: |t| match t {
+            t if t < 0.3 => LimbInput::default(),
+            t if t < 1.8 => LimbInput { arm_raise: -1.0, kick_right: t < 0.8, ..bend(1.0, 0.0, false) },
+            _ => LimbInput::default(),
+        },
+    },
+    InversionCase {
+        name: "off_axis_fall",
+        seconds: 3.0,
+        inversions: 1,
+        thrown: Some(ThrownStart {
+            height: 2.0,
+            rot: [0.0, 0.3, 0.7],
+            vel: [0.8, 2.4, 0.0],
+            spin: [1.0, 0.8, 4.2],
+        }),
+        script: |_| LimbInput { arm_tuck: true, ..Default::default() },
+    },
+    InversionCase {
+        name: "head_first_fall",
+        seconds: 3.0,
+        inversions: 1,
+        thrown: Some(ThrownStart { height: 2.4, rot: [-2.9, 0.0, 0.0], vel: [0.0; 3], spin: [0.0; 3] }),
+        script: |_| LimbInput::default(),
+    },
+    InversionCase {
+        name: "bends_and_leans",
+        seconds: 3.0,
+        inversions: 0,
+        thrown: None,
+        script: |t| match t {
+            t if t < 0.3 => LimbInput::default(),
+            t if t < 1.2 => bend(1.0, 0.0, false),
+            t if t < 2.0 => bend(-1.0, 1.0, false),
+            _ => bend(0.0, -1.0, false),
+        },
+    },
+];
+
+impl InversionCase {
+    /// The world at the start of the case.
+    pub fn start(&self) -> crate::physics::ParkourWorld {
+        use rapier3d::prelude::{Rotation, Vector};
+        let mut world = crate::physics::ParkourWorld::new_at(Vector::new(0.0, 0.94, 2.5));
+        if let Some(s) = self.thrown {
+            for _ in 0..10 {
+                world.step(1.0 / 60.0, LimbInput::default());
+            }
+            world.launch_body(
+                Vector::new(0.0, s.height, 2.5),
+                Rotation::from_euler_angles(s.rot[0], s.rot[1], s.rot[2]),
+                Vector::from(s.vel),
+                Vector::from(s.spin),
+            );
+        }
+        world
+    }
+}

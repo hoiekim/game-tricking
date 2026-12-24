@@ -130,10 +130,13 @@ Once feet and hands leave support:
   `effective_yaw = rig.orbit_yaw + rig.smoothed_neck_yaw * 1.15`
   Using relative neck yaw (rather than world head yaw) ensures pressing `Q`/`E` pans the camera smoothly around the head without creating any feedback-loop spinning when steering with camera-relative `WASD`.
 
-### Singularity-Free Inversion-Following Camera Toggle (`[V]` / `INV CAM`)
-- When `rig.follow_inversion == false` (default), target camera up is `Vec3::Y`.
-- When `rig.follow_inversion == true`, target camera up is `head_rot * Vec3::Y`.
-- To avoid gimbal lock or NaN snaps when `head_up` passes near `±view_dir` (e.g., straight-behind backflips), both current and desired up vectors are projected onto the camera's image plane perpendicular to `view_dir = normalize(current_look - cam_pos)`, and `rig.current_up` rotates smoothly around `view_dir` by the signed in-plane angle `atan2((cur x des) . view_dir, cur . des)` whenever `|des_proj| > 0.18`.
+### Inversion-Following Camera Toggle (`[V]` / `INV CAM`, `src/inversion_camera.rs`)
+- Off (default): the camera's up is world up.
+- On: the camera turns upside down with the body, one decision at a time.
+  - *When*: it goes by how far the trunk (hips and chest) is tipped over in the world, not by how the head looks on screen, because in a flip seen from behind the head's up passes straight through the view axis and jumps to the other side. The trunk has to go well past level to count as upside down and come well back to count as upright, so bends, leans and wobbles don't move the camera.
+  - *Which way*: picked once, when the body goes over: the side it tips to on screen, or always the same way for a flip straight ahead or back. The camera turns on the same way to come upright, or back the way it came if the body does (a handstand).
+  - *How fast*: the roll speeds up and slows down smoothly, up to a fixed top speed.
+- `tests/inversion_camera_tests.rs` runs the moves of `INVERSION_CASES` and fails if the roll goes back and forth. `--capture-demo-video DIR --inversion-review [CASE,...]` records them from the player's camera and prints its roll.
 
 ### Camera-Relative Movement (`camera_relative_move_dir` in `src/touch_controls.rs`)
 - Projects `cam_tf.forward()` onto the horizontal XZ plane: `fwd = normalize(cam_fwd.x, 0, cam_fwd.z)`, `right = (-fwd.z, 0, fwd.x)`.

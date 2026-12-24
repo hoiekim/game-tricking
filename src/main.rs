@@ -16,10 +16,11 @@ use game_tricking::{
         update_motion_trails, CharacterSkeletonRig, ContactShadow, MotionTrailOrb, TrailAssets,
         VfxParticle,
     },
-    demo_scripts::{DemoSequence, PUSH_CASES},
+    demo_scripts::{DemoSequence, INVERSION_CASES, PUSH_CASES},
     environment::{animate_dust_motes_system, spawn_warehouse_environment},
     falling::FallPhase,
     hud::{spawn_hud, update_hud, HudQueries, HudState, InversionCamToggleBtn},
+    inversion_camera::{trunk_up, InversionCamera},
     physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry},
     shaders::PainterlyMaterial,
     touch_controls::{
@@ -74,7 +75,8 @@ struct CameraRigState {
     orbit_pitch: f32,
     smoothed_neck_yaw: f32,
     follow_inversion: bool,
-    current_up: Vec3,
+    /// Roll of the camera while it follows the body upside down.
+    inversion: InversionCamera,
     current_look: Vec3,
     current_fov_deg: f32,
     current_roll: f32,
@@ -89,7 +91,7 @@ impl Default for CameraRigState {
             orbit_pitch: 0.06,
             smoothed_neck_yaw: 0.0,
             follow_inversion: false,
-            current_up: Vec3::Y,
+            inversion: InversionCamera::default(),
             current_look: Vec3::new(0.0, 1.50, -0.4),
             current_fov_deg: 64.0,
             current_roll: 0.0,
@@ -125,9 +127,14 @@ struct CaptureDemoConfig {
     /// `--push-review [CASE,CASE...]` (with `--capture-run-video`): the scripted push-offs of
     /// `PUSH_CASES`, 48 frames per simulated second (so 24 fps playback is half speed).
     push_review: Option<Vec<usize>>,
+    /// `--inversion-review [CASE,CASE...]` (with `--capture-demo-video`): `INVERSION_CASES` from the
+    /// player's own camera with inversion following on, 30 frames per second of play.
+    inversion_review: Option<Vec<usize>>,
     mode: CaptureMode,
     stage: usize,
     stage_frames: u32,
+    /// Frames of the current `--inversion-review` clip so far.
+    clip_frame: u32,
     sim_elapsed: f32,
     shot_taken: bool,
     filmstrip_log: Vec<String>,
@@ -227,7 +234,8 @@ fn main() {
             mode: capture_mode,
             no_foot_lock: std::env::args().any(|a| a == "--no-foot-lock"),
             gait_review: std::env::args().any(|a| a == "--gait-review"),
-            push_review: push_review_cases(),
+            push_review: named_cases("--push-review", &PUSH_CASES.map(|c| c.0)),
+            inversion_review: named_cases("--inversion-review", &INVERSION_CASES.map(|c| c.name)),
             ..default()
         })
         .add_plugins((
@@ -371,6 +379,8 @@ fn simulation_and_input_system(
 ) {
     // Capture mode drives simulation deterministically in capture_demo_driver_system
     if capture.output_dir.is_some() {
+        cam_rig.follow_inversion = capture.inversion_review.is_some();
+        hud_state.follow_inversion = cam_rig.follow_inversion;
         return;
     }
 
@@ -710,7 +720,10 @@ fn camera_follow_system(
 
     // --- Interactive Head-Centered Dynamic Camera ---
     let is_demo_video = capture.output_dir.is_some() && capture.mode == CaptureMode::DemoVideo;
-    let dt = if is_demo_video {
+    let is_review = is_demo_video && capture.inversion_review.is_some();
+    let dt = if is_review {
+        1.0 / INVERSION_REVIEW_FPS
+    } else if is_demo_video {
         1.0 / 24.0
     } else {
         time.delta_secs().clamp(0.001, 0.05)
@@ -734,7 +747,7 @@ fn camera_follow_system(
 
     // Auto-chase behind runner ONLY during scripted demos/videos so interactive camera-relative WASD
     // never fights the player's chosen camera angle!
-    if (is_demo_video || sim.active_demo.is_some())
+    if ((is_demo_video && !is_review) || sim.active_demo.is_some())
         && !allow_orbit
         && sim.telemetry.speed_horiz > 1.8
         && sim.telemetry.feet_grounded
@@ -752,7 +765,6 @@ fn camera_follow_system(
     // Measure Head world pose + relative neck yaw so turning the head (Q/E) smoothly pans the camera!
     let head_pose = sim.world.part_pose(BodyPart::Head);
     let head_pos = Vec3::from_array(head_pose.translation);
-    let head_rot = Quat::from_array(head_pose.rotation).normalize();
     let neck_yaw = sim.world.measure_joint_angles().neck[1];
     let neck_alpha = (1.0 - (-dt * 9.0).exp()).clamp(0.05, 0.45);
     rig.smoothed_neck_yaw += (neck_yaw - rig.smoothed_neck_yaw) * neck_alpha;
@@ -805,12 +817,16 @@ fn camera_follow_system(
     target_pos.z = target_pos.z.clamp(-19.4, 5.9);
 
     let snap_demo_clip = is_demo_video
-        && matches!(capture.stage, 0 | 1 | 70 | 71 | 144 | 145);
+        && if is_review {
+            capture.clip_frame < 2
+        } else {
+            matches!(capture.stage, 0 | 1 | 70 | 71 | 144 | 145)
+        };
     if snap_demo_clip {
         cam.translation = target_pos;
         rig.current_look = desired_look;
         rig.current_roll = 0.0;
-        rig.current_up = Vec3::Y;
+        rig.inversion.reset();
     } else {
         let follow_alpha = (1.0 - (-dt * 8.5).exp()).clamp(0.05, 0.40);
         cam.translation = cam.translation.lerp(target_pos, follow_alpha);
@@ -819,28 +835,11 @@ fn camera_follow_system(
             .lerp(desired_look, (1.0 - (-dt * 12.5).exp()).clamp(0.06, 0.50));
     }
 
-    // Inversion-following toggle: when enabled, smoothly roll camera up-vector in the image plane
-    // to follow the head upside-down during flips/rolls/handstands (singularity-free!).
+    // Inversion-following toggle: when enabled, the camera turns over with the body. It goes by the
+    // trunk, which doesn't bob the way the head does.
     let view_dir = (rig.current_look - cam.translation).normalize_or(Vec3::NEG_Z);
-    let raw_target_up = if rig.follow_inversion {
-        head_rot * Vec3::Y
-    } else {
-        Vec3::Y
-    };
-    let cur_proj = (rig.current_up - view_dir * rig.current_up.dot(view_dir)).normalize_or(Vec3::Y);
-    let des_proj = raw_target_up - view_dir * raw_target_up.dot(view_dir);
-    let des_len = des_proj.length();
-    if des_len > 0.18 {
-        let des_unit = des_proj / des_len;
-        let sin_a = cur_proj.cross(des_unit).dot(view_dir);
-        let cos_a = cur_proj.dot(des_unit).clamp(-1.0, 1.0);
-        let ang = sin_a.atan2(cos_a);
-        let roll_rate = if rig.follow_inversion { 10.0 } else { 8.0 };
-        let step_a = ang * (1.0 - (-dt * roll_rate).exp()).clamp(0.05, 0.55);
-        rig.current_up = (Quat::from_axis_angle(view_dir, step_a) * cur_proj).normalize_or(Vec3::Y);
-    } else {
-        rig.current_up = cur_proj;
-    }
+    let following = rig.follow_inversion;
+    let camera_up = rig.inversion.update(dt, trunk_up(&sim.world), view_dir, following);
 
     // Dynamic subtle Dutch-angle roll tilt when NOT in inversion-follow mode
     let target_roll = if rig.follow_inversion {
@@ -862,7 +861,7 @@ fn camera_follow_system(
     };
     rig.current_roll += (target_roll - rig.current_roll) * (dt * 7.5).clamp(0.0, 1.0);
 
-    cam.look_at(rig.current_look, rig.current_up);
+    cam.look_at(rig.current_look, camera_up);
     if rig.current_roll.abs() > 1e-4 {
         cam.rotate_local_z(rig.current_roll);
     }
@@ -984,20 +983,21 @@ fn gait_review_clip(stage: usize) -> (usize, usize, usize) {
     (CLIPS.len(), first, 0)
 }
 
+/// Frames per second of play in `--inversion-review`.
+const INVERSION_REVIEW_FPS: f32 = 30.0;
+
 /// Frames per clip of the push review: 1.75 simulated seconds.
 const PUSH_REVIEW_FRAMES: usize = 84;
 
-/// Indices into `PUSH_CASES` asked for with `--push-review`, all of them when none is named.
-fn push_review_cases() -> Option<Vec<usize>> {
+/// Indices of the review cases named after `flag` on the command line, all of them when none is named.
+fn named_cases(flag: &str, names: &[&str]) -> Option<Vec<usize>> {
     let args: Vec<String> = std::env::args().collect();
-    let at = args.iter().position(|a| a == "--push-review")?;
+    let at = args.iter().position(|a| a == flag)?;
     let named: Vec<usize> = args
         .get(at + 1)
-        .map(|names| {
-            names.split(',').filter_map(|n| PUSH_CASES.iter().position(|c| c.0 == n)).collect()
-        })
+        .map(|list| list.split(',').filter_map(|n| names.iter().position(|c| *c == n)).collect())
         .unwrap_or_default();
-    Some(if named.is_empty() { (0..PUSH_CASES.len()).collect() } else { named })
+    Some(if named.is_empty() { (0..names.len()).collect() } else { named })
 }
 
 /// Start of one clip of `--capture-fall-video`: the body in the air and the keys held.
@@ -1043,6 +1043,7 @@ fn capture_demo_driver_system(
     rig: Res<CharacterSkeletonRig>,
     mut sim: ResMut<SimState>,
     mut cap: ResMut<CaptureDemoConfig>,
+    cam_q: Query<&Transform, With<MainCamera>>,
 ) {
     let Some(dir) = cap.output_dir.clone() else {
         return;
@@ -1247,6 +1248,53 @@ fn capture_demo_driver_system(
             .observe(save_to_disk(out_path));
         cap.stage += 1;
         cap.stage_frames = 0;
+        return;
+    }
+
+    // The moves of `INVERSION_CASES` as the player sees them, slow motion included. `stage` counts
+    // the clips here.
+    if let (CaptureMode::DemoVideo, Some(cases)) = (cap.mode, cap.inversion_review.clone()) {
+        let Some(case) = cases.get(cap.stage).map(|&i| &INVERSION_CASES[i]) else {
+            cap.stage_frames += 1;
+            if cap.stage_frames > 12 {
+                exit.send(AppExit::Success);
+            }
+            return;
+        };
+        if cap.clip_frame == 0 {
+            sim.world = case.start();
+            sim.detector = TrickDetector::new(55.0);
+            sim.active_demo = None;
+            cap.sim_elapsed = 0.0;
+        }
+        let real_dt = 0.5 / INVERSION_REVIEW_FPS;
+        for _ in 0..2 {
+            let input = (case.script)(cap.sim_elapsed);
+            let sim_dt = real_dt * sim.detector.time_scale;
+            let telem = sim.world.step(sim_dt, input);
+            sim.detector.update(real_dt, sim_dt, &telem, &input);
+            sim.telemetry = telem;
+            sim.last_input = input;
+            cap.sim_elapsed += sim_dt;
+        }
+        // The camera system runs before this one, so the first picture has the previous scene.
+        if cap.clip_frame > 0 {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(dir.join(format!("{}_{:04}.png", case.name, cap.clip_frame))));
+            if let Ok(cam) = cam_q.get_single() {
+                // Roll of the camera (degrees, positive = its up tips to the right of the picture).
+                let level = cam.forward().cross(Vec3::Y).normalize_or(Vec3::X);
+                let roll = cam.up().dot(level).atan2(cam.up().dot(level.cross(*cam.forward())));
+                println!("camera_roll {} {} {:.1}", case.name, cap.clip_frame, roll.to_degrees());
+            }
+        }
+        cap.clip_frame += 1;
+        if cap.sim_elapsed >= case.seconds {
+            cap.stage += 1;
+            cap.clip_frame = 0;
+            cap.stage_frames = 0;
+        }
         return;
     }
 
