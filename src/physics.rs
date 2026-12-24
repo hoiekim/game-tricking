@@ -1128,7 +1128,7 @@ impl ParkourWorld {
             if self.fall.phase == crate::falling::FallPhase::None {
                 self.apply_limb_controls(actual_dt, input, &pre);
             } else {
-                self.move_clock = Default::default();
+                self.update_fall_clock(actual_dt);
                 self.apply_fall_controls(actual_dt, &held);
             }
 

@@ -6,9 +6,9 @@ use std::fmt::Write as _;
 use bevy::math::Vec3;
 use game_tricking::character::RigBone;
 use game_tricking::motion_edits::{Gait, RunEdits};
-use game_tricking::move_edits::{Effort, Joint, Move, MOVE_STEP};
+use game_tricking::move_edits::{Effort, Joint, Move};
 
-use crate::guard::scenario::{Kind, Scenario};
+use crate::guard::scenario::{Kind, Scenario, Throw};
 use crate::guard::{measure, scenario, scenes};
 use crate::quote;
 
@@ -23,11 +23,41 @@ const TURNED: [RigBone; 7] = [
     RigBone::RightThigh,
 ];
 
+/// The guard's scenes don't show every recording of a get up, so these lie differently: a scene to
+/// take the rest from, its id, its title, and how the body is dropped.
+const OTHER_WAYS_UP: [(&str, &str, &str, [f32; 3], f32); 3] = [
+    ("getup-back", "getup-back-2", "Getting up from the back, second way", [1.5, 0.0, -1.0], 1.0),
+    ("getup-side", "getup-side-2", "Getting up from the side, second way", [0.9, 0.0, -0.5], 0.8),
+    ("getup-side", "getup-side-3", "Getting up from the side, third way", [0.0, 0.0, 1.0], 0.5),
+];
+
+fn find(id: &str) -> Option<Scenario> {
+    if let Some(s) = scenario::find(id) {
+        return Some(Scenario { ..*s });
+    }
+    let (like, id, _, turned, high) = OTHER_WAYS_UP.into_iter().find(|w| w.1 == id)?;
+    let throw = Throw { at: [0.0, high, 0.0], turned, speed: [0.0; 3], spin: [0.0; 3] };
+    Some(Scenario { id, throw: Some(throw), ..*scenario::find(like)? })
+}
+
+/// The recording that a get up plays without edits. The page follows it when edits change it.
+fn way_up(s: &Scenario) -> Vec<Move> {
+    let short = Scenario { seconds: 0.2, ..*s };
+    let played = short.play(0.0, &RunEdits::default());
+    let up = played.live.iter().filter_map(|l| l.moment).find(|m| m.what.is_get_up());
+    up.map(|m| m.what).into_iter().collect()
+}
+
 /// What a scene lets you edit: its moves, or the turning numbers of a gait.
 fn moves(s: &Scenario) -> Vec<Move> {
     match s.id {
         "start-stop" => vec![Move::SetOff, Move::Stop],
         "push-after-bend" => vec![Move::JumpStanding],
+        "landing-clean" => vec![Move::Drop, Move::Land],
+        "landing-shaky" => vec![Move::Catch],
+        "landing-failed" => vec![Move::Catch, Move::Brace],
+        _ if s.kind == Kind::Fall => vec![Move::Brace],
+        _ if s.kind == Kind::GetUp => way_up(s),
         id => Move::from_name(id).into_iter().collect(),
     }
 }
@@ -42,14 +72,17 @@ fn gait(s: &Scenario) -> Option<Gait> {
 
 /// What to know about editing this one, in the page's words.
 fn note(s: &Scenario) -> &'static str {
+    let moves = moves(s);
     match s.kind {
         Kind::Turn { .. } | Kind::Curve { .. } => {
             "The steps are the run's own: edit those under Jogging or Sprinting. Here you set how the body takes the turn."
         }
-        Kind::Fall => "You can watch and check this one, but not edit it yet. How a body tumbles is up to physics, so there will be no pose to drag, only how it braces.",
-        Kind::Landing | Kind::GetUp => "You can watch and check this one, but not edit it yet.",
+        _ if moves.contains(&Move::Brace) => "You set how the body braces: where arms, legs and head reach before the impact, and how early. After it the muscles let go and physics does the rest. Every fall shares these edits.",
+        _ if moves == [Move::Catch] => "You set the back, head and arms. The legs step where balance needs them.",
+        Kind::Landing => "You set what the joints aim for while the body comes down and lands. Every plain landing shares these edits, also those of jumps and tricks.",
+        Kind::GetUp => "This follows a recording. Hands and feet on the floor stay on their spots, and the body moves between them. The game picks the recording by how the body lies.",
         Kind::Camera { .. } => "This one is about the camera. Edit the motion itself under Running or Tricks.",
-        _ if moves(s).is_empty() => "You can watch and check this one, but not edit it yet.",
+        _ if moves.is_empty() => "You can watch and check this one, but not edit it yet.",
         Kind::Stand => "One pose, held while the character stands.",
         Kind::StartStop => "Edits here also reach the run-up of jumps and tricks.",
         _ => "You set what the joints aim for. Physics decides the flight, so a tighter tuck turns faster, and a joint can stop short of its aim.",
@@ -83,6 +116,11 @@ pub fn list_json() -> Result<String, String> {
             }
             None => add(&r.id, &r.title, &r.group, &r.wanted, gait(s), false, &moves(s), note(s)),
         }
+        for (_, id, title, ..) in OTHER_WAYS_UP.into_iter().filter(|_| r.id == "getup-side") {
+            let s = find(id).ok_or("no such scene")?;
+            let note = format!("{} The check for regressions has no scene of its own for this one.", note(&s));
+            add(id, title, &r.group, &r.wanted, None, false, &moves(&s), &note);
+        }
     }
     Ok(out.join(","))
 }
@@ -93,10 +131,11 @@ pub fn moves_json() -> String {
         let joints: Vec<String> = m.joints().map(|j| quote(j.name())).collect();
         let efforts: Vec<String> = m.efforts().iter().map(|e| quote(e.name())).collect();
         format!(
-            "{{\"name\":{},\"label\":{},\"slots\":{},\"joints\":[{}],\"efforts\":[{}]}}",
+            "{{\"name\":{},\"label\":{},\"slots\":{},\"step\":{},\"joints\":[{}],\"efforts\":[{}]}}",
             quote(m.name()),
             quote(m.label()),
             m.slots(),
+            m.step(),
             joints.join(","),
             efforts.join(",")
         )
@@ -114,7 +153,7 @@ pub fn moves_json() -> String {
         format!("{{\"name\":{},\"unit\":{},\"label\":{},\"limit\":{}}}", quote(e.name()), quote(e.unit()), quote(e.label()), e.limit())
     });
     format!(
-        "\"step\":{MOVE_STEP},\"moves\":[{}],\"move_joints\":[{}],\"efforts\":[{}]",
+        "\"moves\":[{}],\"move_joints\":[{}],\"efforts\":[{}]",
         each.collect::<Vec<_>>().join(","),
         joints.collect::<Vec<_>>().join(","),
         efforts.collect::<Vec<_>>().join(",")
@@ -131,7 +170,7 @@ fn list<T: std::fmt::Display>(v: impl IntoIterator<Item = T>) -> String {
 
 /// Plays a scene of the guard with these edits.
 pub fn play_json(id: &str, edits: &RunEdits) -> Result<String, String> {
-    let s = scenario::find(id).ok_or("no such scene")?;
+    let s = find(id).ok_or("no such scene")?;
     let p = s.play(0.0, edits);
     let mm = |v: Vec3| v.to_array().map(|x| (1000.0 * x).round() as i32);
     let small = |v: Vec3| v.to_array().map(|x| (1000.0 * x).round() / 1000.0);
@@ -141,7 +180,7 @@ pub fn play_json(id: &str, edits: &RunEdits) -> Result<String, String> {
             let q = f.pose.rot[*b as usize];
             small(q * Vec3::X).into_iter().chain(small(q * Vec3::Z))
         }));
-        let moment = live.moment.map_or("null".into(), |m| format!("[{},{:.4},{:.3}]", quote(m.what.name()), m.time, m.weight));
+        let moment = live.moment.map_or("null".into(), |m| format!("[{},{:.4},{:.3},{}]", quote(m.what.name()), m.time, m.weight, m.mirrored));
         let air = !live.telemetry.feet_grounded && !live.telemetry.hands_grounded;
         format!("{{\"j\":[{joints}],\"a\":[{axes}],\"down\":[{},{}],\"air\":{air},\"move\":{moment}}}", f.planted[0], f.planted[1])
     });
@@ -157,7 +196,7 @@ pub fn play_json(id: &str, edits: &RunEdits) -> Result<String, String> {
             format!("[{}]", list((0..8).map(corner)))
         })
         .collect();
-    let numbers: Vec<String> = measure::measure(s, &p)
+    let numbers: Vec<String> = measure::measure(&s, &p)
         .iter()
         .filter_map(|(key, value)| Some((measure::number(key)?, value)))
         .map(|(n, v)| format!("[{},{},{},{},{}]", quote(n.key), quote(n.name), quote(n.unit), n.decimals, if v.is_finite() { *v } else { 0.0 }))

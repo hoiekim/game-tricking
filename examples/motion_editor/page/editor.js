@@ -57,7 +57,7 @@ function readEdits(text) {
   for (const line of text.split('\n')) {
     const f = line.trim().split(',');
     if (f[0] === 'key') all[f[1]].curves[f[2]][Math.round(f[3] * SLOTS)] = +f[4];
-    if (f[0] === 'joint') all[f[1]].curves[f[2]][Math.round(f[3] / setup.step)] = +f[4];
+    if (f[0] === 'joint') all[f[1]].curves[f[2]][Math.round(f[3] / setup.moves.find((m) => m.name === f[1]).step)] = +f[4];
     if (f[0] === 'number') all[f[1]].numbers[f[2]] = +f[3];
   }
   return all;
@@ -75,7 +75,7 @@ function writeEdits(all = currentEdits()) {
   for (const m of setup.moves) {
     const e = all[m.name];
     for (const n of m.efforts) if (e.numbers[n]) out.push(`number,${m.name},${n},${e.numbers[n]}`);
-    for (const j of m.joints) e.curves[j].forEach((v, i) => { if (v) out.push(`joint,${m.name},${j},${(i * setup.step).toFixed(2)},${v}`); });
+    for (const j of m.joints) e.curves[j].forEach((v, i) => { if (v) out.push(`joint,${m.name},${j},${(i * m.step).toFixed(2)},${v}`); });
   }
   return out.join('\n') + '\n';
 }
@@ -748,9 +748,10 @@ let slidersFor = '';
 function showNumbers() {
   const box = $('numbers'), sliders = slidersHere();
   $('numbers-box').hidden = !sliders.length;
-  $('numbers-title').textContent = motion.cycle ? 'Timing and landing' : motion.gait ? 'Taking the turn' : 'Push';
-  if (slidersFor !== motion.id) {
-    slidersFor = motion.id;
+  $('numbers-title').textContent = motion.cycle ? 'Timing and landing' : motion.gait ? 'Taking the turn' : sliders.some(([, n]) => n.name === 'push_strength') ? 'Push' : 'Timing';
+  const which = `${motion.id} ${motion.moves}`;
+  if (slidersFor !== which) {
+    slidersFor = which;
     box.replaceChildren(...sliders.map(([set, n, words]) => {
       const label = document.createElement('label'), out = document.createElement('output'), input = document.createElement('input');
       Object.assign(input, { type: 'range', min: -n.limit, max: n.limit, step: { cm: 0.5, '%': 1, 's': 0.005 }[n.unit] || 0.005, id: `n-${n.name}` });

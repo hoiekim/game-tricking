@@ -357,7 +357,7 @@ impl ParkourWorld {
                 }
                 if self.fall.air_time > 0.12 {
                     if let Some(reaction) =
-                        self.forecast_landing(com_pos, com_vel, self.fall.tuck_time > 0.0).and_then(|f| detect_emergency(&f))
+                        self.forecast_landing(com_pos, com_vel, self.fall.tuck_time > 0.0).and_then(|f| detect_emergency(&self.foreseen(f)))
                     {
                         self.fall.reaction = reaction;
                         self.begin_fall_phase(FallPhase::Bracing);
@@ -947,6 +947,7 @@ impl ParkourWorld {
     }
 
     pub(crate) fn drive_joints(&mut self, pose: &JointPose, tone: &Tone) {
+        let pose = self.edit_fall_aim(pose);
         // Spherical position motors compare 2*asin(q.imag) per axis (see physics.rs).
         let per_axis = |e: [f32; 3]| {
             let q = Rotation::from_euler_angles(e[0], e[1], e[2]);

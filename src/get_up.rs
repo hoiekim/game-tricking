@@ -21,6 +21,7 @@ use rapier3d::prelude::*;
 
 use crate::character::{bone_rotations, RigBone};
 use crate::falling::FallPhase;
+use crate::move_edits::{Effort, Move, MoveEdits, MoveMoment};
 use crate::physics::{BodyPart, LimbInput, ParkourWorld};
 
 const N: usize = RigBone::COUNT;
@@ -48,6 +49,8 @@ pub struct BonePose {
 
 struct Clip {
     name: &'static str,
+    /// What the motion editor calls it.
+    what: Move,
     fps: f32,
     /// Frame at which the recording stands, before the last short steps.
     stands: f32,
@@ -99,6 +102,7 @@ fn parse(text: &'static str) -> Library {
                 let v = nums(rest);
                 lib.clips.push(Clip {
                     name,
+                    what: Move::from_name(&format!("getup-{}", name.replace('_', "-"))).expect("a known clip"),
                     fps: v[0],
                     stands: v[1],
                     lies_until: v[2] as usize,
@@ -245,7 +249,7 @@ impl BonePose {
     }
 
     /// Lifts whatever is below the floor: the trunk as a whole, a limb by bending it.
-    fn keep_above(&mut self, floor: f32) {
+    pub(crate) fn keep_above(&mut self, floor: f32) {
         self.keep_each_above(floor, [floor; 4]);
     }
 
@@ -367,12 +371,22 @@ impl GetUp {
         self.frame >= (library().clips[self.clip].frames.len() - 1) as f32
     }
 
-    fn advance(&mut self, dt: f32) {
+    /// Where in the recording it is, for the motion editor.
+    pub(crate) fn moment(&self) -> MoveMoment {
+        let clip = &library().clips[self.clip];
+        let left = (clip.frames.len() - 1) as f32 - self.frame;
+        // Edits let go before the recording ends.
+        let weight = (left / clip.fps / 0.3).min(1.0);
+        MoveMoment { what: clip.what, time: self.frame / (clip.fps * PACE), weight, mirrored: self.mirror }
+    }
+
+    fn advance(&mut self, dt: f32, edits: &MoveEdits) {
         let clip = &library().clips[self.clip];
         self.time += dt;
         // The recording starts moving while the limbs are still gathering, but not at full pace.
         let gathered = ease(self.time / self.gather_time);
-        self.frame = (self.frame + dt * clip.fps * PACE * (0.25 + 0.75 * gathered))
+        let pace = PACE * (1.0 + 0.01 * edits.effort(clip.what, Effort::Pace));
+        self.frame = (self.frame + dt * clip.fps * pace * (0.25 + 0.75 * gathered))
             .min((clip.frames.len() - 1) as f32);
         let mut pose = self.recorded(self.frame);
         if self.time < self.gather_time {
@@ -429,6 +443,7 @@ impl GetUp {
             pose = BonePose::from_local(pose.pelvis, &blended);
             pose.keep_above(self.floor - SKIN_GIVE.max(self.sunk * (1.0 - gathered)) - 0.01 * (1.0 - behind));
         }
+        edits.turn_recording(self.moment(), self.floor - SKIN_GIVE.max(self.sunk * (1.0 - gathered)), &mut pose);
         // Being pushed off the floor may not whip a limb round either.
         let was = self.pose.local();
         let mut now = pose.local();
@@ -640,7 +655,7 @@ impl ParkourWorld {
             self.get_up = (g.weight > 0.0).then_some(g);
             return;
         }
-        g.advance(dt);
+        g.advance(dt, &self.run_edits.moves);
         g.bodies = self.pose_bodies(&g.pose, g.bodies, dt);
         self.get_up = Some(g);
     }
