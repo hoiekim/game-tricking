@@ -644,18 +644,27 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
     // -------------------------------------------------------------------------
     // 4. ANKLES, FEET & TOES (3-Phase Heel-Strike/Toe-Off Gait + Pointed Mid-Air Trick Feet!)
     // -------------------------------------------------------------------------
-    let foot_articulation = |phase: f32, shin_q: Quat| -> (Quat, Quat) {
+    let foot_articulation = |phase: f32, shin_q: Quat, sole_y: f32| -> (Quat, Quat) {
+        // Soles turn flat to the ground they reach for or land on, as far as ankles go.
+        let flat = || {
+            let ankle = (shin_q * Vec3::Z).y.atan2((shin_q * Vec3::Y).y).clamp(-0.75, 0.60);
+            (shin_q * Quat::from_rotation_x(ankle)).normalize()
+        };
+        let landing = world.sole_flatness(sole_y - telem.ground_y);
+        let settle = |(fq, tq): (Quat, Quat)| {
+            if landing <= 0.0 {
+                return (fq, tq);
+            }
+            let sole = flat();
+            (fq.slerp(sole, landing).normalize(), tq.slerp(sole, landing).normalize())
+        };
         if telem.fall_phase == FallPhase::Limp {
             // Loose ankles while lying on the floor
             let fq = (shin_q * Quat::from_rotation_x(-0.42)).normalize();
             return (fq, fq);
         }
         if matches!(telem.fall_phase, FallPhase::Recovering | FallPhase::Bracing) {
-            // Soles turn flat to the ground they reach for, as far as ankles go
-            let shin_up = shin_q * Vec3::Y;
-            let forward = shin_q * Vec3::Z;
-            let ankle = forward.y.atan2(shin_up.y).clamp(-0.75, 0.45);
-            let fq = (shin_q * Quat::from_rotation_x(ankle)).normalize();
+            let fq = flat();
             return (fq, fq);
         }
         if !telem.feet_grounded {
@@ -665,7 +674,7 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
             let toe_x = if is_trick { -0.24 } else { -0.08 };
             let fq = (shin_q * Quat::from_rotation_x(ankle_x)).normalize();
             let tq = (fq * Quat::from_rotation_x(toe_x)).normalize();
-            return (fq, tq);
+            return settle((fq, tq));
         }
 
         // Grounded: true 4-phase human gait (Swing recovery -> Heel-strike -> Flat mid-stance -> Toe-off!)
@@ -692,11 +701,11 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
 
         let fq = (shin_q * Quat::from_rotation_x(ankle_x)).normalize();
         let tq = (fq * Quat::from_rotation_x(toe_x)).normalize();
-        (fq, tq)
+        settle((fq, tq))
     };
 
-    let (mut q_lfoot_phys, mut q_ltoe_phys) = foot_articulation(gp, q_lshin);
-    let (mut q_rfoot_phys, mut q_rtoe_phys) = foot_articulation(gp + std::f32::consts::PI, q_rshin);
+    let (mut q_lfoot_phys, mut q_ltoe_phys) = foot_articulation(gp, q_lshin, telem.left_foot_pos[1]);
+    let (mut q_rfoot_phys, mut q_rtoe_phys) = foot_articulation(gp + std::f32::consts::PI, q_rshin, telem.right_foot_pos[1]);
     // A planted foot lies flat on the floor, heading the way it pointed at touchdown (the body
     // turns over it, and it pivots on its ball only once the twist gets large).
     for (k, solve) in leg_solves.iter().enumerate() {

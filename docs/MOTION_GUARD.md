@@ -11,16 +11,20 @@ cargo motion-guard check              # only the numbers: about a second once it
 cargo motion-guard list               # the scenes
 ```
 
-The videos need [ffmpeg](https://ffmpeg.org). The pictures in the game's graphics need Vulkan, Metal
+The videos need [ffmpeg](https://ffmpeg.org); without it there are only the contact sheets. The pictures in the game's graphics need Vulkan, Metal
 or DirectX, but no window; `--no-game` leaves them out, `--changed` makes videos only of scenes that
 changed or broke, and `--out DIR` writes elsewhere.
+
+`--edits FILE` plays with the running edits in `FILE` instead of the saved ones, and `--before FILE`
+compares scenes that have no kept version with the same game under the edits in `FILE`. The
+[motion editor](MOTION_EDITOR.md#checking-for-regressions) uses both for its "Check for regressions" button.
 
 ## What it says
 
 | Result | Meaning |
 |---|---|
 | `SAME` | It moves like the version kept in `motion_guard/baseline/`, and keeps its limits. |
-| `CHANGED` | It moves differently, but keeps its limits. Somebody has to look. |
+| `CHANGED` | It moves differently, but breaks no limit that the kept version keeps. Somebody has to look. |
 | `BROKEN` | It breaks a limit that the kept version keeps. |
 | `KNOWN FAULT` | It breaks a limit, and the kept version breaks it too. |
 | `NEW` | There is no kept version yet. |
@@ -62,7 +66,7 @@ approved. The page says which scenes are approved, by whom and when, and which a
    asked for it. Attach the videos of what changed. Example: "turn-90-sprint: CHANGED. The hips tilt
    12° less into the turn. Not meant."
 5. A change that nobody asked for is a regression: fix it. Never `approve` on your own; that takes a
-   person's word about that motion. Never widen a limit to make a scene pass.
+   person's word about that motion. The same goes for "Approve" in the motion editor. Never widen a limit to make a scene pass.
 
 A `KNOWN FAULT` is not yours to fix unless you were asked, but say so if your change makes it better
 or worse.

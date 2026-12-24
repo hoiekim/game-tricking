@@ -4,13 +4,15 @@
 
 use bevy::math::{Quat, Vec3};
 use game_tricking::demo_scripts::DemoSequence;
+use game_tricking::motion_edits::RunEdits;
+use game_tricking::move_edits::MoveMoment;
 use game_tricking::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
 use game_tricking::tricks::{RecognizedTrick, TrickDetector};
 use rapier3d::prelude::{Rotation, Vector};
 
-use crate::game::Block;
-use crate::player_view::PlayerView;
-use crate::track::{phase_code, Frame, Track, FPS, GETTING_UP};
+use super::game::Block;
+use super::player_view::PlayerView;
+use super::track::{phase_code, Frame, Track, FPS, GETTING_UP};
 
 const DT: f32 = 1.0 / FPS;
 /// Experience of the character in every scene.
@@ -130,6 +132,8 @@ pub struct Live {
     pub facing: f32,
     /// Speed of the fastest body part (m/s).
     pub fastest_part: f32,
+    /// The jump, trick or other single move under way, for the motion editor.
+    pub moment: Option<MoveMoment>,
 }
 
 pub struct Played {
@@ -137,6 +141,8 @@ pub struct Played {
     pub live: Vec<Live>,
     /// Tricks the game recognised, with their flip and twist (deg) and peak height (m).
     pub tricks: Vec<(RecognizedTrick, f32, f32, f32)>,
+    /// The running edits it was played with.
+    pub edits: RunEdits,
 }
 
 fn none() -> LimbInput {
@@ -671,8 +677,10 @@ impl Scenario {
 
     /// Plays the scene. `nudge` (0 for the scene as it is) gives the trunk a push of so many mm/s
     /// at the start: how much the motion then differs shows how much a difference means.
-    pub fn play(&self, nudge: f32) -> Played {
+    /// The running motion gets `edits` on top.
+    pub fn play(&self, nudge: f32, edits: &RunEdits) -> Played {
         let mut world = self.world();
+        world.run_edits = edits.clone();
         let mut detector = TrickDetector::new(EXPERIENCE);
         if let Some(t) = self.throw {
             for _ in 0..10 {
@@ -689,7 +697,7 @@ impl Scenario {
         let v = *world.rigid_body_set[trunk].linvel() + Vector::new(0.6, 0.2, 1.0) * (0.001 * nudge);
         world.rigid_body_set[trunk].set_linvel(v, true);
 
-        let mut out = Played { track: Track::default(), live: Vec::new(), tricks: Vec::new() };
+        let mut out = Played { track: Track::default(), live: Vec::new(), tricks: Vec::new(), edits: edits.clone() };
         let mut memory = 0.0;
         let mut view = match self.kind {
             Kind::Camera { turns_over, .. } => Some(PlayerView::new(turns_over)),
@@ -719,6 +727,7 @@ impl Scenario {
                     telemetry: now.clone(),
                     facing: world.facing_yaw,
                     fastest_part: world.rig.bodies.iter().map(fastest).fold(0.0, f32::max),
+                    moment: world.move_clock.now,
                 });
             }
             before = now;

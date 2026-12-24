@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use game_tricking::motion_edits::Gait;
 
-use crate::cycle::{leg_length, localize, mix, with_back, Cycle, Figure, N, SAMPLES};
+use super::cycle::{leg_length, localize, mix, with_back, Cycle, Figure, N, SAMPLES};
 
 /// Folder for recordings that must not be committed (ignored by git).
 pub const FOLDER: &str = "motion_references";
@@ -64,8 +64,13 @@ pub const RECORDINGS: [Recording; 2] = [
 ];
 
 impl Recording {
+    /// The recording of this gait. (There is none of the walk.)
+    pub fn find(gait: Gait) -> Option<&'static Recording> {
+        RECORDINGS.iter().find(|r| r.gait == gait)
+    }
+
     pub fn of(gait: Gait) -> &'static Recording {
-        RECORDINGS.iter().find(|r| r.gait == gait).expect("a recording per gait")
+        Self::find(gait).expect("a recording of this gait")
     }
 
     pub fn path(&self, repo: &Path) -> PathBuf {

@@ -4,10 +4,10 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::compare::{limit_words, words, Baseline, Outcome, Verdict};
-use crate::list::Requirement;
-use crate::measure;
-use crate::video::verdict_color;
+use super::compare::{limit_words, words, Baseline, Outcome, Verdict};
+use super::list::Requirement;
+use super::measure;
+use super::video::verdict_color;
 
 /// One scene's result.
 pub struct Entry {
@@ -48,6 +48,7 @@ fn esc(s: &str) -> String {
 fn approval(b: &Option<Baseline>) -> String {
     match b {
         None => "Nothing recorded to compare with yet.".into(),
+        Some(b) if b.stand_in => "No version is kept yet, so this compares with the same game before the edits.".into(),
         Some(b) => {
             let who = if b.approved { format!("Approved by {}", b.by) } else { "Recorded as it was, not approved".into() };
             let note = if b.note.is_empty() { String::new() } else { format!(" {}", b.note) };
@@ -109,11 +110,14 @@ pub fn json(entries: &[Entry], commit: &str) -> String {
                 format!("{{\"mean\":{},\"worst\":{},\"worst_at_s\":{},\"path\":{}}}", num(100.0 * d.mean()), num(100.0 * worst), num(at), num(100.0 * d.path))
             });
             format!(
-                "{{\"id\":{},\"title\":{},\"result\":{},\"approved\":{},\"wanted\":{},\"look_for\":{},\"reasons\":[{}],\"joints_apart_cm\":{apart},\"sheet\":{},\"video\":{},\"numbers\":[\n    {}\n  ]}}",
+                "{{\"id\":{},\"title\":{},\"group\":{},\"result\":{},\"approved\":{},\"kept\":{},\"compared_with\":{},\"wanted\":{},\"look_for\":{},\"reasons\":[{}],\"joints_apart_cm\":{apart},\"sheet\":{},\"video\":{},\"numbers\":[\n    {}\n  ]}}",
                 q(&e.req.id),
                 q(&e.req.title),
+                q(&e.req.group),
                 q(e.outcome.verdict.word()),
                 e.base.as_ref().is_some_and(|b| b.approved),
+                e.base.as_ref().is_some_and(|b| !b.stand_in),
+                q(&approval(&e.base)),
                 q(&e.req.wanted),
                 q(&e.req.look_for),
                 reasons.join(","),

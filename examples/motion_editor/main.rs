@@ -1,21 +1,30 @@
-//! The motion editor: a local web page that shows the game's jog and sprint beside recorded
-//! runners, and edits them. Start it with `cargo motion-editor` (see `docs/MOTION_EDITOR.md`).
+//! The motion editor: a local web page that shows the game's motions, the jog and the sprint beside
+//! recorded runners, and edits them. Start it with `cargo motion-editor` (see `docs/MOTION_EDITOR.md`).
 //!
 //! The page asks this program to run the game's own simulation with the edits on screen, so what
 //! it draws is what the game will show. Saving writes `assets/motion/run_edits.csv` in this
-//! checkout and nothing else.
+//! checkout and nothing else. "Check for regressions" runs the motion guard on the edits on screen
+//! (`check.rs`), and approving a scene there writes its kept version in `motion_guard/baseline/`.
 
+mod check;
 mod cycle;
+/// The motion guard, held here whole: the button needs no build of its own, and checks exactly the
+/// game that the page shows.
+#[allow(dead_code)]
+#[path = "../motion_guard/main.rs"]
+mod guard;
+mod play;
 mod recording;
 
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use check::Check;
 use cycle::{Cycle, JOINTS};
 use game_tricking::motion_edits::{Channel, Gait, Number, RunEdits, Sides, CURVE_LIMIT, SLOTS};
 use recording::Recording;
@@ -31,6 +40,7 @@ struct Editor {
     /// The motion without edits, per gait: it only changes when the game's code does.
     base: Vec<(Gait, Cycle)>,
     saving: Mutex<()>,
+    check: Arc<Check>,
 }
 
 struct Reply {
@@ -84,20 +94,31 @@ impl Editor {
         out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
     }
 
+    /// The motion guard's kept versions that differ from the last commit.
+    fn kept_files(&self) -> Vec<String> {
+        let out = Command::new("git")
+            .args(["status", "--porcelain", "--untracked-files=all", "--", "motion_guard/baseline"])
+            .current_dir(&self.repo)
+            .output();
+        let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        text.lines().filter_map(|l| l.get(3..)).map(quote).collect()
+    }
+
     /// The saved file, its version and how it differs from the last commit.
     fn saved(&self) -> Result<String, String> {
         let text = self.read_edits()?;
         RunEdits::parse(&text).map_err(|e| format!("{EDITS_FILE}: {e}"))?;
         Ok(format!(
-            "{{\"text\":{},\"version\":{},\"diff\":{}}}",
+            "{{\"text\":{},\"version\":{},\"diff\":{},\"kept_files\":[{}]}}",
             quote(&text),
             quote(&version(&text)),
-            quote(&self.git_diff())
+            quote(&self.git_diff()),
+            self.kept_files().join(",")
         ))
     }
 
     fn recording_json(&self, gait: Gait) -> String {
-        let r = Recording::of(gait);
+        let Some(r) = Recording::find(gait) else { return "{\"cycle\":null,\"none\":true}".into() };
         let (cycle, error) = match r.load(&self.repo) {
             Ok(c) => (c.map_or("null".into(), |c| c.to_json()), String::new()),
             Err(e) => ("null".into(), e),
@@ -130,11 +151,13 @@ impl Editor {
             format!("{{\"name\":\"{}\",\"base\":{},\"recording\":{}}}", g.name(), base.to_json(), self.recording_json(*g))
         });
         Ok(format!(
-            "{{\"slots\":{SLOTS},\"limit\":{CURVE_LIMIT},\"file\":\"{EDITS_FILE}\",\"joints\":[{}],\"channels\":[{}],\"numbers\":[{}],\"gaits\":[{}],\"saved\":{}}}",
+            "{{\"slots\":{SLOTS},\"limit\":{CURVE_LIMIT},\"file\":\"{EDITS_FILE}\",\"joints\":[{}],\"channels\":[{}],\"numbers\":[{}],\"gaits\":[{}],{},\"list\":[{}],\"saved\":{}}}",
             list(JOINTS.iter().map(|j| format!("\"{j}\"")).collect()),
             list(channels.collect()),
             list(numbers.collect()),
             list(gaits.collect()),
+            play::moves_json(),
+            play::list_json()?,
             self.saved()?
         ))
     }
@@ -161,7 +184,7 @@ impl Editor {
     }
 
     fn add_recording(&self, gait: Gait, bvh: &str) -> Reply {
-        let r = Recording::of(gait);
+        let Some(r) = Recording::find(gait) else { return refuse("400 Bad Request", "Nothing to compare it with.") };
         if let Err(e) = r.read(bvh) {
             return refuse("400 Bad Request", &e);
         }
@@ -180,6 +203,21 @@ impl Editor {
         }
     }
 
+    /// Approves scenes of the last check. The first line of `text` is who approves, the second
+    /// why, the third the scenes.
+    fn approve(&self, text: &str) -> Reply {
+        let mut lines = text.lines().map(str::trim);
+        let mut next = || lines.next().unwrap_or_default();
+        let (by, note, scenes) = (next(), next(), next());
+        let scenes: Vec<&str> = scenes.split(' ').filter(|s| !s.is_empty()).collect();
+        let _one_at_a_time = self.saving.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = self.read_edits().and_then(|t| RunEdits::parse(&t));
+        match saved.and_then(|e| self.check.approve(by, note, &scenes, &e.to_csv())).and_then(|()| self.saved()) {
+            Ok(saved) => json(saved),
+            Err(e) => refuse("400 Bad Request", &e),
+        }
+    }
+
     fn answer(&self, r: &Request) -> Reply {
         let (path, query) = r.target.split_once('?').unwrap_or((&r.target, ""));
         let gait = query.strip_prefix("gait=").and_then(Gait::from_name);
@@ -190,9 +228,17 @@ impl Editor {
             return refuse("403 Forbidden", "Only the editor's own page can do that.");
         }
         let body = || std::str::from_utf8(&r.body).map_err(|_| "not text");
+        if let Some(file) = path.strip_prefix("/check/").filter(|_| r.method == "GET") {
+            return match self.check.file(file).and_then(|(path, kind)| Some((std::fs::read(path).ok()?, kind))) {
+                Some((body, kind)) => Reply { status: "200 OK", kind, body },
+                None => refuse("404 Not Found", "No such picture."),
+            };
+        }
         match (r.method.as_str(), path, gait) {
             ("GET", "/", _) => self.page_file("index.html", "text/html; charset=utf-8"),
             ("GET", "/editor.js", _) => self.page_file("editor.js", "text/javascript; charset=utf-8"),
+            ("GET", "/play.js", _) => self.page_file("play.js", "text/javascript; charset=utf-8"),
+            ("GET", "/check.js", _) => self.page_file("check.js", "text/javascript; charset=utf-8"),
             ("GET", "/style.css", _) => self.page_file("style.css", "text/css; charset=utf-8"),
             ("GET", "/api/setup", _) => self.setup().map_or_else(|e| refuse("500 Internal Server Error", &e), json),
             ("GET", "/api/saved", _) => self.saved().map_or_else(|e| refuse("500 Internal Server Error", &e), json),
@@ -200,15 +246,47 @@ impl Editor {
                 let cycle = body().map_err(String::from).and_then(RunEdits::parse).and_then(|e| Cycle::of_game(g, &e));
                 cycle.map_or_else(|e| refuse("400 Bad Request", &e), |c| json(c.to_json()))
             }
+            ("POST", "/api/play", _) => {
+                let scene = query.strip_prefix("scene=").unwrap_or_default();
+                let played = body().map_err(String::from).and_then(RunEdits::parse).and_then(|e| play::play_json(scene, &e));
+                played.map_or_else(|e| refuse("400 Bad Request", &e), json)
+            }
             ("POST", "/api/save", _) => {
                 body().map_or_else(|e| refuse("400 Bad Request", e), |t| self.save(t, &r.started_from))
             }
             ("POST", "/api/recording", Some(g)) => {
                 body().map_or_else(|e| refuse("400 Bad Request", e), |t| self.add_recording(g, t))
             }
+            ("GET", "/api/check", _) => json(self.check.to_json()),
+            ("POST", "/api/check", _) => {
+                let started = body().map_err(String::from).and_then(RunEdits::parse).and_then(|e| Check::start(&self.check, &e));
+                started.map_or_else(|e| refuse("400 Bad Request", &e), |()| json(self.check.to_json()))
+            }
+            ("POST", "/api/check/stop", _) => {
+                self.check.stop();
+                json(self.check.to_json())
+            }
+            ("POST", "/api/check/video", _) => {
+                let asked = body().map_err(String::from).and_then(|scene| Check::ask_for_video(&self.check, scene));
+                asked.map_or_else(|e| refuse("400 Bad Request", &e), |()| json(self.check.to_json()))
+            }
+            ("POST", "/api/check/approve", _) => body().map_or_else(|e| refuse("400 Bad Request", e), |t| self.approve(t)),
             _ => refuse("404 Not Found", "No such page."),
         }
     }
+}
+
+/// The part of a file that a browser asked for with `Range: bytes=from-to`, as it does for videos.
+fn part(range: &str, length: usize) -> Option<(usize, usize)> {
+    let (from, to) = range.strip_prefix("bytes=")?.split_once('-')?;
+    let last = length.checked_sub(1)?;
+    let (from, to) = match (from.parse::<usize>().ok(), to.parse::<usize>().ok()) {
+        (Some(from), to) => (from, to.unwrap_or(last).min(last)),
+        // "-500" asks for the last 500 bytes.
+        (None, Some(count)) => (length.saturating_sub(count), last),
+        _ => return None,
+    };
+    (from <= to).then_some((from, to))
 }
 
 #[derive(Default)]
@@ -218,6 +296,7 @@ struct Request {
     host: String,
     from_page: bool,
     started_from: String,
+    range: String,
     body: Vec<u8>,
 }
 
@@ -246,6 +325,7 @@ fn read_request(stream: &TcpStream) -> std::io::Result<Request> {
             "host" => r.host = value.into(),
             "x-motion-editor" => r.from_page = true,
             "x-started-from" => r.started_from = value.into(),
+            "range" => r.range = value.into(),
             "content-length" => length = value.parse().map_err(|_| bad("bad length"))?,
             _ => {}
         }
@@ -261,10 +341,20 @@ fn read_request(stream: &TcpStream) -> std::io::Result<Request> {
 fn serve(editor: &Editor, mut stream: TcpStream) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(30)))?;
     let request = read_request(&stream)?;
-    let reply = editor.answer(&request);
+    let mut reply = editor.answer(&request);
+    let mut range = String::new();
+    if reply.kind == check::VIDEO {
+        range = "Accept-Ranges: bytes\r\n".into();
+        if let Some((from, to)) = part(&request.range, reply.body.len()) {
+            let _ = write!(range, "Content-Range: bytes {from}-{to}/{}\r\n", reply.body.len());
+            reply.status = "206 Partial Content";
+            reply.body = reply.body[from..=to].to_vec();
+        }
+    }
     write!(
         stream,
-        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{range}Cache-Control: no-store\r\n\
+         Cross-Origin-Resource-Policy: same-origin\r\n\
          X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
         reply.status,
         reply.kind,
@@ -291,9 +381,23 @@ fn bake_jog(repo: &Path, bvh: &str) -> Result<(), String> {
     std::fs::write(&out, r.read(&text)?.to_csv(&note)).map_err(|e| format!("{}: {e}", out.display()))
 }
 
-fn main() -> Result<(), String> {
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The editor starts itself this way to run the guard (see `check.rs`).
+    if args.first().is_some_and(|a| a == check::GUARD) {
+        return guard::command(args[1..].to_vec());
+    }
+    match edit(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn edit(args: &[String]) -> Result<(), String> {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let port = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => 7878,
         ["--port", p] => p.parse().map_err(|_| USAGE)?,
@@ -309,7 +413,8 @@ fn main() -> Result<(), String> {
         .into_iter()
         .map(|g| Ok((g, Cycle::of_game(g, &RunEdits::default())?)))
         .collect::<Result<_, String>>()?;
-    let editor = Arc::new(Editor { repo, port, base, saving: Mutex::new(()) });
+    let check = Arc::new(Check::new(&repo, port)?);
+    let editor = Arc::new(Editor { repo, port, base, saving: Mutex::new(()), check });
     println!("Motion editor: http://127.0.0.1:{port}  (Ctrl+C stops it)");
     println!("Saves to {}", editor.repo.join(EDITS_FILE).display());
     for stream in listener.incoming().flatten() {

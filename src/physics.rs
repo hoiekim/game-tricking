@@ -1,6 +1,8 @@
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::motion_edits::Number;
+use crate::move_edits::Move;
 use crate::push_off::PushPhase;
 use crate::subconscious::{
     compute_coordinated_pose, AnatomicalJointLimits, PoseContext, SubconsciousWeights,
@@ -417,8 +419,10 @@ pub struct ParkourWorld {
     /// Mocap reference gait cycle the legs and arms track while running (issue #1). `None` keeps
     /// the procedural sine gait.
     pub run_reference: Option<crate::mocap_reference::RunCycle>,
-    /// Hand edits added to the running motion (`assets/motion/run_edits.csv`).
+    /// Hand edits added to the motion (`assets/motion/run_edits.csv`).
     pub run_edits: crate::motion_edits::RunEdits,
+    /// The jump, trick or other single move under way, for the edits.
+    pub move_clock: crate::move_edits::MoveClock,
     /// Running support / propulsion / friction knobs (issue #1).
     pub locomotion_tuning: LocomotionTuning,
     /// Seconds of uninterrupted plain grounded running (no jumps, tricks, landings). The mocap
@@ -441,6 +445,8 @@ pub struct ParkourWorld {
     /// Seconds the visual foot planner keeps running after the body last counted as settled
     /// running.
     pub foot_lock_grace: f32,
+    /// Floor under the last planned step, from the hips (m).
+    foot_lock_floor: f32,
     /// Horizontal speed held over about a stride (m/s). Choosing between the mocap and the
     /// procedural gait by it (rather than by the speed of the moment, which rises and falls
     /// within every step) keeps the blend from flickering step to step.
@@ -594,11 +600,13 @@ impl ParkourWorld {
             steady_run_time: 0.0,
             run_bounce_time: 0.0,
             run_edits: crate::motion_edits::RunEdits::shipped().clone(),
+            move_clock: Default::default(),
             foot_lock: crate::foot_lock::FootLockSolver::default(),
             foot_lock_enabled: true,
             posture_authority: crate::posture::PostureAuthority::default(),
             familiar_motion_cap: 1.0,
             foot_lock_grace: 0.0,
+            foot_lock_floor: -0.94,
             gait_speed: 0.0,
             fall: crate::falling::FallState::default(),
             recovery: crate::balance::Recovery::default(),
@@ -1115,6 +1123,7 @@ impl ParkourWorld {
             if self.fall.phase == crate::falling::FallPhase::None {
                 self.apply_limb_controls(actual_dt, input, &pre);
             } else {
+                self.move_clock = Default::default();
                 self.apply_fall_controls(actual_dt, &held);
             }
 
@@ -1171,6 +1180,7 @@ impl ParkourWorld {
             && self.parkour_roll_timer <= 0.0
             && self.speed_vault_timer <= 0.0;
         self.update_push_off(dt, &input, telem, push_allowed, wall_kick);
+        self.update_move_clock(dt, &input, telem);
         let input = self.push.shape_input(input);
         // After toe-off nothing on the ground acts on the body until it comes back down.
         let mut telem = *telem;
@@ -1212,6 +1222,7 @@ impl ParkourWorld {
             {
                 self.parkour_roll_timer = 0.52;
                 self.parkour_roll_cooldown = 0.95;
+                self.move_clock.begin(Move::SafetyRoll);
                 self.landing_crouch = 0.0;
                 self.momentum.bend_fwd_energy = 0.0;
                 self.step_rolled = true;
@@ -1227,6 +1238,7 @@ impl ParkourWorld {
         {
             self.parkour_roll_timer = 0.52;
             self.parkour_roll_cooldown = 0.95;
+            self.move_clock.begin(Move::SafetyRoll);
             self.landing_crouch = 0.0;
             self.momentum.bend_fwd_energy = 0.0;
             self.step_rolled = true;
@@ -1281,7 +1293,7 @@ impl ParkourWorld {
             // whip round under a body still sliding the old way.
             let sprint = ((self.gait_speed - SPRINT_TURN_FROM) / 2.0).clamp(0.0, 1.0);
             let v_turn = v_fwd + (telem.speed_horiz.max(v_fwd) - v_fwd) * sprint;
-            let max_rate = turn_rate_limit(v_turn);
+            let max_rate = turn_rate_limit(v_turn) * self.turn_edit(Number::TurnRate);
             // Turn no faster than lets the turn ease to a stop right at the new heading
             // (deceleration TURN_DECEL): a small change of direction or a thumbstick wobble
             // becomes a gentle turn, not a burst at the full turn rate.
@@ -1314,9 +1326,10 @@ impl ParkourWorld {
             let cut = cut * cut * (3.0 - 2.0 * cut);
             let share = 0.6 + 0.4 * cut;
             let bank_time = TURN_BANK_TIME + (0.12 - TURN_BANK_TIME) * cut;
-            let bank = (share * v_turn * self.turn_rate / 9.81).atan().clamp(-TURN_MAX_BANK, TURN_MAX_BANK);
+            let leans = self.turn_edit(Number::TurnLean);
+            let bank = (share * v_turn * self.turn_rate / 9.81).atan().clamp(-TURN_MAX_BANK, TURN_MAX_BANK) * leans;
             self.turn_lean += (bank - self.turn_lean) * (1.0 - (-dt / bank_time).exp());
-            let full = (v_turn * self.turn_rate / 9.81).atan().clamp(-VISIBLE_MAX_BANK, VISIBLE_MAX_BANK);
+            let full = (v_turn * self.turn_rate / 9.81).atan().clamp(-VISIBLE_MAX_BANK, VISIBLE_MAX_BANK) * leans;
             self.visible_bank += (full - self.visible_bank) * (1.0 - (-dt / bank_time).exp());
             let lead = if telem.speed_horiz > 0.8 {
                 wrap_pi(self.facing_yaw - (-telem.pelvis_vel[0]).atan2(-telem.pelvis_vel[2]))
@@ -1401,7 +1414,7 @@ impl ParkourWorld {
                     std::f32::consts::TAU / crate::gait_profile::stride_time(v, crate::gait_profile::RUN_LEG);
                 cadence + (profile - cadence) * held
             };
-            let edited = self.run_edits.at_speed(self.gait_speed).number(crate::motion_edits::Number::StepRate);
+            let edited = self.run_edits.at_speed(self.gait_speed).number(Number::StepRate);
             let cadence = cadence + edited * std::f32::consts::PI * settled;
             self.gait_phase = (self.gait_phase + dt * cadence) % (std::f32::consts::TAU);
         } else {
@@ -1512,13 +1525,14 @@ impl ParkourWorld {
         };
 
         // Compute Subconscious + Conscious blended joint targets (all clamped to AnatomicalJointLimits)
-        let raw_pose = compute_coordinated_pose(
+        let mut raw_pose = compute_coordinated_pose(
             &self.subconscious,
             &self.joint_limits,
             &input,
             telem,
             &pose_ctx,
         );
+        self.edit_aim(&mut raw_pose, &self.joint_limits);
 
         // Smooth per-joint slew-rate limiter eliminates unnatural 50 deg/frame snaps during abrupt
         // conscious overrides while keeping airborne wraps, hand-plants & jump arm-whips crisp!
@@ -2045,7 +2059,7 @@ impl ParkourWorld {
                 // Human-scale vertical launch peaking cleanly at ~2.05-2.20m, carrying smooth cartwheel-exit
                 // momentum into a rising diagonal 360+ Full twist and landing dead upright!
                 let speed_bonus = (telem.speed_horiz * 0.08).min(0.32);
-                let launch_vy = 4.70 + speed_bonus;
+                let launch_vy = (4.70 + speed_bonus) * self.push_effort();
                 let fwd_launch = 2.9 + speed_bonus * 0.4;
                 let twist_cmd = if input.head_turn.abs() > 0.1 {
                     -input.head_turn * 6.8
@@ -2092,7 +2106,8 @@ impl ParkourWorld {
                 // Clean upright-sideways Speed Vault clearing the crate without clipping the front rim!
                 4.55 + (telem.speed_horiz * 0.22).min(1.1)
             };
-            let target_v = heading_fwd * vault_fwd + Vector::y() * vault_vy;
+            self.move_clock.begin(Move::SpeedVault);
+            let target_v = heading_fwd * vault_fwd + Vector::y() * vault_vy * self.push_effort();
             self.takeoff_drive = TakeoffDrive {
                 remaining: 0.09,
                 target_vel: [target_v.x, target_v.y, target_v.z],
@@ -2205,7 +2220,9 @@ impl ParkourWorld {
             && self.wall_kick_cooldown <= 0.0
         {
             let tangent = pelvis_linvel - wall_n * pelvis_linvel.dot(&wall_n);
-            let target_v = wall_n * 4.4 + tangent * 0.45 + Vector::y() * 5.6;
+            self.move_clock.begin(Move::WallKick);
+            let effort = self.push_effort();
+            let target_v = wall_n * (4.4 * effort) + tangent * 0.45 + Vector::y() * (5.6 * effort);
             let wall_right = wall_n.cross(&Vector::y());
             let wall_ang = if input.torso_pitch.abs() > 0.2
                 || input.torso_roll.abs() > 0.2
@@ -2940,6 +2957,11 @@ impl ParkourWorld {
         }
     }
 
+    /// The share of its usual size that a turning number has after the edits.
+    fn turn_edit(&self, n: Number) -> f32 {
+        1.0 + 0.01 * self.run_edits.at_speed(self.gait_speed).number(n)
+    }
+
     /// Steps the visual foot planner from the current body poses.
     fn update_foot_lock(&mut self, dt: f32, prev_gait_phase: f32) {
         if !self.foot_lock_enabled {
@@ -2965,7 +2987,17 @@ impl ParkourWorld {
         } else {
             (self.foot_lock_grace - dt).max(0.0)
         };
-        let running = settled || self.foot_lock_grace > 0.0;
+        // Off an edge the floor is suddenly far below: the plan ends, and its floor falls along
+        // with the body while it fades out, so no leg lunges down after it.
+        let pelvis_y = telem.pelvis_pos[1];
+        let stepped_off = telem.left_foot_pos[1].min(telem.right_foot_pos[1]) - telem.ground_y > 0.35;
+        if stepped_off {
+            self.foot_lock_grace = 0.0;
+        } else {
+            self.foot_lock_floor = telem.ground_y - pelvis_y;
+        }
+        let ground_y = pelvis_y + self.foot_lock_floor;
+        let running = self.foot_lock_grace > 0.0;
         let cycle_rate = if dt > 0.0 { dphi / std::f32::consts::TAU / dt } else { 0.0 };
         let body = crate::foot_lock::BodyInput {
             running,
@@ -2977,7 +3009,7 @@ impl ParkourWorld {
             .rem_euclid(1.0),
             cycle_rate,
             velocity: [telem.pelvis_vel[0], 0.0, telem.pelvis_vel[2]],
-            ground_y: telem.ground_y,
+            ground_y,
             forward: [-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()],
             bank: self.visible_bank,
         };

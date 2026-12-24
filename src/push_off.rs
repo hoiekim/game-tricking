@@ -16,6 +16,7 @@
 
 use rapier3d::prelude::*;
 
+use crate::move_edits::Move;
 use crate::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
 
 /// Stepping off an edge: how far ahead the next step would come down (s), how much lower the ground
@@ -170,6 +171,24 @@ impl PushOff {
     pub fn kick_windup(&self) -> [bool; 2] {
         let waiting = self.phase == PushPhase::Gather;
         [waiting && self.throw.kick_left, waiting && self.throw.kick_right]
+    }
+
+    /// Which jump the keys pressed with this push make.
+    pub fn pressed_for(&self, running: bool) -> Move {
+        let t = &self.throw;
+        if t.kick_left || t.kick_right {
+            Move::Corkscrew
+        } else if t.roll.abs() > t.pitch.abs() {
+            Move::SideFlip
+        } else if t.pitch < 0.0 {
+            Move::BackFlip
+        } else if t.pitch > 0.0 {
+            if t.turn != 0.0 { Move::ButterflyTwist } else { Move::FrontFlip }
+        } else if running {
+            Move::JumpRunning
+        } else {
+            Move::JumpStanding
+        }
     }
 
     fn track_holds(&mut self, dt: f32, input: &LimbInput) {
@@ -365,6 +384,7 @@ impl ParkourWorld {
                 } else {
                     self.push.gather_time
                 };
+                let gather_time = (gather_time + self.wind_up_change()).max(0.08);
                 if self.push.time >= gather_time
                     && support.count() > 0
                     && telem.pelvis_vel[1] > -0.6
@@ -412,7 +432,7 @@ impl ParkourWorld {
             .clamp(0.0, 1.0);
         // A run-up planted on stiff legs turns part of its speed upward.
         let run = (telem.speed_horiz * 0.18).min(1.0);
-        let speed = (FULL_PUSH_SPEED * stroke.sqrt() + run) * legs * (1.0 - 0.52 * folded);
+        let speed = (FULL_PUSH_SPEED * stroke.sqrt() + run) * legs * (1.0 - 0.52 * folded) * self.push_effort();
 
         // Direction: from the feet through the center of mass, tipped further by the torso's lean.
         // Balanced over the soles, or leaning only as much as any squat does, it goes straight up.

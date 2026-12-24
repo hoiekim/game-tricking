@@ -677,7 +677,7 @@ fn camera_follow_system(
                 Vec3::new(p.x, 0.7, p.z),
             ),
             // Coming down from a container: from the side, above its edge.
-            CaptureMode::FallVideo if p.x > 1.0 || p.x < -2.5 => (
+            CaptureMode::FallVideo if std::env::args().skip_while(|a| a != "--clip").nth(1).as_deref() == Some("14") => (
                 Vec3::new(p.x - 1.0, 2.0, p.z + 4.2),
                 Vec3::new(p.x, (p.y * 0.62 + 0.30).max(0.45), p.z),
             ),

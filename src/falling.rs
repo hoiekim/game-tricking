@@ -546,6 +546,19 @@ impl ParkourWorld {
         })
     }
 
+    /// How flat a foot this far above the floor is held to it (0 to 1): coming down, and for a moment
+    /// after a landing. A run rolls its feet its own way.
+    pub(crate) fn sole_flatness(&self, height: f32) -> f32 {
+        if self.fall.phase != FallPhase::None || self.foot_lock.run_moment().is_some() {
+            return 0.0;
+        }
+        let (_, vel) = self.compute_com_state();
+        let coming_down = if self.fall.air_time > 0.2 { (-vel.y - 0.5).clamp(0.0, 1.0) } else { 0.0 };
+        let landed = (self.fall.landing_watch / 0.15).min(1.0);
+        let near = ((0.35 - height) / 0.25).clamp(0.0, 1.0);
+        coming_down.max(landed) * near * near * (3.0 - 2.0 * near)
+    }
+
     /// A knee is on the floor.
     fn is_kneeling(&self) -> bool {
         [BodyPart::LeftThigh, BodyPart::RightThigh].into_iter().any(|thigh| {

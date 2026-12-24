@@ -5,7 +5,7 @@ use game_tricking::character::RigBone;
 use game_tricking::falling::FallPhase;
 use game_tricking::get_up::BonePose;
 
-use crate::player_view::Eye;
+use super::player_view::Eye;
 
 pub const FPS: f32 = 60.0;
 pub const N: usize = RigBone::COUNT;

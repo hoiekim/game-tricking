@@ -30,7 +30,7 @@ use game_tricking::environment::spawn_warehouse_environment;
 use game_tricking::get_up::BonePose;
 use game_tricking::shaders::PainterlyMaterial;
 
-use crate::player_view::Eye;
+use super::player_view::Eye;
 
 /// Size of one picture. (A row must fill a multiple of 256 bytes.)
 pub const W: usize = 640;

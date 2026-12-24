@@ -51,13 +51,13 @@ WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=$PWD xvfb-run -a -s "-screen 0 1280x720x2
   cargo run --release -- --capture-demo ./docs/screenshots
 ```
 
-### Editing the running motion
+### Editing the motion
 
 ```bash
 cargo motion-editor        # then open http://127.0.0.1:7878
 ```
 
-Shows the jog and the sprint beside recorded runners and saves your edits to `assets/motion/run_edits.csv`. See [docs/MOTION_EDITOR.md](docs/MOTION_EDITOR.md).
+Shows every motion of the game, the jog and the sprint beside recorded runners, and saves your edits to `assets/motion/run_edits.csv`. Its "Check for regressions" button compares every movement of the game with its approved version. See [docs/MOTION_EDITOR.md](docs/MOTION_EDITOR.md).
 
 ### Web & Mobile (WebAssembly + Multi-Touch + Procedural Web Audio)
 
