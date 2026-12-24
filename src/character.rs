@@ -560,6 +560,10 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
     } else {
         q_pelvis
     };
+    // Leaning into a turn, the hips lean with the rest of the body (the inner hip drops), as
+    // the foot planner assumed when it placed the legs.
+    let hips_share = crate::gait_profile::turn_lean_shares(world.foot_lock.speed, world.foot_lock.leg_len).0;
+    let q_pelvis = (bank_rotation(world, run_w * hips_share) * q_pelvis).normalize();
 
     let rb = world.run_blend.clamp(0.0, 1.0);
     let walk_f = rb.sqrt();
@@ -731,6 +735,13 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
 /// While running, the visible trunk, head, arms and swinging feet take the gait profile's
 /// side-view angles at the visible legs' phase (`crate::gait_profile`). Sideways lean and twist
 /// stay as simulated; only the angle in the side view of the direction of travel changes.
+/// World rotation that leans the visible body into the current turn about its facing
+/// direction, scaled by `share`.
+fn bank_rotation(world: &ParkourWorld, share: f32) -> Quat {
+    let f = Vec3::new(-world.facing_yaw.sin(), 0.0, -world.facing_yaw.cos());
+    Quat::from_axis_angle(f, -world.visible_bank * share)
+}
+
 /// Lean (deg) of the lowest, middle and top thirds of the line from the point between the hip
 /// joints along the spine joints to the neck, measured by `lean`.
 pub fn spine_thirds(j: &[Vec3; RigBone::COUNT], lean: impl Fn(Vec3) -> f32) -> [f32; 3] {
@@ -781,14 +792,33 @@ fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Q
             }
         }
     };
-    // Side-view angle `a` (deg from vertical, + = forward), keeping the line's sideways part.
-    let set = |rot: &mut [Quat; RigBone::COUNT], b: usize, child: usize, a: f32, follow: &[usize]| {
+    // Leaning into a turn, the legs lean as far as balances the turn (the planner places the
+    // feet out from under the hips) and the hips and back a share of that, as runners' do
+    // (`turn_lean_shares`); the back's lean replaces the simulation's own sideways bend, and the
+    // head leans a little less than the back (it stays nearer level).
+    let (hips_share, back_share) = crate::gait_profile::turn_lean_shares(fl.speed, fl.leg_len);
+    let bank = world.visible_bank.to_degrees() * back_share;
+    // The lowest third of the back is the pelvis, which leans as the hips do; the two thirds
+    // above lean further, so the back as a whole leans its share.
+    let low_bank = world.visible_bank.to_degrees() * hips_share;
+    let high_bank = 0.5 * (3.0 * bank - low_bank);
+    let bank_w = (bank.abs() / 3.0).clamp(0.0, 1.0);
+    let bank_q = bank_rotation(world, back_share);
+    // Side-view angle `a` (deg from vertical, + = forward), keeping the line's sideways part
+    // (or, in a turn, leaning it `-side` degrees into the turn).
+    let set_leaning = |rot: &mut [Quat; RigBone::COUNT], b: usize, child: usize, a: f32, side: f32, follow: &[usize]| {
+        let bank_w = if side.is_nan() { 0.0 } else { bank_w };
         let j = joints(rot);
         let d = j[child] - j[b];
         let (x, y, z) = (d.dot(f), d.y, d.dot(right));
         let m = (x * x + y * y).sqrt();
         let (sa, ca) = a.to_radians().sin_cos();
-        aim(rot, b, child, f * (m * sa) + up * (m * ca) + right * z, follow);
+        let kept = (f * (m * sa) + up * (m * ca) + right * z).normalize_or_zero();
+        let banked = (f * a.to_radians().tan() + up + right * side.to_radians().tan()).normalize_or_zero();
+        aim(rot, b, child, kept.lerp(banked, bank_w) * d.length(), follow);
+    };
+    let set = |rot: &mut [Quat; RigBone::COUNT], b: usize, child: usize, a: f32, follow: &[usize]| {
+        set_leaning(rot, b, child, a, -bank, follow)
     };
     // Turn bones about the vertical through their own joints.
     let spin = |rot: &mut [Quat; RigBone::COUNT], bs: &[usize], deg: f32| {
@@ -815,11 +845,11 @@ fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Q
         let j = joints(&rot);
         let got = spine_thirds(&j, lean);
         let e: [f32; 3] = std::array::from_fn(|k| target[k] - got[k]);
-        set(&mut rot, 0, 1, lean(j[1] - j[0]) + e[0], &[]);
-        set(&mut rot, 1, 2, lean(j[2] - j[1]) + e[1], &[]);
-        set(&mut rot, 2, 3, lean(j[3] - j[2]) + e[2], &[5, 9]);
+        set_leaning(&mut rot, 0, 1, lean(j[1] - j[0]) + e[0], -low_bank, &[]);
+        set_leaning(&mut rot, 1, 2, lean(j[2] - j[1]) + e[1], -high_bank, &[]);
+        set_leaning(&mut rot, 2, 3, lean(j[3] - j[2]) + e[2], -high_bank, &[5, 9]);
     }
-    set(&mut rot, 3, 4, pl.get(Channel::Head), &[4]);
+    set_leaning(&mut rot, 3, 4, pl.get(Channel::Head), -0.6 * bank, &[4]);
     for _ in 0..2 {
         let j = joints(&rot);
         let err = pl.get(Channel::ChestTurn) - turn_of(j[10] - j[6]);
@@ -836,9 +866,9 @@ fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Q
             f * (sa * co) + up * (ca * co) + right * (side * so)
         };
         let ua = wrap(g.get(Channel::UpperArm) + trunk_down);
-        aim(&mut rot, sh, el, dir(ua, g.get(Channel::ArmOut)), &[]);
+        aim(&mut rot, sh, el, bank_q * dir(ua, g.get(Channel::ArmOut)), &[]);
         let fa = wrap(ua - g.get(Channel::Elbow));
-        aim(&mut rot, el, hand, dir(fa, g.get(Channel::ForearmOut)), &[hand]);
+        aim(&mut rot, el, hand, bank_q * dir(fa, g.get(Channel::ForearmOut)), &[hand]);
     }
     // A swinging foot takes the profile's pitch above flat (a planted one is already set by the
     // planner). This skeleton's ankle-to-toe line slopes down by `flat` with the foot flat.
@@ -851,7 +881,7 @@ fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Q
         let planted = fl.solves[k].map_or(false, |s| s.planted);
         if !planted {
             let lift = crate::gait_profile::foot_lift(fl.speed, fl.leg_len, phase);
-            set(&mut rot, foot, toe, 90.0 + flat + lift, &[toe]);
+            set_leaning(&mut rot, foot, toe, 90.0 + flat + lift, f32::NAN, &[toe]);
         }
     }
     std::array::from_fn(|i| bones[i].slerp(rot[i], w).normalize())
