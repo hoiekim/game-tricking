@@ -702,7 +702,7 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
     }
 
     // Assemble world-space physics orientation per bone
-    [
+    let bones = [
         q_pelvis,
         q_spine_phys,
         q_chest_phys,
@@ -724,7 +724,96 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
         q_rshin,
         q_rfoot_phys,
         q_rtoe_phys,
-    ]
+    ];
+    apply_gait_profile(world, bones)
+}
+
+/// While running, the visible trunk, head, arms and swinging feet take the gait profile's
+/// side-view angles at the visible legs' phase (`crate::gait_profile`). Sideways lean and twist
+/// stay as simulated; only the angle in the side view of the direction of travel changes.
+fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Quat; RigBone::COUNT] {
+    use crate::gait_profile::{pose, Channel};
+    let fl = &world.foot_lock;
+    let w = fl.solves.iter().flatten().map(|s| s.weight).fold(1.0f32, f32::min);
+    let w = if fl.solves.iter().all(|s| s.is_some()) { w } else { 0.0 };
+    if w <= 0.0 {
+        return bones;
+    }
+    let f = Vec3::new(-world.facing_yaw.sin(), 0.0, -world.facing_yaw.cos());
+    let up = Vec3::Y;
+    let right = Vec3::new(-f.z, 0.0, f.x);
+    let lean = |d: Vec3| d.dot(f).atan2(d.y).to_degrees();
+    let wrap = |a: f32| (a + 180.0).rem_euclid(360.0) - 180.0;
+    let pl = pose(fl.speed, fl.leg_len, fl.cycle_phase);
+    let pr = pose(fl.speed, fl.leg_len, fl.cycle_phase + 0.5);
+    let mut rot = bones;
+    let joints = |rot: &[Quat; RigBone::COUNT]| crate::get_up::BonePose { pelvis: Vec3::ZERO, rot: *rot }.joints();
+    // Turn bone `b` so the line from its joint to `child`'s has side-view angle `a` (deg from
+    // vertical, + = forward), keeping its sideways part; `follow` bones turn with it.
+    let set = |rot: &mut [Quat; RigBone::COUNT], b: usize, child: usize, a: f32, follow: &[usize]| {
+        let j = joints(rot);
+        let d = j[child] - j[b];
+        let (x, y, z) = (d.dot(f), d.y, d.dot(right));
+        let m = (x * x + y * y).sqrt();
+        let (sa, ca) = a.to_radians().sin_cos();
+        let nd = f * (m * sa) + up * (m * ca) + right * z;
+        if let (Some(d0), Some(d1)) = (d.try_normalize(), nd.try_normalize()) {
+            let q = Quat::from_rotation_arc(d0, d1);
+            rot[b] = (q * rot[b]).normalize();
+            for &c in follow {
+                rot[c] = (q * rot[c]).normalize();
+            }
+        }
+    };
+    let hipmid = |j: &[Vec3; RigBone::COUNT]| 0.5 * (j[13] + j[17]);
+    // The upper trunk (mid-back to neck) and head take their angles above this skeleton's
+    // standing ones (each skeleton curves its spine and places its head joint differently); the
+    // lower trunk (pelvis and spine bones) then leans so the whole trunk, hips to neck, has the
+    // profile's lean.
+    let rest = {
+        let j = joints(&[Quat::IDENTITY; RigBone::COUNT]);
+        [lean(j[3] - hipmid(&j)), lean(j[3] - j[2]), lean(j[4] - j[3])]
+    };
+    let lift = crate::gait_profile::trunk_lean(fl.speed, fl.leg_len, fl.cycle_phase);
+    set(&mut rot, 2, 3, rest[1] + lift[1], &[5, 9]);
+    set(&mut rot, 3, 4, rest[2] + lift[2], &[4]);
+    // The whole trunk's lean is taken as it is (the line from the hips to the neck sits the same
+    // way in any skeleton standing upright, within a few degrees), so it reads the same side by
+    // side with the recording.
+    let trunk = pose(fl.speed, fl.leg_len, fl.cycle_phase).get(Channel::Trunk);
+    let _ = rest[0] + lift[0];
+    for _ in 0..3 {
+        let j = joints(&rot);
+        let err = trunk - lean(j[3] - hipmid(&j));
+        let a0 = lean(j[1] - j[0]) + 1.6 * err;
+        let a1 = lean(j[2] - j[1]) + 1.6 * err;
+        set(&mut rot, 0, 1, a0, &[]);
+        set(&mut rot, 1, 2, a1, &[]);
+    }
+    // Moving the lower trunk moved the joints above it, not their bones' angles, so the upper
+    // trunk and head keep theirs.
+    for (g, (sh, el, hand)) in [(pl, (6usize, 7usize, 8usize)), (pr, (10, 11, 12))] {
+        let j = joints(&rot);
+        let trunk_down = lean(j[2] - j[3]);
+        let ua = wrap(g.get(Channel::UpperArm) + trunk_down);
+        set(&mut rot, sh, el, ua, &[]);
+        set(&mut rot, el, hand, wrap(ua - g.get(Channel::Elbow)), &[hand]);
+    }
+    // A swinging foot takes the profile's pitch above flat (a planted one is already set by the
+    // planner). This skeleton's ankle-to-toe line slopes down by `flat` with the foot flat.
+    let flat = {
+        let j = crate::get_up::BonePose { pelvis: Vec3::ZERO, rot: [Quat::IDENTITY; RigBone::COUNT] }.joints();
+        let d = j[16] - j[15];
+        -(d.y.atan2(-d.z)).to_degrees()
+    };
+    for (k, phase, (foot, toe)) in [(0usize, fl.cycle_phase, (15usize, 16usize)), (1, fl.cycle_phase + 0.5, (19, 20))] {
+        let planted = fl.solves[k].map_or(false, |s| s.planted);
+        if !planted {
+            let lift = crate::gait_profile::foot_lift(fl.speed, fl.leg_len, phase);
+            set(&mut rot, foot, toe, 90.0 + flat + lift, &[toe]);
+        }
+    }
+    std::array::from_fn(|i| bones[i].slerp(rot[i], w).normalize())
 }
 
 /// Drives all 21 glTF armature bones every frame from the Rapier 3D articulated rigid bodies PLUS
