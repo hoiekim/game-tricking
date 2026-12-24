@@ -613,6 +613,9 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
     let (l_wrist_x, r_wrist_x) = if telem.fall_phase == FallPhase::Limp {
         // Loose wrists while lying on the floor
         (0.12, 0.12)
+    } else if telem.fall_phase == FallPhase::Recovering {
+        // Hands spread and cocked, like anyone wheeling their arms
+        (-0.35, -0.35)
     } else if telem.fall_phase == FallPhase::Bracing {
         // Palms out toward the ground
         (-0.95, -0.95)
@@ -641,6 +644,14 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
         if telem.fall_phase == FallPhase::Limp {
             // Loose ankles while lying on the floor
             let fq = (shin_q * Quat::from_rotation_x(-0.42)).normalize();
+            return (fq, fq);
+        }
+        if matches!(telem.fall_phase, FallPhase::Recovering | FallPhase::Bracing) {
+            // Soles turn flat to the ground they reach for, as far as ankles go
+            let shin_up = shin_q * Vec3::Y;
+            let forward = shin_q * Vec3::Z;
+            let ankle = forward.y.atan2(shin_up.y).clamp(-0.75, 0.45);
+            let fq = (shin_q * Quat::from_rotation_x(ankle)).normalize();
             return (fq, fq);
         }
         if !telem.feet_grounded {

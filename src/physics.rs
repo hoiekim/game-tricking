@@ -222,6 +222,8 @@ pub struct PhysicsTelemetry {
     pub total_angular_momentum: [f32; 3],
     /// Where the character is in a fall (`falling.rs`)
     pub fall_phase: crate::falling::FallPhase,
+    /// Steps taken so far to save the last shaky landing (0 for one that needed none).
+    pub balance_steps: u32,
     /// True while lying down with the get up input available
     pub can_get_up: bool,
 }
@@ -437,6 +439,11 @@ pub struct ParkourWorld {
     pub gait_speed: f32,
     /// Bracing, impact and getting up. While a fall runs it replaces the limb controls.
     pub fall: crate::falling::FallState,
+    /// The fight for balance after a shaky landing, while one runs.
+    pub recovery: crate::balance::Recovery,
+    /// How practised the character is (0 to 100, the trick detector's experience). Experience
+    /// keeps a body calmer in the air and saves shakier landings.
+    pub experience: f32,
     /// The recording that brings the character back to its feet, while one plays.
     pub get_up: Option<crate::get_up::GetUp>,
 }
@@ -584,6 +591,8 @@ impl ParkourWorld {
             foot_lock_grace: 0.0,
             gait_speed: 0.0,
             fall: crate::falling::FallState::default(),
+            recovery: crate::balance::Recovery::default(),
+            experience: 55.0,
             get_up: None,
         }
     }
@@ -1086,6 +1095,7 @@ impl ParkourWorld {
 
             let pre = self.compute_telemetry();
             // During a fall no conscious input gets through except get up.
+            let held = input;
             let input = self.update_fall(actual_dt, input, &pre);
             self.momentum.update(actual_dt, &input);
             if pre.hands_grounded {
@@ -1094,7 +1104,7 @@ impl ParkourWorld {
             if self.fall.phase == crate::falling::FallPhase::None {
                 self.apply_limb_controls(actual_dt, input, &pre);
             } else {
-                self.apply_fall_controls(actual_dt);
+                self.apply_fall_controls(actual_dt, &held);
             }
 
             self.physics_pipeline.step(
@@ -1884,12 +1894,6 @@ impl ParkourWorld {
                 vertical_support,
                 fz * (pelvis_h_share + torso_h_share),
             ];
-            let pelvis_rb = &mut self.rigid_body_set[pelvis_h];
-            pelvis_rb.add_force(
-                vector![fx * pelvis_h_share, vertical_support * 0.58, fz * pelvis_h_share],
-                true,
-            );
-            pelvis_rb.add_torque(tilt_torque, true);
 
             let torso_angvel = *self.rigid_body_set[torso_h].angvel();
             let torso_scale = self.subconscious.torso;
@@ -1897,12 +1901,20 @@ impl ParkourWorld {
             let torso_tilt = torso_up_w.cross(&target_up) * (310.0 * torso_scale)
                 + vector![0.0, torso_yaw, 0.0]
                 - torso_angvel * (26.0 * torso_scale);
-            let torso_rb = &mut self.rigid_body_set[torso_h];
-            torso_rb.add_force(
+            let mut forces = [
+                vector![fx * pelvis_h_share, vertical_support * 0.58, fz * pelvis_h_share],
                 vector![fx * torso_h_share, vertical_support * 0.42, fz * torso_h_share],
-                true,
-            );
-            torso_rb.add_torque(torso_tilt, true);
+            ];
+            let mut torques = [tilt_torque, torso_tilt];
+            // A landing gets no more help than the ground can give through the feet.
+            if self.fall.is_landing() {
+                (forces, torques) = self.limit_to_soles(forces, torques);
+            }
+            for (h, (f, t)) in [pelvis_h, torso_h].into_iter().zip(forces.into_iter().zip(torques)) {
+                let rb = &mut self.rigid_body_set[h];
+                rb.add_force(f, true);
+                rb.add_torque(t, true);
+            }
         }
 
         // 3. Weight-Bearing Straight-Arm Cartwheel Entry (Cart-Full initiation — zero faceplant!)
@@ -3105,6 +3117,7 @@ impl ParkourWorld {
             in_parkour_roll: self.parkour_roll_timer > 0.0,
             total_angular_momentum: [l_com.x, l_com.y, l_com.z],
             fall_phase: self.fall.phase,
+            balance_steps: self.recovery.steps,
             can_get_up: self.fall.get_up_ready,
         }
     }

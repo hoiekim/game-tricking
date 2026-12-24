@@ -124,6 +124,10 @@ pub struct TrickDetector {
     pub had_wall_kick: bool,
     pub had_vault: bool,
     pub had_ramp_launch: bool,
+    /// Balance steps were needed to save the landing, so it isn't a clean one.
+    shaky_landing: bool,
+    /// The feet are down but balance is still being fought for.
+    landed_shaky: bool,
     pub peak_height: f32,
     pub min_torso_up_dot: f32,
     pub trick_duration: f32,
@@ -168,6 +172,8 @@ impl TrickDetector {
             had_wall_kick: false,
             had_vault: false,
             had_ramp_launch: false,
+            shaky_landing: false,
+            landed_shaky: false,
             peak_height: 0.0,
             min_torso_up_dot: 1.0,
             trick_duration: 0.0,
@@ -221,6 +227,8 @@ impl TrickDetector {
         self.had_wall_kick = false;
         self.had_vault = false;
         self.had_ramp_launch = false;
+        self.shaky_landing = false;
+        self.landed_shaky = false;
         self.peak_height = 0.0;
         self.min_torso_up_dot = 1.0;
         self.trick_duration = 0.0;
@@ -259,10 +267,14 @@ impl TrickDetector {
         }
 
         // A fall ends the trick without a score, and nothing counts until standing again.
-        if telem.fall_phase != FallPhase::None {
+        // Fighting for balance isn't a fall yet: a landing that is saved still counts.
+        let fighting = telem.fall_phase == FallPhase::Recovering;
+        if telem.fall_phase != FallPhase::None && !fighting {
             self.reset_active();
             return;
         }
+        self.shaky_landing |= fighting && telem.balance_steps > 0;
+        self.landed_shaky = fighting && (self.landed_shaky || telem.feet_grounded);
 
         // Track tactile parkour events (vaults, safety rolls, wall-kicks, ramp launches)
         if telem.just_vaulted {
@@ -327,12 +339,14 @@ impl TrickDetector {
                 || self.had_hand_plant);
 
         // 3. Running / standing normally: upright, feet on ground, no hands on ground, low spin
-        let upright_grounded = telem.feet_grounded
+        let upright_grounded = !fighting
+            && telem.feet_grounded
             && !telem.hands_grounded
             && telem.torso_up_dot > 0.58
             && telem.angular_speed < 3.4;
 
         match self.phase {
+            TrickPhase::Normal if fighting => {}
             TrickPhase::Normal => {
                 if hand_plant_motion {
                     self.start_trick(TrickPhase::HandPlantEntry, telem, input);
@@ -364,7 +378,7 @@ impl TrickDetector {
 
                 // Integrate observed physical rotation angles along all 3 biomechanical axes
                 // (Wobble while the feet absorb the landing isn't part of the trick.)
-                if !telem.feet_grounded || telem.hands_grounded {
+                if (!telem.feet_grounded && !self.landed_shaky) || telem.hands_grounded {
                     self.flip_deg += telem.flip_rate.abs().to_degrees() * sim_dt;
                     self.twist_deg += telem.twist_rate.abs().to_degrees() * sim_dt;
                     if telem.pitch_flip_rate > 0.0 {
@@ -394,7 +408,7 @@ impl TrickDetector {
         }
 
         // Smooth entry into slow-mo, punchy explosive snap-back to 1.0x on touchdown!
-        let target_scale = if self.is_mid_trick() {
+        let target_scale = if self.is_mid_trick() && !self.landed_shaky {
             Self::slowmo_scale_for_experience(self.experience)
         } else {
             1.0
@@ -415,13 +429,15 @@ impl TrickDetector {
         self.had_swing_kick_takeoff = (input.kick_left || input.kick_right) && !self.had_hand_plant;
         self.peak_height = telem.pelvis_pos[1];
         self.min_torso_up_dot = telem.torso_up_dot;
+        self.shaky_landing = false;
         self.trick_duration = 0.0;
         self.air_time = 0.0;
         self.grounded_settle_time = 0.0;
     }
 
     fn finish_trick(&mut self, telem: &PhysicsTelemetry) {
-        let clean_landing = telem.feet_grounded && telem.torso_up_dot > 0.45;
+        let clean_landing =
+            telem.feet_grounded && telem.torso_up_dot > 0.45 && !self.shaky_landing;
         let inverted = self.min_torso_up_dot < 0.25;
 
         let recognized = if self.had_hand_plant && self.flip_deg >= 210.0 && self.twist_deg >= HAND_PLANT_TWIST_DEG {

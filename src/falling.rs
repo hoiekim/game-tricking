@@ -13,7 +13,9 @@
 
 use rapier3d::prelude::*;
 
+use crate::balance::{judge_landing, Landing};
 use crate::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry, TakeoffDrive};
+use crate::push_off::PushPhase;
 
 /// Where the character is in a fall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -23,6 +25,8 @@ pub enum FallPhase {
     None,
     /// In the air with a bad landing coming: instinct has the body, conscious input is ignored.
     Bracing,
+    /// On the feet after a shaky landing: instinct fights for balance (`balance.rs`).
+    Recovering,
     /// Hit the ground: mostly physics, then lying there until the get up input.
     Limp,
     /// Standing back up after the get up input.
@@ -60,6 +64,22 @@ const NOTICE_TIME_HIGH: f32 = 0.60;
 pub const TOO_FAST_TO_LAND: f32 = 10.6;
 /// The trunk must be at least this upright (dot with +Y) at touchdown to be landable.
 const LANDABLE_UP: f32 = 0.45;
+/// Instinct never takes over before the body comes down from the peak at this speed (m/s), at 0
+/// and at 100 experience. A novice panics as soon as the ground comes closer.
+const FALLING_SPEED: [f32; 2] = [1.0, 3.0];
+/// Notice times are stretched by this at 0 and at 100 experience: trained tricksters trust a
+/// rotation for longer.
+const NOTICE_BY_EXPERIENCE: [f32; 2] = [1.35, 0.68];
+/// A body toppling over its feet that hasn't reached the ground after this long lets go (s).
+const TOPPLE_TIME: f32 = 1.1;
+/// A landing can still go wrong for this long after touchdown (s).
+const LANDING_WATCH: f32 = 0.5;
+/// A landing that keeps going forward faster than this (m/s) runs on.
+pub(crate) const RUNNING: f32 = 2.5;
+/// Nobody stands leaning farther than this (rad), however they got there.
+const UPRIGHT_ON_FEET: f32 = 0.85;
+/// Instability at which a landing that began stable is given up.
+const STILL_STANDING: f32 = 0.62;
 /// Touching down slower than this (m/s) is no emergency at any angle.
 const HARMLESS_SPEED: f32 = 4.0;
 /// How long the first reaction lasts before the arms reach (s).
@@ -82,12 +102,25 @@ pub struct LandingForecast {
     pub spin: f32,
     /// The player holds a tuck.
     pub tucked: bool,
+    /// Speed at which the body comes down now (m/s, negative while it still rises).
+    pub fall_speed: f32,
+    /// How practised the character is, 0 to 100.
+    pub experience: f32,
+}
+
+fn by_experience(range: [f32; 2], experience: f32) -> f32 {
+    range[0] + (range[1] - range[0]) * (experience / 100.0).clamp(0.0, 1.0)
 }
 
 /// Decides whether a landing is an emergency, and which reaction it triggers.
 pub fn detect_emergency(f: &LandingForecast) -> Option<Reaction> {
-    let too_fast = f.impact_speed > TOO_FAST_TO_LAND && f.time_to_impact < NOTICE_TIME_HIGH;
-    let notice = if f.tucked { NOTICE_TIME_TUCKED } else { NOTICE_TIME };
+    // Jumping off and rising are never a fall. Only coming down from the peak is.
+    if f.fall_speed < by_experience(FALLING_SPEED, f.experience) {
+        return None;
+    }
+    let calm = by_experience(NOTICE_BY_EXPERIENCE, f.experience);
+    let too_fast = f.impact_speed > TOO_FAST_TO_LAND && f.time_to_impact < NOTICE_TIME_HIGH * calm;
+    let notice = calm * if f.tucked { NOTICE_TIME_TUCKED } else { NOTICE_TIME };
     let bad_angle = f.time_to_impact < notice
         && f.impact_speed > HARMLESS_SPEED
         && f.up_at_impact < LANDABLE_UP
@@ -131,23 +164,34 @@ pub struct FallState {
     tilt_rate: f32,
     /// Seconds the trunk has been lying on something without a fall running.
     lying_time: f32,
-    /// Seconds left in which sitting or rolling onto the floor belongs to a hard landing.
-    hard_landing: f32,
+    /// Seconds left in which the last landing can still go wrong.
+    landing_watch: f32,
+    /// The last landing was that of a runner, who carries on in stride.
+    runs_on: bool,
+    /// The feet are down but don't hold the body, which is going over.
+    pub toppling: bool,
     /// Height of the floor below the body.
     pub floor: f32,
     /// Joint pose when the current phase began.
     start_pose: JointPose,
 }
 
+impl FallState {
+    /// The body has just come down on its feet and isn't standing safely yet.
+    pub(crate) fn is_landing(&self) -> bool {
+        self.phase == FallPhase::None && self.landing_watch > 0.0 && !self.runs_on
+    }
+}
+
 /// Joint targets (radians), in the same convention as `CoordinatedPoseTargets`.
 #[derive(Debug, Clone, Copy, Default)]
-struct JointPose {
-    spine: [f32; 3],
-    neck: [f32; 3],
-    shoulder: [[f32; 3]; 2],
-    elbow: [f32; 2],
-    hip: [[f32; 3]; 2],
-    knee: [f32; 2],
+pub(crate) struct JointPose {
+    pub spine: [f32; 3],
+    pub neck: [f32; 3],
+    pub shoulder: [[f32; 3]; 2],
+    pub elbow: [f32; 2],
+    pub hip: [[f32; 3]; 2],
+    pub knee: [f32; 2],
 }
 
 impl JointPose {
@@ -191,11 +235,11 @@ impl JointPose {
 
 /// Stiffness (1/s^2) and damping (1/s) of the joint motors per body region.
 #[derive(Debug, Clone, Copy)]
-struct Tone {
-    trunk: [f32; 2],
-    neck: [f32; 2],
-    arms: [f32; 2],
-    legs: [f32; 2],
+pub(crate) struct Tone {
+    pub trunk: [f32; 2],
+    pub neck: [f32; 2],
+    pub arms: [f32; 2],
+    pub legs: [f32; 2],
 }
 
 fn smoothstep(t: f32) -> f32 {
@@ -255,8 +299,9 @@ impl ParkourWorld {
         self.fall.floor = telem.ground_y;
         match self.fall.phase {
             FallPhase::None => {
-                let supported =
-                    (telem.feet_grounded && !self.push.launched) || telem.hands_grounded;
+                let launched = self.push.launched;
+                let feet = telem.feet_grounded && !launched;
+                let supported = feet || telem.hands_grounded;
                 let landed_after = if supported { self.fall.air_time } else { 0.0 };
                 if supported || self.takeoff_drive.remaining > 0.0 {
                     self.fall.air_time = 0.0;
@@ -264,8 +309,12 @@ impl ParkourWorld {
                     self.fall.air_time += dt;
                 }
                 self.fall.tuck_time = if input.arm_tuck { OPENING_TIME } else { self.fall.tuck_time - dt };
-                if self.in_controlled_ground_move(&input, telem) {
+                self.fall.landing_watch -= dt;
+                let pushing_off = matches!(self.push.phase, PushPhase::Gather | PushPhase::Extend)
+                    || (launched && com_vel.y > 0.0);
+                if pushing_off || self.in_controlled_ground_move(&input, telem) {
                     self.fall.lying_time = 0.0;
+                    self.fall.landing_watch = 0.0;
                     return input;
                 }
                 if self.fall.air_time > 0.12 {
@@ -279,11 +328,33 @@ impl ParkourWorld {
                     }
                 }
                 let tipped = self.fall.tilt.cos() < LANDABLE_UP;
-                self.fall.hard_landing -= dt;
-                if landed_after > 0.25 && com_vel.y < -HARMLESS_SPEED {
-                    self.fall.hard_landing = 0.35;
+                let rolls_out = input.torso_pitch > 0.35 && telem.torso_up_dot > 0.10;
+                let came_down = landed_after > 0.20 && com_vel.y < -1.0;
+                if came_down {
+                    self.fall.landing_watch = LANDING_WATCH;
+                    self.fall.runs_on = self.lands_running();
                 }
-                // Coming down tipped over, noticed only at the last moment.
+                // A shaky landing is close: the feet already reach for where the body needs them.
+                if self.fall.air_time > 0.25 && !rolls_out && self.should_prepare_landing() {
+                    self.leave_the_feet(Landing::Shaky);
+                    return LimbInput::default();
+                }
+                // The feet arrive, or a landing that looked fine tips over after all.
+                if feet && !rolls_out && !(self.fall.runs_on && self.fall.tilt < 0.6) && (self.fall.landing_watch > 0.0 || self.fall.tilt > UPRIGHT_ON_FEET) {
+                    let t = self.touchdown();
+                    match judge_landing(&t) {
+                        Landing::Stable => {}
+                        // Straightening up from a landing takes a moment, so a steady one gets it.
+                        Landing::Shaky if !came_down && t.instability() < STILL_STANDING => {}
+                        landing => {
+                            self.fall.reaction = Reaction::Reach;
+                            self.fall.impact_speed = t.speed;
+                            self.leave_the_feet(landing);
+                            return LimbInput::default();
+                        }
+                    }
+                }
+                // Coming down tipped over onto the hands.
                 if tipped && landed_after > 0.25 && com_vel.y < -HARMLESS_SPEED {
                     self.fall.reaction = Reaction::Reach;
                     self.begin_fall_phase(FallPhase::Bracing);
@@ -292,7 +363,7 @@ impl ParkourWorld {
                 }
                 // Knocked over or slumped to the floor is a fall too.
                 let low = telem.height_above_ground < 0.45;
-                if (tipped && low) || (self.trunk_on_floor() && (telem.torso_up_dot < 0.45 || self.fall.hard_landing > 0.0)) {
+                if (tipped && low) || (self.trunk_on_floor() && (telem.torso_up_dot < 0.45 || self.fall.landing_watch > 0.0)) {
                     self.fall.lying_time += dt;
                     if self.fall.lying_time > 0.03 {
                         self.fall.impact_speed = (-com_vel.y).max(0.0);
@@ -307,15 +378,33 @@ impl ParkourWorld {
             FallPhase::Bracing => {
                 self.fall.impact_speed = self.fall.impact_speed.max(-com_vel.y);
                 let feet = self.foot_floor_contacts();
-                let on_feet = feet[0] || feet[1];
-                let on_other = self.floor_contact_except_shins();
-                let upright = self.trunk_up().min(telem.torso_up_dot) > 0.62;
-                if on_other || (on_feet && (!upright || self.fall.impact_speed > TOO_FAST_TO_LAND)) {
+                if self.floor_contact_except_shins()
+                    || (self.fall.toppling && self.fall.time > TOPPLE_TIME)
+                {
                     self.hit_the_ground();
-                } else if on_feet {
-                    // Saved it: opening up brought the feet round in time.
-                    self.end_fall();
-                    self.landing_crouch = 1.0;
+                } else if (feet[0] || feet[1]) && !self.fall.toppling {
+                    // Opening up may have brought the feet round in time.
+                    let landing = judge_landing(&self.touchdown());
+                    self.leave_the_feet(landing);
+                }
+                LimbInput::default()
+            }
+            FallPhase::Recovering => {
+                self.fall.impact_speed = self.fall.impact_speed.max(-com_vel.y);
+                if self.trunk_on_floor() {
+                    self.hit_the_ground();
+                } else {
+                    match self.update_recovery(dt, &input) {
+                        Some(true) => {
+                            let runs_on = self.recovery.runs_on;
+                            self.end_fall();
+                            self.fall.runs_on = runs_on;
+                            self.fall.landing_watch = LANDING_WATCH;
+                            return input;
+                        }
+                        Some(false) => self.leave_the_feet(Landing::Lost),
+                        None => {}
+                    }
                 }
                 LimbInput::default()
             }
@@ -359,7 +448,7 @@ impl ParkourWorld {
         com_vel: Vector<Real>,
         tucked: bool,
     ) -> Option<LandingForecast> {
-        if com_vel.y > 0.5 {
+        if com_vel.y > 0.0 {
             return None;
         }
         let g = -self.gravity.y;
@@ -390,6 +479,8 @@ impl ParkourWorld {
                 .fold(-1.0, f32::max),
             tucked,
             spin: spin.norm(),
+            fall_speed: -com_vel.y,
+            experience: self.experience,
         })
     }
 
@@ -404,11 +495,6 @@ impl ParkourWorld {
         let rate = (tilt - self.fall.tilt) / dt.max(1e-4);
         self.fall.tilt_rate += (rate - self.fall.tilt_rate) * (dt / 0.03).min(1.0);
         self.fall.tilt = tilt;
-    }
-
-    fn trunk_up(&self) -> f32 {
-        let rot = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position().rotation;
-        (rot * Vector::y()).y
     }
 
     fn part_on_floor(&self, part: BodyPart) -> bool {
@@ -451,7 +537,22 @@ impl ParkourWorld {
         self.fall.phase = phase;
         self.fall.time = 0.0;
         self.fall.get_up_ready = false;
+        self.fall.toppling = false;
         self.fall.start_pose = self.current_joint_pose();
+    }
+
+    /// Carries on from a landing on the feet that isn't simply stable. A shaky one is fought for.
+    /// In a lost one nothing holds the body up: it goes over, reaching for the ground.
+    fn leave_the_feet(&mut self, landing: Landing) {
+        self.step_landed_speed = self.step_landed_speed.max(self.fall.impact_speed);
+        if landing == Landing::Lost {
+            self.begin_fall_phase(FallPhase::Bracing);
+            self.fall.reaction = Reaction::Reach;
+            self.fall.toppling = true;
+        } else {
+            self.begin_fall_phase(FallPhase::Recovering);
+            self.begin_recovery();
+        }
     }
 
     fn hit_the_ground(&mut self) {
@@ -517,7 +618,7 @@ impl ParkourWorld {
         }
     }
 
-    fn current_joint_pose(&self) -> JointPose {
+    pub(crate) fn current_joint_pose(&self) -> JointPose {
         let a = self.measure_joint_angles();
         JointPose {
             spine: a.spine,
@@ -530,7 +631,7 @@ impl ParkourWorld {
     }
 
     /// Joint motors and forces for one substep of a fall. Replaces `apply_limb_controls`.
-    pub(crate) fn apply_fall_controls(&mut self, dt: f32) {
+    pub(crate) fn apply_fall_controls(&mut self, dt: f32, held: &LimbInput) {
         // Nothing about a fall is familiar: what the player sees is the simulated body.
         self.posture_authority.step(dt, 0.0, [1.0; 2]);
         self.ground_assist_force = [0.0; 3];
@@ -541,6 +642,7 @@ impl ParkourWorld {
         }
         match self.fall.phase {
             FallPhase::Bracing => self.apply_bracing(),
+            FallPhase::Recovering => self.apply_recovery(dt, held),
             FallPhase::Limp => self.apply_limp(),
             // The recording poses the bodies after the solver (`step_get_up`).
             FallPhase::GettingUp => return,
@@ -567,12 +669,14 @@ impl ParkourWorld {
                 trunk: [900.0, 60.0],
                 neck: [700.0, 52.0],
                 arms: [2600.0, 100.0],
-                legs: [700.0, 53.0],
+                // Going over the feet the legs buckle, so the body folds down instead of
+                // pivoting like a plank.
+                legs: if self.fall.toppling { [160.0, 22.0] } else { [700.0, 53.0] },
             },
         );
     }
 
-    /// Arms thrown at the ground along the fall, legs scrambling for it, head pulled away.
+    /// Eyes on the ground, arms and legs thrown at it along the fall.
     fn reaching_pose(&self) -> JointPose {
         let torso = &self.rigid_body_set[self.part_handle(BodyPart::Torso)];
         let rot = torso.position().rotation;
@@ -596,19 +700,46 @@ impl ParkourWorld {
             a[2] = a[2].clamp(lz[0], lz[1]);
             a
         };
-        // Feet first: stretch the legs down. Otherwise pull the knees in, unevenly.
+        // The feet reach for the ground too, as far as the hips go: straight down when it comes
+        // feet first, in under the body when falling on the front, planted behind on the back.
         let feet_first = smoothstep((-up + 0.1) / 0.7);
-        let hip = 0.95 - 0.65 * feet_first;
-        let knee = -1.25 + 0.75 * feet_first;
+        let lim = &self.joint_limits;
+        let leg = |side: f32| {
+            let lz = if side < 0.0 { lim.l_hip_z } else { lim.r_hip_z };
+            let d = vector![local_down.x, local_down.y.min(-0.25), local_down.z];
+            let a = aim_arm((d + vector![side * 0.22, 0.0, 0.0]).normalize());
+            // One leg leads.
+            [(a[0] + 0.12 * side).clamp(-0.45, 1.25), 0.0, a[2].clamp(lz[0], lz[1])]
+        };
+        let knee = -0.55 + 0.25 * feet_first - 0.75 * (-chest_down).max(0.0);
+        // Eyes on the spot where the body will hit.
+        let (gaze, trunk_turn) = self.look_at_ground(local_down);
         JointPose {
-            spine: [-0.10 - 0.30 * (-chest_down).max(0.0), 0.0, 0.0],
-            // Chin to the chest falling backward, face pulled up and away falling forward.
-            neck: [if chest_down < 0.0 { -0.60 } else { 0.50 * chest_down }, 0.0, 0.0],
+            spine: [-0.10 - 0.25 * (-chest_down).max(0.0), trunk_turn, 0.0],
+            neck: gaze,
             shoulder: [arm(-1.0), arm(1.0)],
             elbow: [0.30, 0.36],
-            hip: [[hip + 0.15, 0.0, -0.16], [hip - 0.15, 0.0, 0.16]],
-            knee: [knee - 0.15, knee + 0.15],
+            hip: [leg(-1.0), leg(1.0)],
+            knee: [knee - 0.12, knee + 0.12],
         }
+    }
+
+    /// Neck angles that point the face at the ground below, and how far the trunk turns along
+    /// when it lies behind the back.
+    fn look_at_ground(&self, local_down: Vector<Real>) -> ([f32; 3], f32) {
+        // A little ahead of straight down, where the body is going to land.
+        let d = local_down;
+        let lim = &self.joint_limits;
+        // Over the shoulder that is already closer to the ground.
+        let side = if d.x > 0.02 { -1.0 } else { 1.0 };
+        let level = (d.x * d.x + d.z * d.z).sqrt();
+        // Behind the back the head turns as far as it goes. Looking down past the own feet it
+        // needs no turn at all.
+        let behind = smoothstep((d.z + 0.1) / 0.5) * smoothstep(level / 0.5);
+        let sideways = (-d.x).atan2((-d.z).max(0.2)) * (1.0 - behind);
+        let yaw = (sideways + side * 1.15 * behind).clamp(lim.neck_y[0], lim.neck_y[1]);
+        let pitch = d.y.clamp(-1.0, 1.0).asin().clamp(lim.neck_x[0], lim.neck_x[1]);
+        ([pitch, yaw, 0.0], side * 0.45 * behind)
     }
 
     fn apply_limp(&mut self) {
@@ -712,7 +843,7 @@ impl ParkourWorld {
         }
     }
 
-    fn drive_joints(&mut self, pose: &JointPose, tone: &Tone) {
+    pub(crate) fn drive_joints(&mut self, pose: &JointPose, tone: &Tone) {
         // Spherical position motors compare 2*asin(q.imag) per axis (see physics.rs).
         let per_axis = |e: [f32; 3]| {
             let q = Rotation::from_euler_angles(e[0], e[1], e[2]);
@@ -792,6 +923,8 @@ mod tests {
             up_at_impact: 0.9,
             spin: 0.5,
             tucked: false,
+            fall_speed: 4.0,
+            experience: 55.0,
         };
         assert_eq!(detect_emergency(&good), None);
         let inverted = LandingForecast { up_now: -0.8, up_at_impact: -0.6, spin: 6.0, ..good };

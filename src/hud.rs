@@ -646,6 +646,8 @@ pub fn update_hud(
             "DOWN  ->  Press [G] to GET UP".to_string()
         } else if telem.fall_phase == FallPhase::Bracing {
             "FALLING!  Instinct has taken over".to_string()
+        } else if telem.fall_phase == FallPhase::Recovering {
+            "SHAKY LANDING!  Fighting for balance".to_string()
         } else if telem.fall_phase == FallPhase::Limp {
             "DOWN  ->  Catching your breath...".to_string()
         } else if telem.fall_phase == FallPhase::GettingUp {

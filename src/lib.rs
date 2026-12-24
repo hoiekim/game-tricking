@@ -1,3 +1,4 @@
+pub mod balance;
 pub mod character;
 pub mod character_mesh;
 pub mod demo_scripts;
