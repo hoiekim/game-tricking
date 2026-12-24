@@ -13,23 +13,31 @@ N = 40
 # flat_pitch: the foot pitch of a typical skeleton's foot standing flat (ankle about 6 cm up,
 # toe joint 15 cm ahead and 1 cm up).
 # rest_*: the same skeleton's trunk, upper trunk and head lines standing upright.
-HEADER = dict(speed_hat=2.05, stride_time_hat=1.77, duty=0.38, step_width=0.10, flat_pitch=19.0,
+HEADER = dict(speed_hat=2.05, stride_time_hat=1.77, duty=0.38, step_width=0.06, flat_pitch=19.0,
               rest_trunk=6.5, rest_upper_trunk=13.5, rest_head=13.5)
 KEYS = {
     # hips lowest a third of the way into each stance, highest just before toe-off
-    'hip_height': [(0.0, 0.855), (0.13, 0.835), (0.30, 0.875), (0.5, 0.855), (0.63, 0.835), (0.80, 0.875)],
+    'hip_height': [(0.0, 0.855), (0.13, 0.842), (0.27, 0.866), (0.5, 0.855), (0.63, 0.842), (0.77, 0.866)],
     # thigh furthest back just after toe-off, knee driven high in front late in the swing
     'thigh': [(0.0, 45.0), (0.42, -34.0), (0.84, 60.0)],
     # knee takes the landing, straightens through the push, folds tight in the swing
     'knee': [(0.0, 45.0), (0.15, 57.0), (0.36, 33.0), (0.66, 128.0), (0.95, 37.0)],
     # toes point down after toe-off, foot flat to slightly toes-up just before landing
     'foot_pitch': [(0.0, 3.0), (0.55, 124.0), (0.95, -10.0)],
-    'trunk': [(0.0, 25.0), (0.5, 25.0)],
-    'upper_trunk': [(0.0, 40.0), (0.5, 40.0)],
-    'head': [(0.0, 41.0), (0.5, 41.0)],
+    # the back rounds forward: lower back near upright, the upper back leaning well forward
+    'spine_low': [(0.0, -2.0), (0.5, -2.0)],
+    'spine_mid': [(0.0, 34.0), (0.5, 34.0)],
+    'spine_up': [(0.0, 45.0), (0.5, 45.0)],
+    'head': [(0.0, 43.0), (0.5, 43.0)],
     # arms opposite the legs: left elbow furthest back as the left knee comes through
     'upper_arm': [(0.0, -2.0), (0.25, -50.0), (0.6, -5.0), (0.93, 52.0)],
     'elbow': [(0.0, 58.0), (0.32, 101.0), (0.66, 48.0)],
+    # shoulders turn against the hips: right shoulder forward as the left foot lands
+    'chest_turn': [(0.05, 13.0), (0.55, -13.0)],
+    'pelvis_turn': [(0.18, 8.0), (0.68, -8.0)],
+    # elbows held out from the body; the hand swings in across the body as it comes forward
+    'arm_out': [(0.0, 27.0), (0.5, 27.0)],
+    'forearm_out': [(0.0, 0.0), (0.38, -22.0), (0.65, 0.0)],
 }
 
 
@@ -59,7 +67,9 @@ def loop_curve(keys):
 
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else 'assets/gait/sprint.csv'
-    order = ['hip_height', 'thigh', 'knee', 'foot_pitch', 'trunk', 'upper_trunk', 'head', 'upper_arm', 'elbow']
+    order = ['hip_height', 'thigh', 'knee', 'foot_pitch', 'spine_low', 'spine_mid', 'spine_up', 'head', 'upper_arm',
+             'elbow',
+             'chest_turn', 'pelvis_turn', 'arm_out', 'forearm_out']
     cols = {k: loop_curve(KEYS[k]) for k in order}
     with open(out, 'w') as f:
         f.write('# Gait profile "sprint", authored by hand with scripts/author_gait_profile.py '

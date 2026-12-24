@@ -48,6 +48,10 @@ fn smoothstep(u: f32) -> f32 {
     u * u * (3.0 - 2.0 * u)
 }
 
+/// Length of the rendered leg (hip to ankle) over the leg the planner solves; the rendered
+/// bones take the solved directions.
+pub const RENDERED_LEG_SHARE: f32 = 0.9;
+
 /// Fastest the planned landing spot of a swinging foot may move over the ground (m/s).
 pub const LAND_SHIFT_SPEED: f32 = 4.0;
 
@@ -65,9 +69,9 @@ pub fn leg_fk(thigh: f32, knee: f32, thigh_len: f32, shin_len: f32) -> (f32, f32
 }
 
 /// Hip height above the floor (m) at stride phase `p` (0 = left landing) for a stance share
-/// `duty`: while a foot is down, the height at which the profile's stance leg (with the heel
-/// rolled up over the ball as the profile has it) just reaches the floor, so the planted leg
-/// takes the profile's angles; in the flight between, the profile's own rise and fall.
+/// `duty`: the profile's hip height channel, raised or lowered so that on average through the
+/// stance the profile's stance leg (with the heel rolled up over the ball as the profile has it)
+/// just reaches the floor.
 pub fn profile_hip_height(v: f32, p: f32, duty: f32, thigh_len: f32, shin_len: f32, foot_len: f32) -> f32 {
     use crate::gait_profile::{pose, Channel};
     let leg = thigh_len + shin_len;
@@ -82,17 +86,18 @@ pub fn profile_hip_height(v: f32, p: f32, duty: f32, thigh_len: f32, shin_len: f
     let u = (2.0 * p.rem_euclid(1.0)).fract();
     let half = 0.5 * (2.0 * p.rem_euclid(1.0)).floor();
     let d = (2.0 * duty).clamp(0.05, 0.99);
-    // (Whichever foot is down, its own phase is `u / 2`.)
-    if u < d {
-        stance_h(u / 2.0)
-    } else {
-        let t = (u - d) / (1.0 - d);
-        let (ha, hb) = (stance_h(duty), stance_h(0.0));
-        let line = ha + (hb - ha) * t;
-        let (a, b) = (half + duty, half + 0.5);
-        let hump = hh(half + u / 2.0) - (hh(a) + (hh(b) - hh(a)) * t);
-        line + hump
+    // The profile's own rise and fall, set at the height where its stance leg reaches the floor
+    // on average through the stance (so the stance knee bends as the profile's does, and the
+    // hips bob no more than the profile's).
+    let _ = (u, half);
+    let k = 8;
+    let mut c = 0.0;
+    for i in 0..k {
+        let q = d * 0.5 * (i as f32 + 0.5) / k as f32;
+        c += stance_h(q) - hh(q);
     }
+    // ... and no higher than lets the leg still reach the floor at toe-off.
+    (hh(p) + (c / k as f32).min(stance_h(0.97 * d / 2.0) - hh(0.97 * d / 2.0))).max(0.0)
 }
 
 /// The profile's phase at stride phase `p` when each foot stays down for `duty` of the stride
@@ -364,7 +369,9 @@ impl FootLockSolver {
             let leg = &legs[k];
             // Feet land a profile's step width out from the middle (closer in than the hips).
             let sign = if k == 0 { -1.0 } else { 1.0 };
-            let lateral = scale(right, sign * width - dot(sub(leg.hip, mid), right));
+            // (The rendered leg is shorter than the solved one, so its ankle sits proportionally
+            // closer in under the hip: aim the solved foot that much further out.)
+            let lateral = scale(right, (sign * width - dot(sub(leg.hip, mid), right)) / RENDERED_LEG_SHARE);
             let hip_ground = add([leg.hip[0], body.ground_y, leg.hip[2]], lateral);
             let p = (body.cycle_phase + 0.5 * k as f32).rem_euclid(1.0);
             let f = &mut self.feet[k];
@@ -499,7 +506,7 @@ impl FootLockSolver {
         let need = need.clamp(0.0, self.max_drop) * w;
         // Follow it with a critically damped spring: quickly down, and only slowly back up, so
         // the extra drop settles to a steady offset instead of a second bounce per step.
-        let omega = if need > self.residual_drop { 40.0 } else { 3.0 };
+        let omega = if need > self.residual_drop { 40.0 } else { 12.0 };
         let acc = omega * omega * (need - self.residual_drop) - 2.0 * omega * self.residual_drop_vel;
         self.residual_drop_vel += acc * dt;
         self.residual_drop = (self.residual_drop + self.residual_drop_vel * dt).max(0.0);
