@@ -116,8 +116,9 @@ At touchdown `judge_landing` looks at the lean of the trunk a moment ahead and a
 - **Stable**: normal control goes on. Its support is cut down to what the ground can give through the soles (`limit_to_soles`): no pull, no more grip than shoes have, and only torques that fit a point under the feet.
 - **Shaky** (`FallPhase::Recovering`): instinct fights for balance. The legs give and push, the feet step to the point that can stop the body (a linear inverted pendulum's capture point, up to 7 steps), arms and trunk work against the lean. The only outside force is `ground_reaction`: it pushes through a planted sole, stays inside the friction cone, and can't exceed what legs do. What the solver's own contacts already push is taken off first. It ends standing, running on, or in a fall.
 - **Lost**: nothing holds the body. It topples straight away, reaching for the floor, and only a get up brings it back.
-- **Running landings**: a body that comes down facing where it goes, without a rotation left, carries on in stride with the support of the run.
-- **Vaults**: the hands on the obstacle carry the body for the first 0.45 s.
+- **Running landings**: a body that comes down facing where it goes, without a rotation left, carries on in stride with the support of the run. The foot in front is the first step (`carry_on_the_stride`), and with the stick let go the legs run the speed out (`run_out`).
+- **Off an edge**: the last push of the foot takes out the rotation that the swinging legs leave (at most 0.35 m/s of push), and the feet come down under the body (`feet_reach`).
+- **Vaults and safety rolls**: the hands on the obstacle carry the body for the first 0.45 s, the roll for 0.75 s.
 
 What still holds the body up otherwise: standing, walking and running use a balance and height force on hips and trunk (`apply_limb_controls`). It has no part in shaky or lost landings or in falls.
 

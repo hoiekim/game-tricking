@@ -74,6 +74,10 @@ const NOTICE_BY_EXPERIENCE: [f32; 2] = [1.35, 0.68];
 const TOPPLE_TIME: f32 = 1.1;
 /// A landing can still go wrong for this long after touchdown (s).
 const LANDING_WATCH: f32 = 0.5;
+/// Deepest squat of a landing at a run, as a share of a full one.
+pub(crate) const RUNNING_CROUCH: f32 = 0.45;
+/// Speed of a run with the stick all the way (m/s).
+pub(crate) const FULL_RUN: f32 = 5.5;
 /// The hands on the obstacle carry the body for this long after the push of a speed vault (s).
 const VAULT_CARRIES: f32 = 0.45;
 /// Coming up out of a safety roll into the run takes this long (s).
@@ -189,6 +193,11 @@ pub struct FallState {
 }
 
 impl FallState {
+    /// The body has just come down at a run and carries on.
+    pub(crate) fn is_running_on(&self) -> bool {
+        self.phase == FallPhase::None && self.landing_watch > 0.0 && self.runs_on
+    }
+
     /// The body has just come down on its feet and isn't standing safely yet.
     pub(crate) fn is_landing(&self) -> bool {
         self.phase == FallPhase::None && self.landing_watch > 0.0 && (self.just_saved || !self.runs_on)
@@ -403,7 +412,7 @@ impl ParkourWorld {
                 } else {
                     self.fall.lying_time = 0.0;
                 }
-                input
+                self.run_out(input)
             }
             FallPhase::Bracing => {
                 self.fall.impact_speed = self.fall.impact_speed.max(-com_vel.y);
@@ -557,6 +566,21 @@ impl ParkourWorld {
         let landed = (self.fall.landing_watch / 0.15).min(1.0);
         let near = ((0.35 - height) / 0.25).clamp(0.0, 1.0);
         coming_down.max(landed) * near * near * (3.0 - 2.0 * near)
+    }
+
+    /// Nobody stops dead on landing at a run. With the stick let go, the legs take the speed out of
+    /// the body with a few more, ever shorter strides.
+    fn run_out(&self, mut input: LimbInput) -> LimbInput {
+        let watch = self.fall.landing_watch;
+        if watch <= 0.0 || !self.fall.runs_on || self.fall.vaulted || input.move_dir[0].hypot(input.move_dir[1]) > 0.1 {
+            return input;
+        }
+        let fwd = [-self.facing_yaw.sin(), -self.facing_yaw.cos()];
+        let (_, v) = self.compute_com_state();
+        let speed = (v.x * fwd[0] + v.z * fwd[1]).max(0.0);
+        let share = (watch / LANDING_WATCH) * (speed / FULL_RUN).min(1.0);
+        input.move_dir = [fwd[0] * share, -fwd[1] * share];
+        input
     }
 
     /// A knee is on the floor.

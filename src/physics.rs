@@ -447,6 +447,9 @@ pub struct ParkourWorld {
     pub foot_lock_grace: f32,
     /// Floor under the last planned step, from the hips (m).
     foot_lock_floor: f32,
+    /// Height of the floor in the last step (m), and whether the body has left an edge since it stood.
+    foot_lock_ground: f32,
+    stepped_off: bool,
     /// Horizontal speed held over about a stride (m/s). Choosing between the mocap and the
     /// procedural gait by it (rather than by the speed of the moment, which rises and falls
     /// within every step) keeps the blend from flickering step to step.
@@ -607,6 +610,8 @@ impl ParkourWorld {
             familiar_motion_cap: 1.0,
             foot_lock_grace: 0.0,
             foot_lock_floor: -0.94,
+            foot_lock_ground: 0.0,
+            stepped_off: false,
             gait_speed: 0.0,
             fall: crate::falling::FallState::default(),
             recovery: crate::balance::Recovery::default(),
@@ -1211,7 +1216,10 @@ impl ParkourWorld {
         if !self.prev_feet_grounded && telem.feet_grounded && pelvis_linvel.y < -1.8 {
             let impact_speed = -pelvis_linvel.y;
             let impact = ((impact_speed - 1.5) / 8.0).clamp(0.22, 1.0);
-            self.landing_crouch = self.landing_crouch.max(impact);
+            // At a run the next stride takes up the impact, so the legs don't stop to squat.
+            let runs_on = self.fall.is_running_on();
+            let squat = if runs_on { impact.min(crate::falling::RUNNING_CROUCH) } else { impact };
+            self.landing_crouch = self.landing_crouch.max(squat);
             self.step_landed_speed = self.step_landed_speed.max(impact_speed);
             if impact_speed > 2.2
                 && wants_roll_input
@@ -1226,6 +1234,10 @@ impl ParkourWorld {
                 self.landing_crouch = 0.0;
                 self.momentum.bend_fwd_energy = 0.0;
                 self.step_rolled = true;
+            }
+            // (A safety roll that starts here counts as a vault from the next step on.)
+            if runs_on && !self.fall.vaulted && self.parkour_roll_timer <= 0.0 {
+                self.carry_on_the_stride(telem);
             }
         } else if telem.feet_grounded
             && self.landing_crouch > 0.22
@@ -2962,6 +2974,17 @@ impl ParkourWorld {
         1.0 + 0.01 * self.run_edits.at_speed(self.gait_speed).number(n)
     }
 
+    /// Landing at a run is one more stride: the foot in front has just touched down, the other one
+    /// swings through next.
+    fn carry_on_the_stride(&mut self, telem: &PhysicsTelemetry) {
+        let ahead = |p: [f32; 3]| -p[0] * self.facing_yaw.sin() - p[2] * self.facing_yaw.cos();
+        let left_leads = ahead(telem.left_foot_pos) > ahead(telem.right_foot_pos);
+        // At a sine of +1 the left foot strikes the floor, at -1 it pushes off behind.
+        let struck = std::f32::consts::PI - LANDED_STRIDE;
+        self.gait_phase = if left_leads { struck } else { struck + std::f32::consts::PI } % std::f32::consts::TAU;
+        self.run_blend = self.run_blend.max((telem.speed_horiz / crate::falling::FULL_RUN).min(1.0));
+    }
+
     /// Steps the visual foot planner from the current body poses.
     fn update_foot_lock(&mut self, dt: f32, prev_gait_phase: f32) {
         if !self.foot_lock_enabled {
@@ -2973,7 +2996,9 @@ impl ParkourWorld {
         // A settled run keeps its planted feet through brief bounces of the supported body off
         // the floor (up to `FOOT_LOCK_GRACE` s), but not through jumps, rolls or vaults.
         const FOOT_LOCK_GRACE: f32 = 0.3;
-        let settled = self.steady_run_time > 0.15 && self.run_blend > 0.15 && telem.feet_grounded;
+        let settled = (self.steady_run_time > 0.15 || self.fall.is_running_on() && !self.fall.vaulted)
+            && self.run_blend > 0.15
+            && telem.feet_grounded;
         let interrupted = self.takeoff_drive.remaining > 0.0
             || self.push.phase != crate::push_off::PushPhase::Idle
             || self.push.launched
@@ -2990,8 +3015,10 @@ impl ParkourWorld {
         // Off an edge the floor is suddenly far below: the plan ends, and its floor falls along
         // with the body while it fades out, so no leg lunges down after it.
         let pelvis_y = telem.pelvis_pos[1];
-        let stepped_off = telem.left_foot_pos[1].min(telem.right_foot_pos[1]) - telem.ground_y > 0.35;
-        if stepped_off {
+        let over_the_edge = telem.ground_y < self.foot_lock_ground - 0.25;
+        self.foot_lock_ground = telem.ground_y;
+        self.stepped_off = (self.stepped_off || over_the_edge) && !telem.feet_grounded;
+        if self.stepped_off {
             self.foot_lock_grace = 0.0;
         } else {
             self.foot_lock_floor = telem.ground_y - pelvis_y;
@@ -3273,6 +3300,9 @@ pub fn jog_cadence(v: f32) -> f32 {
     let steps = 2.52 + 0.20 * ((v - 1.55) / 2.35).clamp(0.0, 1.0);
     std::f32::consts::PI * steps
 }
+
+/// How far before mid-stance the leading foot of a landing at a run is (rad of the gait cycle).
+const LANDED_STRIDE: f32 = 0.8;
 
 /// Most a shoulder's forward/back target may lead the arm's actual angle (rad).
 pub const SHOULDER_LEAD: f32 = 1.4;

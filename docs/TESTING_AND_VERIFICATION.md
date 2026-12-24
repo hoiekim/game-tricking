@@ -126,7 +126,7 @@ Plays `ROOM_CASES` in the warehouse with the real physics, steering and camera, 
 7. Moving as soon as the character stands ends the get up early.
 8. Beside a wall or a crate the character still finds room to stand up.
 
-### `tests/landing_tests.rs` (5 tests)
+### `tests/landing_tests.rs` (6 tests)
 1. `falling_never_starts_on_the_way_up`: jumps, flips and pushes thrown off balance, at 0, 55 and 100 experience.
 2. `plain_jumps_never_fall_or_stumble`.
 3. `experience_keeps_the_head_cool`: a novice panics earlier in the same fall.
@@ -167,7 +167,7 @@ WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=/path/to/game-tricking \
 | :--- | :--- | :--- |
 | `--capture-run-video <dir> [--no-foot-lock]` | 216 frames @ 24 fps | Side-view straight runs at slow jog, run and sprint input (issue #1); `--no-foot-lock` renders without visual foot planting for before/after comparison |
 | `--capture-run-video <dir> --push-review [CASE,...]` | 84 frames per case, 48 per second | Scripted push-offs (`PUSH_CASES`): standing, in midair, on one foot, from finished and unfinished bends; 24 fps playback is half speed |
-| `--capture-fall-video <dir>` | 3192 frames @ 24 fps (228 with `--clip N`) | Seven falls and get ups: backflip short of height, trip off the container, off-axis side flip, upright from 6 m, flat on the back, front and side. Then seven landings: plain jump, backflip, corkscrew, backflip opened far too early, tipping forward, tipping sideways, feet far behind |
+| `--capture-fall-video <dir>` | 3420 frames @ 24 fps (228 with `--clip N`) | Seven falls and get ups: backflip short of height, trip off the container, off-axis side flip, upright from 6 m, flat on the back, front and side. Then eight landings: plain jump, backflip, corkscrew, backflip opened far too early, tipping backward, tipping sideways, feet far behind, running off a container |
 | `--capture-demo <dir>` | 6 hero PNGs | Character front, closeup, warehouse establishing, Cart-Full hand-plant, Cart-Full twist apex, Corkscrew apex |
 | `--capture-scenarios <dir>` | 6 scenario PNGs | Sprint stride, jump cushion, plinth stand, wall-brace, vault, container drop |
 | `--capture-filmstrips <dir>` | Multi-angle trick strips | 3/4 + side-view biomechanics frames for Corkscrew and Cart-Full |

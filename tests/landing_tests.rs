@@ -236,3 +236,20 @@ fn a_shaky_landing_is_saved_by_the_legs() {
     assert!(stepped >= 3, "only {stepped} landings saved with a step");
     assert!(saved >= cases.len() - 1, "only {saved} of {} shaky landings saved", cases.len());
 }
+
+#[test]
+fn coming_down_from_a_container_stays_on_the_feet() {
+    for stick in [0.5, 0.75, 1.0] {
+        for held in [true, false] {
+            let mut w = ParkourWorld::new_at(vector![6.0, 2.44, -3.5]);
+            let mut off = false;
+            for f in 0..240 {
+                off |= w.compute_telemetry().ground_y < 0.5;
+                let go = f < 200 && (held || !off);
+                let t = w.step(DT, LimbInput { move_dir: [if go { -stick } else { 0.0 }, 0.0], ..Default::default() });
+                assert!(!t.fall_phase.is_down(), "stick {stick}, held {held}: {:?} at frame {f}", t.fall_phase);
+            }
+            assert!(off && standing(&w.compute_telemetry()), "stick {stick}, held {held}: must end standing on the floor");
+        }
+    }
+}

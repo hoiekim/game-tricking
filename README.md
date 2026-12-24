@@ -128,7 +128,7 @@ All tests run automatically on every push and pull request via [`.github/workflo
 | `tests/motion_naturalness_audit.rs` | 4 | 60 Hz LDJ smoothness, sprint knee-fold phase lag, full-speed Speed Vault, compact 360° Parkour Roll, trick landing silhouettes |
 | `tests/trick_playtests.rs` | 4 | Running non-slow-mo baseline, XP slow-mo scaling, Corkscrew playtest, Cart-Full playtest |
 | `tests/falling_tests.rs` | 8 | Bad landings brace, go limp, lie still and wait for get up; getting up is smooth from any way of lying and finds room beside obstacles; opening a flip keeps its momentum; parts bounce individually; good landings aren't falls |
-| `tests/landing_tests.rs` | 5 | No falling on the way up, experience, lost landings fall at once and stay down, shaky landings saved by steps with only the push of the feet |
+| `tests/landing_tests.rs` | 6 | No falling on the way up, experience, lost landings fall at once and stay down, shaky landings saved by steps with only the push of the feet, walking and running off a container |
 | `tests/user_feedback_tests.rs` | 4 | 3-second `ARMS UP` stability & clearance, camera-relative `WASD`, head-turn pan & inversion orientation, natural hip-driven walk |
 | `tests/chase_camera_tests.rs` | 11 | Camera ends up behind the character after a side input (both ways), no oscillation or spinning while it is held, full circle, small steers, running towards the camera, mouse and head-turn override, tricks and falls |
 | `tests/camera_room_tests.rs` | 3 | Camera stays out of walls, columns and containers with the character in view, in all three presets and two tilts: wall behind, container beside, narrow gap, circles past the columns, back flip at a wall |
