@@ -28,7 +28,7 @@ Every character movement emerges from three clearly separated layers:
 ## Key Features
 
 - **Head-Centered Orbit Camera & Inversion Toggle (`src/main.rs`, `src/hud.rs`)**: Orbits around the character's **head** rather than the torso; turning the head (`Q/E`) smoothly pans the camera around the head. Press `[V]` or click/tap **`INV CAM`** to toggle whether the camera rolls upside-down with the head during flips, rolls, and handstands.
-- **Camera-Relative Movement (`src/touch_controls.rs`, `src/main.rs`)**: `WASD` and the mobile thumbstick always steer relative to where the camera is currently looking, with hip-driven propulsion (84% pelvis / 16% torso) and speed-matched subconscious gait so walking and running feel limb-driven instead of chest-pulled.
+- **Camera-Relative Movement (`src/touch_controls.rs`, `src/main.rs`)**: `WASD` and the mobile thumbstick always steer relative to where the camera is currently looking, and the camera swings round to stay behind the character (`src/chase_camera.rs`), with hip-driven propulsion (84% pelvis / 16% torso) and speed-matched subconscious gait so walking and running feel limb-driven instead of chest-pulled.
 - **Singularity-Free Overhead Arm Control (`src/physics.rs`, `src/subconscious.rs`)**: Holding `U` / `ARMS UP` uses a critically-damped implicit 3D quaternion-error velocity motor with continuous outward shoulder splay—eliminating overhead joint oscillation and head/torso self-collision.
 - **Motion-Based Slow Motion & Organic XP Progression (`src/tricks.rs`)**: Running, Speed Vaults, and Parkour Safety Rolls stay at `1.00x` full speed. Hand-plants and airborne acrobatics trigger smooth time dilation. Landing clean tricks builds a live **4.0 s Combo Multiplier**, awards **Style Grades (`S / A / B / C`)**, and levels up **Experience XP** (`Lv.1 Rookie -> Lv.5 Flow Master`), deepening slow-motion from `0.68x` down to `0.15x`.
 - **12 Recognized Pure-Physics Tricks & Parkour Moves**: Corkscrew, Cart-Full, Wall-Kick Flip, Butterfly Twist (B-Twist), Backflip, Frontflip, Sideflip, Speed Vault, Parkour Safety Roll, Cartwheel, 360 Twist, and Freestyle.
@@ -86,7 +86,7 @@ trunk build --release
 | `1 / 2` | `KICK L / R` | Kick Left / Right Leg |
 | `Space` | `PUSH` | Push Off the ground: crouch, then extend (Jump / Kicker Launch / Speed Vault / Wall-Kick). With no foot down it only makes the body twitch |
 | `G` | `GET UP` Button | Get Up after a fall (the only input that works while down; unlocks 1 to 2 s after impact) |
-| `Mouse Drag` | — | Orbit Camera Around Head |
+| `Mouse Drag` | — | Orbit Camera Around Head (it swings back behind the character 2 s later, once you steer) |
 | `V` | `INV CAM` Button | Toggle Inversion-Following Camera (`OFF` = stay upright, `ON` = roll with head) |
 | `C` | — | Cycle Camera Distance Presets (Close Chase / Low Hero / Wide Arena) |
 | `H` | `?` | Toggle In-Game Trickbook & Controls Drawer |
@@ -128,6 +128,7 @@ All tests run automatically on every push and pull request via [`.github/workflo
 | `tests/trick_playtests.rs` | 4 | Running non-slow-mo baseline, XP slow-mo scaling, Corkscrew playtest, Cart-Full playtest |
 | `tests/falling_tests.rs` | 8 | Bad landings brace, go limp, lie still and wait for get up; getting up is smooth from any way of lying and finds room beside obstacles; opening a flip keeps its momentum; parts bounce individually; good landings aren't falls |
 | `tests/user_feedback_tests.rs` | 4 | 3-second `ARMS UP` stability & clearance, camera-relative `WASD`, head-turn pan & inversion orientation, natural hip-driven walk |
+| `tests/chase_camera_tests.rs` | 11 | Camera ends up behind the character after a side input (both ways), no oscillation or spinning while it is held, full circle, small steers, running towards the camera, mouse and head-turn override, tricks and falls |
 
 ## Credits
 

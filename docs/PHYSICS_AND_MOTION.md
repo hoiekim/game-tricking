@@ -138,7 +138,17 @@ Once feet and hands leave support:
 ### Camera-Relative Movement (`camera_relative_move_dir` in `src/touch_controls.rs`)
 - Projects `cam_tf.forward()` onto the horizontal XZ plane: `fwd = normalize(cam_fwd.x, 0, cam_fwd.z)`, `right = (-fwd.z, 0, fwd.x)`.
 - Maps player input `[raw_x, raw_y]` (`A/D`, `S/W` or analog thumbstick) into world vector `world = right * raw_x + fwd * raw_y`, returning `ParkourWorld`'s `[world.x, -world.z]` convention.
-- Interactive sprint auto-follow is disabled during player control (active only during scripted `F1`/`F2` demos and demo video capture) so strafing or running toward the camera never fights your chosen view.
+- Used for the direction a key or the thumbstick picks. What happens while it stays held is below.
+
+### Camera That Swings Behind the Character (`src/chase_camera.rs`)
+Steering is relative to the camera and the camera follows the character, which would be a loop if one were fed straight into the other. They are kept apart:
+- **Heading** (`ChaseCamera::steer`): pressing or moving the control picks a heading relative to the view. While the control is then held still, the heading ignores the camera. Forward and back run straight; a control held to the side curves the run at `CURVE_RATE * sin(angle)` (at most 0.75 rad/s, a circle of about 8 m radius at a sprint) once the character has made its turn and the camera has come round. The turning code in `physics.rs` and its limits are unchanged.
+- **Camera** (`ChaseCamera::follow`): `rig.orbit_yaw` eases round to `facing_yaw`, at most 2.2 rad/s, about 1.3 s for a quarter turn, with no overshoot. A tap to the side finishes its swing after release.
+- **Running towards the camera** (straight back) leaves the camera where it is. Back and sideways together swings it round more slowly.
+- **By hand**: a mouse drag wins at once and for 2 s after it ends; while standing the view stays where it was put. While the head is turned (`Q`/`E`) the camera pans as before and doesn't chase.
+- **Air, tricks, falls**: the camera's yaw holds still from 0.15 s off the ground, during a trick and until the character is up again, then follows from the next steps.
+- Scripted `F1`/`F2` demos keep their own chase camera.
+- `--capture-steer-video <dir>` films the player's own camera for a side input each way, a full turn and a sprint curve; add `--fixed-camera` for the old camera.
 
 ---
 

@@ -1,5 +1,6 @@
 pub mod character;
 pub mod character_mesh;
+pub mod chase_camera;
 pub mod demo_scripts;
 pub mod environment;
 pub mod falling;

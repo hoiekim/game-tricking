@@ -16,6 +16,7 @@ use game_tricking::{
         update_motion_trails, CharacterSkeletonRig, ContactShadow, MotionTrailOrb, TrailAssets,
         VfxParticle,
     },
+    chase_camera::{ChaseCamera, Motion, PAN_PER_NECK},
     demo_scripts::{DemoSequence, PUSH_CASES},
     environment::{animate_dust_motes_system, spawn_warehouse_environment},
     falling::FallPhase,
@@ -79,6 +80,9 @@ struct CameraRigState {
     current_fov_deg: f32,
     current_roll: f32,
     impact_dip: f32,
+    chase: ChaseCamera,
+    /// `--fixed-camera`: the camera only moves by hand, as it used to (for before/after videos).
+    fixed: bool,
 }
 
 impl Default for CameraRigState {
@@ -94,6 +98,8 @@ impl Default for CameraRigState {
             current_fov_deg: 64.0,
             current_roll: 0.0,
             impact_dip: 0.0,
+            chase: ChaseCamera::default(),
+            fixed: false,
         }
     }
 }
@@ -112,6 +118,8 @@ enum CaptureMode {
     RunVideo,
     /// 24 fps frames of falls from several heights and orientations, each ending in get up.
     FallVideo,
+    /// The player's own camera at 30 fps while scripted keys steer (`STEER_CLIPS`).
+    SteerVideo,
 }
 
 #[derive(Resource, Default)]
@@ -152,6 +160,10 @@ fn main() {
             .windows(2)
             .find(|w| w[0] == "--capture-fall-video")
             .map(|w| PathBuf::from(&w[1]));
+        let steer_vid = args
+            .windows(2)
+            .find(|w| w[0] == "--capture-steer-video")
+            .map(|w| PathBuf::from(&w[1]));
         let phys_audit = args
             .windows(2)
             .find(|w| w[0] == "--capture-physics-audit")
@@ -176,6 +188,8 @@ fn main() {
             (Some(d), CaptureMode::RunVideo)
         } else if let Some(d) = fall_vid {
             (Some(d), CaptureMode::FallVideo)
+        } else if let Some(d) = steer_vid {
+            (Some(d), CaptureMode::SteerVideo)
         } else if let Some(d) = demo_vid {
             (Some(d), CaptureMode::DemoVideo)
         } else if let Some(d) = phys_audit {
@@ -199,7 +213,10 @@ fn main() {
 
     let win_res = if matches!(
         capture_mode,
-        CaptureMode::DemoVideo | CaptureMode::RunVideo | CaptureMode::FallVideo
+        CaptureMode::DemoVideo
+            | CaptureMode::RunVideo
+            | CaptureMode::FallVideo
+            | CaptureMode::SteerVideo
     ) {
         (854.0_f32, 480.0_f32)
     } else {
@@ -221,7 +238,10 @@ fn main() {
             whoosh_cooldown: 0.0,
             prev_feet_grounded: true,
         })
-        .insert_resource(CameraRigState::default())
+        .insert_resource(CameraRigState {
+            fixed: std::env::args().any(|a| a == "--fixed-camera"),
+            ..default()
+        })
         .insert_resource(CaptureDemoConfig {
             output_dir: capture_dir,
             mode: capture_mode,
@@ -448,7 +468,7 @@ fn simulation_and_input_system(
             .get_single()
             .map(|tf| *tf.forward())
             .unwrap_or(Vec3::NEG_Z);
-        raw.move_dir = camera_relative_move_dir(raw.move_dir, cam_fwd);
+        raw.move_dir = steer_with_camera(&mut cam_rig, &sim, raw.move_dir, cam_fwd, sim_dt);
         raw.get_up |= touch.get_up;
         raw
     };
@@ -503,6 +523,27 @@ fn simulation_and_input_system(
 
     sim.telemetry = telem;
     sim.last_input = input;
+}
+
+/// What the camera and the steering need to know about the character right now.
+fn chase_motion(sim: &SimState) -> Motion {
+    Motion {
+        facing_yaw: sim.telemetry.facing_yaw,
+        speed: sim.telemetry.speed_horiz,
+        grounded: sim.telemetry.feet_grounded,
+        in_trick: sim.detector.is_mid_trick(),
+        fallen: sim.telemetry.fall_phase != FallPhase::None,
+    }
+}
+
+/// The player's `[right, forward]` control as `LimbInput::move_dir`, relative to the view.
+fn steer_with_camera(rig: &mut CameraRigState, sim: &SimState, raw: [f32; 2], cam_fwd: Vec3, dt: f32) -> [f32; 2] {
+    if rig.fixed {
+        return camera_relative_move_dir(raw, cam_fwd);
+    }
+    let view_yaw = (-cam_fwd.x).atan2(-cam_fwd.z);
+    let orbit_yaw = rig.orbit_yaw;
+    rig.chase.steer(raw, view_yaw, orbit_yaw, chase_motion(sim), dt)
 }
 
 fn sync_visuals_and_hud_system(
@@ -574,7 +615,8 @@ fn camera_follow_system(
     };
     let p = Vec3::from_array(sim.telemetry.pelvis_pos);
 
-    if capture.output_dir.is_some() && capture.mode != CaptureMode::DemoVideo {
+    let is_steer_video = capture.output_dir.is_some() && capture.mode == CaptureMode::SteerVideo;
+    if capture.output_dir.is_some() && capture.mode != CaptureMode::DemoVideo && !is_steer_video {
         let (cam_pos, look_target) = match capture.mode {
             CaptureMode::RunVideo if capture.push_review.is_some() => {
                 let look = Vec3::new(p.x, 0.55 + 0.5 * p.y, p.z);
@@ -615,7 +657,7 @@ fn camera_follow_system(
                 Vec3::new(p.x - 2.6 - (p.y - 1.3).max(0.0), 1.15, p.z - 1.3),
                 Vec3::new(p.x, (p.y * 0.62 + 0.30).max(0.45), p.z),
             ),
-            CaptureMode::PhysicsAudit | CaptureMode::DemoVideo => {
+            CaptureMode::PhysicsAudit | CaptureMode::DemoVideo | CaptureMode::SteerVideo => {
                 let pass = capture.stage / 6;
                 let cam_y = (p.y * 0.45 + 0.95).clamp(1.05, 2.35);
                 let look_y = (p.y * 0.65 + 0.25).clamp(0.72, 1.95);
@@ -712,6 +754,8 @@ fn camera_follow_system(
     let is_demo_video = capture.output_dir.is_some() && capture.mode == CaptureMode::DemoVideo;
     let dt = if is_demo_video {
         1.0 / 24.0
+    } else if is_steer_video {
+        1.0 / STEER_FPS
     } else {
         time.delta_secs().clamp(0.001, 0.05)
     };
@@ -725,15 +769,18 @@ fn camera_follow_system(
         delta += ev.delta;
     }
     if allow_orbit && delta.length_squared() > 0.0 {
-        rig.orbit_yaw -= delta.x * 0.0055;
+        let turned = -delta.x * 0.0055;
+        rig.orbit_yaw += turned;
+        rig.chase.moved_by_hand(turned);
         rig.orbit_pitch = (rig.orbit_pitch + delta.y * 0.0045).clamp(-0.18, 0.78);
+    } else if allow_orbit {
+        rig.chase.moved_by_hand(0.0);
     }
 
     // Decay subtle landing impact cushion dip
     rig.impact_dip *= (-dt * 8.5).exp();
 
-    // Auto-chase behind runner ONLY during scripted demos/videos so interactive camera-relative WASD
-    // never fights the player's chosen camera angle!
+    // Scripted demos/videos: chase the runner from a fixed angle off their back.
     if (is_demo_video || sim.active_demo.is_some())
         && !allow_orbit
         && sim.telemetry.speed_horiz > 1.8
@@ -757,6 +804,16 @@ fn camera_follow_system(
     let neck_alpha = (1.0 - (-dt * 9.0).exp()).clamp(0.05, 0.45);
     rig.smoothed_neck_yaw += (neck_yaw - rig.smoothed_neck_yaw) * neck_alpha;
 
+    // Swing round behind the character (in demos the chase above does it).
+    let head_pan = if rig.fixed || is_demo_video || sim.active_demo.is_some() {
+        rig.chase.release();
+        rig.smoothed_neck_yaw * PAN_PER_NECK
+    } else {
+        let orbit_yaw = rig.orbit_yaw;
+        rig.orbit_yaw = rig.chase.follow(orbit_yaw, chase_motion(&sim), dt);
+        rig.chase.head_panned(neck_yaw, sim.last_input.head_turn.abs() > 0.05, dt)
+    };
+
     // Head pivot (with floor clearance so handstands/rolls never push pivot below the concrete)
     let head_pivot = Vec3::new(head_pos.x, head_pos.y.max(0.42), head_pos.z);
 
@@ -777,7 +834,7 @@ fn camera_follow_system(
     let dist = base_dist * (1.0 - 0.14 * slowmo_t + 0.08 * speed_norm);
     let pitch = (rig.orbit_pitch + pitch_bias - 0.04 * slowmo_t).clamp(-0.18, 0.78);
     // Turning the head smoothly orbits the camera around the head!
-    let yaw = rig.orbit_yaw + rig.smoothed_neck_yaw * 1.15;
+    let yaw = rig.orbit_yaw + head_pan;
 
     // Subtle athletic stride camera breath/sway when sprinting
     let stride_w = if sim.telemetry.feet_grounded {
@@ -804,8 +861,9 @@ fn camera_follow_system(
     target_pos.y = target_pos.y.clamp(0.68, 9.2);
     target_pos.z = target_pos.z.clamp(-19.4, 5.9);
 
-    let snap_demo_clip = is_demo_video
-        && matches!(capture.stage, 0 | 1 | 70 | 71 | 144 | 145);
+    let snap_demo_clip = (is_demo_video
+        && matches!(capture.stage, 0 | 1 | 70 | 71 | 144 | 145))
+        || (is_steer_video && steer_clip(capture.stage).1 <= 1);
     if snap_demo_clip {
         cam.translation = target_pos;
         rig.current_look = desired_look;
@@ -987,6 +1045,35 @@ fn gait_review_clip(stage: usize) -> (usize, usize, usize) {
 /// Frames per clip of the push review: 1.75 simulated seconds.
 const PUSH_REVIEW_FRAMES: usize = 84;
 
+/// Frame rate of `--capture-steer-video`: the game's 60 Hz step, every second picture kept.
+const STEER_FPS: f32 = 30.0;
+/// Clips of `--capture-steer-video`: name, start on the warehouse floor, seconds, and the
+/// `[right, forward]` control the player holds at time `t`.
+type SteerClip = (&'static str, [f32; 2], f32, fn(f32) -> [f32; 2]);
+const STEER_CLIPS: [SteerClip; 4] = [
+    // Keyboard: run forward, hold D, let go of it and run on forward.
+    ("side_right", [-2.5, 1.5], 4.0, |t| if (1.0..2.6).contains(&t) { [1.0, 0.0] } else { [0.0, 1.0] }),
+    // The same to the left.
+    ("side_left", [2.5, 4.5], 4.0, |t| if (1.0..2.6).contains(&t) { [-1.0, 0.0] } else { [0.0, 1.0] }),
+    // Thumbstick held part way to the left until the run has gone all the way round.
+    ("full_turn", [2.0, -1.2], 10.5, |_| [-0.4, 0.0]),
+    // Sprint, then forward and left together.
+    ("sprint_curve", [2.5, 4.0], 4.0, |t| if t < 0.8 { [0.0, 1.0] } else { [-0.707, 0.707] }),
+];
+
+/// The clip and the frame in it that picture number `stage` belongs to.
+fn steer_clip(stage: usize) -> (Option<&'static SteerClip>, usize) {
+    let mut left = stage;
+    for clip in &STEER_CLIPS {
+        let frames = (clip.2 * STEER_FPS) as usize;
+        if left < frames {
+            return (Some(clip), left);
+        }
+        left -= frames;
+    }
+    (None, left)
+}
+
 /// Indices into `PUSH_CASES` asked for with `--push-review`, all of them when none is named.
 fn push_review_cases() -> Option<Vec<usize>> {
     let args: Vec<String> = std::env::args().collect();
@@ -1043,6 +1130,8 @@ fn capture_demo_driver_system(
     rig: Res<CharacterSkeletonRig>,
     mut sim: ResMut<SimState>,
     mut cap: ResMut<CaptureDemoConfig>,
+    mut cam_rig: ResMut<CameraRigState>,
+    cam_q: Query<&Transform, With<MainCamera>>,
 ) {
     let Some(dir) = cap.output_dir.clone() else {
         return;
@@ -1050,6 +1139,37 @@ fn capture_demo_driver_system(
 
     // Wait for the asynchronous glTF rigged character scene and materials to finish loading
     if !rig.ready || !rig.materials_upgraded {
+        return;
+    }
+
+    if cap.mode == CaptureMode::SteerVideo {
+        let (Some(&(name, start, _, control)), frame) = steer_clip(cap.stage) else {
+            cap.stage_frames += 1;
+            if cap.stage_frames > 12 {
+                exit.send(AppExit::Success);
+            }
+            return;
+        };
+        if frame == 0 {
+            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(start[0], 0.94, start[1]));
+            sim.detector = TrickDetector::new(55.0);
+            sim.active_demo = None;
+            sim.telemetry = sim.world.compute_telemetry();
+            *cam_rig = CameraRigState { orbit_yaw: 0.0, fixed: cam_rig.fixed, ..default() };
+        }
+        let cam_fwd = cam_q.get_single().map_or(Vec3::NEG_Z, |tf| if frame == 0 { Vec3::NEG_Z } else { *tf.forward() });
+        for i in 0..2 {
+            let raw = control((frame as f32 + 0.5 * i as f32) / STEER_FPS);
+            let move_dir = steer_with_camera(&mut cam_rig, &sim, raw, cam_fwd, 0.5 / STEER_FPS);
+            let input = LimbInput { move_dir, ..Default::default() };
+            sim.telemetry = sim.world.step(0.5 / STEER_FPS, input);
+            sim.last_input = input;
+        }
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(dir.join(format!("{name}_{frame:04}.png"))));
+        cap.stage += 1;
+        cap.stage_frames = 0;
         return;
     }
 
@@ -1383,7 +1503,8 @@ fn capture_demo_driver_system(
         CaptureMode::PhysicsAudit
         | CaptureMode::DemoVideo
         | CaptureMode::RunVideo
-        | CaptureMode::FallVideo => 30,
+        | CaptureMode::FallVideo
+        | CaptureMode::SteerVideo => 30,
     };
 
     if cap.stage >= total_stages {
@@ -1412,7 +1533,8 @@ fn capture_demo_driver_system(
         CaptureMode::PhysicsAudit
         | CaptureMode::DemoVideo
         | CaptureMode::RunVideo
-        | CaptureMode::FallVideo => {
+        | CaptureMode::FallVideo
+        | CaptureMode::SteerVideo => {
             let pass = cap.stage / 6;
             let idx = cap.stage % 6;
             let (prefix, seq, times) = match pass {
@@ -1502,7 +1624,8 @@ fn capture_demo_driver_system(
             | CaptureMode::PhysicsAudit
             | CaptureMode::DemoVideo
             | CaptureMode::RunVideo
-            | CaptureMode::FallVideo => {
+            | CaptureMode::FallVideo
+            | CaptureMode::SteerVideo => {
                 sim.world.reset();
                 sim.active_demo = film_seq.map(|s| (s, 0.0));
             }
@@ -1539,7 +1662,8 @@ fn capture_demo_driver_system(
                 CaptureMode::PhysicsAudit
         | CaptureMode::DemoVideo
         | CaptureMode::RunVideo
-        | CaptureMode::FallVideo => {
+        | CaptureMode::FallVideo
+        | CaptureMode::SteerVideo => {
                     let pass = cap.stage / 6;
                     let t = cap.sim_elapsed;
                     match pass {
