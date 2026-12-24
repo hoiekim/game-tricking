@@ -124,3 +124,64 @@ impl DemoSequence {
         }
     }
 }
+
+/// Input over time (s) of one scripted push-off.
+pub type PushScript = fn(f32) -> LimbInput;
+
+fn bend(pitch: f32, roll: f32, push: bool) -> LimbInput {
+    LimbInput { torso_pitch: pitch, torso_roll: roll, push_off: push, ..Default::default() }
+}
+
+/// Scripted push-offs for `examples/push_report.rs` and `--capture-run-video DIR --push-review`:
+/// (name, start height above the floor, script). The push is pressed in each, from different
+/// stances and at different moments of a bend.
+pub const PUSH_CASES: [(&str, f32, PushScript); 17] = [
+    ("stand", 0.0, |t| bend(0.0, 0.0, (0.5..0.6).contains(&t))),
+    ("crouched", 0.0, |t| LimbInput {
+        arm_tuck: t < 0.62,
+        push_off: (0.6..0.7).contains(&t),
+        ..Default::default()
+    }),
+    ("run", 0.0, |t| LimbInput {
+        move_dir: [0.0, if t < 1.0 { 1.0 } else { 0.0 }],
+        push_off: (0.7..0.8).contains(&t),
+        ..Default::default()
+    }),
+    ("midair", 0.0, |t| bend(0.0, 0.0, (0.3..0.4).contains(&t) || (0.85..0.95).contains(&t))),
+    ("drop_push_in_air", 1.5, |t| bend(0.0, 0.0, (0.15..0.25).contains(&t))),
+    ("drop_push_at_landing", 1.5, |t| bend(0.0, 0.0, (0.50..0.60).contains(&t))),
+    ("one_foot", 0.0, |t| LimbInput {
+        kick_right: (0.2..1.0).contains(&t),
+        push_off: (0.6..0.7).contains(&t),
+        ..Default::default()
+    }),
+    ("bend_done", 0.0, |t| bend(if (0.2..1.6).contains(&t) { 1.0 } else { 0.0 }, 0.0, (1.0..1.1).contains(&t))),
+    ("arch_done", 0.0, |t| bend(if (0.2..1.6).contains(&t) { -1.0 } else { 0.0 }, 0.0, (1.0..1.1).contains(&t))),
+    ("roll_done", 0.0, |t| bend(0.0, if (0.2..1.6).contains(&t) { 1.0 } else { 0.0 }, (1.0..1.1).contains(&t))),
+    ("bend_during", 0.0, |t| bend(if (0.5..0.8).contains(&t) { 1.0 } else { 0.0 }, 0.0, (0.5..0.6).contains(&t))),
+    ("arch_during", 0.0, |t| bend(if (0.5..0.8).contains(&t) { -1.0 } else { 0.0 }, 0.0, (0.5..0.6).contains(&t))),
+    ("roll_during", 0.0, |t| bend(0.0, if (0.5..0.8).contains(&t) { 1.0 } else { 0.0 }, (0.5..0.6).contains(&t))),
+    ("arch_flip_tuck", 0.0, |t| LimbInput {
+        torso_pitch: if (0.5..1.2).contains(&t) { -1.0 } else { 0.0 },
+        arm_raise: if (0.5..0.85).contains(&t) { 1.0 } else { 0.0 },
+        push_off: (0.5..0.6).contains(&t),
+        arm_tuck: (0.88..1.75).contains(&t),
+        ..Default::default()
+    }),
+    ("bend_flip_tuck", 0.0, |t| LimbInput {
+        torso_pitch: if (0.5..1.2).contains(&t) { 1.0 } else { 0.0 },
+        push_off: (0.5..0.6).contains(&t),
+        arm_tuck: (0.88..1.75).contains(&t),
+        ..Default::default()
+    }),
+    ("lean_forward", 0.0, |t| LimbInput {
+        torso_pitch: if (0.2..1.6).contains(&t) { 0.3 } else { 0.0 },
+        push_off: (1.0..1.1).contains(&t),
+        ..Default::default()
+    }),
+    ("turn_during", 0.0, |t| LimbInput {
+        head_turn: if (0.5..1.2).contains(&t) { -1.0 } else { 0.0 },
+        push_off: (0.5..0.6).contains(&t),
+        ..Default::default()
+    }),
+];

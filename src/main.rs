@@ -16,7 +16,7 @@ use game_tricking::{
         update_motion_trails, CharacterSkeletonRig, ContactShadow, MotionTrailOrb, TrailAssets,
         VfxParticle,
     },
-    demo_scripts::DemoSequence,
+    demo_scripts::{DemoSequence, PUSH_CASES},
     environment::{animate_dust_motes_system, spawn_warehouse_environment},
     hud::{spawn_hud, update_hud, HudQueries, HudState, InversionCamToggleBtn},
     physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry},
@@ -119,6 +119,9 @@ struct CaptureDemoConfig {
     /// `--gait-review` (with `--capture-run-video`): jog clips from the side, the front and
     /// through 180 and 90 degree turns, for reviewing locomotion frame by frame.
     gait_review: bool,
+    /// `--push-review [CASE,CASE...]` (with `--capture-run-video`): the scripted push-offs of
+    /// `PUSH_CASES`, 48 frames per simulated second (so 24 fps playback is half speed).
+    push_review: Option<Vec<usize>>,
     mode: CaptureMode,
     stage: usize,
     stage_frames: u32,
@@ -212,6 +215,7 @@ fn main() {
             mode: capture_mode,
             no_foot_lock: std::env::args().any(|a| a == "--no-foot-lock"),
             gait_review: std::env::args().any(|a| a == "--gait-review"),
+            push_review: push_review_cases(),
             ..default()
         })
         .add_plugins((
@@ -554,6 +558,20 @@ fn camera_follow_system(
 
     if capture.output_dir.is_some() && capture.mode != CaptureMode::DemoVideo {
         let (cam_pos, look_target) = match capture.mode {
+            CaptureMode::RunVideo if capture.push_review.is_some() => {
+                let look = Vec3::new(p.x, 0.55 + 0.5 * p.y, p.z);
+                let name = capture
+                    .push_review
+                    .as_ref()
+                    .and_then(|c| c.get(capture.stage / PUSH_REVIEW_FRAMES))
+                    .map_or("", |&i| PUSH_CASES[i].0);
+                // Sideways motion is seen from the front, everything else from the side.
+                if name.starts_with("roll") || name.starts_with("turn") {
+                    (Vec3::new(p.x + 0.4, look.y + 0.2, p.z - 3.9), look)
+                } else {
+                    (Vec3::new(p.x - 3.9, look.y + 0.2, p.z + 0.3), look)
+                }
+            }
             CaptureMode::RunVideo if capture.gait_review => {
                 match gait_review_clip(capture.stage).0 {
                     // Side view tracking the runner.
@@ -935,6 +953,22 @@ fn gait_review_clip(stage: usize) -> (usize, usize, usize) {
     (CLIPS.len(), first, 0)
 }
 
+/// Frames per clip of the push review: 1.75 simulated seconds.
+const PUSH_REVIEW_FRAMES: usize = 84;
+
+/// Indices into `PUSH_CASES` asked for with `--push-review`, all of them when none is named.
+fn push_review_cases() -> Option<Vec<usize>> {
+    let args: Vec<String> = std::env::args().collect();
+    let at = args.iter().position(|a| a == "--push-review")?;
+    let named: Vec<usize> = args
+        .get(at + 1)
+        .map(|names| {
+            names.split(',').filter_map(|n| PUSH_CASES.iter().position(|c| c.0 == n)).collect()
+        })
+        .unwrap_or_default();
+    Some(if named.is_empty() { (0..PUSH_CASES.len()).collect() } else { named })
+}
+
 /// Automated deterministic screenshot capture driver for `--capture-demo <dir>` and `--capture-scenarios <dir>`.
 fn capture_demo_driver_system(
     mut commands: Commands,
@@ -949,6 +983,38 @@ fn capture_demo_driver_system(
 
     // Wait for the asynchronous glTF rigged character scene and materials to finish loading
     if !rig.ready || !rig.materials_upgraded {
+        return;
+    }
+
+    if let (CaptureMode::RunVideo, Some(cases)) = (cap.mode, cap.push_review.clone()) {
+        let Some(&case) = cases.get(cap.stage / PUSH_REVIEW_FRAMES) else {
+            cap.stage_frames += 1;
+            if cap.stage_frames > 12 {
+                exit.send(AppExit::Success);
+            }
+            return;
+        };
+        let (name, height, script) = PUSH_CASES[case];
+        let frame = cap.stage % PUSH_REVIEW_FRAMES;
+        if frame == 0 {
+            sim.world = ParkourWorld::new_at(rapier3d::prelude::Vector::new(0.0, 0.94 + height, 4.0));
+            sim.detector = TrickDetector::new(55.0);
+            sim.active_demo = None;
+            cap.sim_elapsed = 0.0;
+        }
+        // Clips with a long lead-in start closer to the push.
+        let skip = if name.ends_with("_done") || name.starts_with("lean") { 24 } else { 0 };
+        for _ in 0..if frame == 0 { skip + 1 } else { 1 } {
+            let input = script(cap.sim_elapsed);
+            sim.telemetry = sim.world.step(1.0 / 48.0, input);
+            sim.last_input = input;
+            cap.sim_elapsed += 1.0 / 48.0;
+        }
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(dir.join(format!("{name}_{frame:04}.png"))));
+        cap.stage += 1;
+        cap.stage_frames = 0;
         return;
     }
 
