@@ -142,15 +142,28 @@ What still holds the body up otherwise: standing, walking and running use a bala
   `effective_yaw = rig.orbit_yaw + rig.smoothed_neck_yaw * 1.15`
   Using relative neck yaw (rather than world head yaw) ensures pressing `Q`/`E` pans the camera smoothly around the head without creating any feedback-loop spinning when steering with camera-relative `WASD`.
 
-### Singularity-Free Inversion-Following Camera Toggle (`[V]` / `INV CAM`)
-- When `rig.follow_inversion == false` (default), target camera up is `Vec3::Y`.
-- When `rig.follow_inversion == true`, target camera up is `head_rot * Vec3::Y`.
-- To avoid gimbal lock or NaN snaps when `head_up` passes near `±view_dir` (e.g., straight-behind backflips), both current and desired up vectors are projected onto the camera's image plane perpendicular to `view_dir = normalize(current_look - cam_pos)`, and `rig.current_up` rotates smoothly around `view_dir` by the signed in-plane angle `atan2((cur x des) . view_dir, cur . des)` whenever `|des_proj| > 0.18`.
+### Inversion-Following Camera Toggle (`[V]` / `INV CAM`, `src/inversion_camera.rs`)
+- Off (default): the camera's up is world up.
+- On: the camera turns upside down with the body, one decision at a time.
+  - *When*: it goes by how far the trunk (hips and chest) is tipped over in the world, not by how the head looks on screen, because in a flip seen from behind the head's up passes straight through the view axis and jumps to the other side. The trunk has to go well past level to count as upside down and come well back to count as upright, so bends, leans and wobbles don't move the camera.
+  - *Which way*: picked once, when the body goes over: the side it tips to on screen, or always the same way for a flip straight ahead or back. The camera turns on the same way to come upright, or back the way it came if the body does (a handstand).
+  - *How fast*: the roll speeds up and slows down smoothly, up to a fixed top speed.
+- `tests/inversion_camera_tests.rs` runs the moves of `INVERSION_CASES` and fails if the roll goes back and forth. `--capture-demo-video DIR --inversion-review [CASE,...]` records them from the player's camera and prints its roll.
 
 ### Camera-Relative Movement (`camera_relative_move_dir` in `src/touch_controls.rs`)
 - Projects `cam_tf.forward()` onto the horizontal XZ plane: `fwd = normalize(cam_fwd.x, 0, cam_fwd.z)`, `right = (-fwd.z, 0, fwd.x)`.
 - Maps player input `[raw_x, raw_y]` (`A/D`, `S/W` or analog thumbstick) into world vector `world = right * raw_x + fwd * raw_y`, returning `ParkourWorld`'s `[world.x, -world.z]` convention.
-- Interactive sprint auto-follow is disabled during player control (active only during scripted `F1`/`F2` demos and demo video capture) so strafing or running toward the camera never fights your chosen view.
+- Used for the direction a key or the thumbstick picks. What happens while it stays held is below.
+
+### Camera That Swings Behind the Character (`src/chase_camera.rs`)
+Steering is relative to the camera and the camera follows the character, which would be a loop if one were fed straight into the other. They are kept apart:
+- **Heading** (`ChaseCamera::steer`): pressing or moving the control picks a heading relative to the view. While the control is then held still, the heading ignores the camera. Forward and back run straight; a control held to the side curves the run at `CURVE_RATE * sin(angle)` (at most 0.75 rad/s, a circle of about 8 m radius at a sprint) once the character has made its turn and the camera has come round. The turning code in `physics.rs` and its limits are unchanged.
+- **Camera** (`ChaseCamera::follow`): `rig.orbit_yaw` eases round to `facing_yaw`, at most 2.2 rad/s, about 1.3 s for a quarter turn, with no overshoot. A tap to the side finishes its swing after release.
+- **Running towards the camera** (straight back) leaves the camera where it is. Back and sideways together swings it round more slowly.
+- **By hand**: a mouse drag wins at once and for 2 s after it ends; while standing the view stays where it was put. While the head is turned (`Q`/`E`) the camera pans as before and doesn't chase.
+- **Air, tricks, falls**: the camera's yaw holds still from 0.15 s off the ground, during a trick and until the character is up again, then follows from the next steps.
+- Scripted `F1`/`F2` demos keep their own chase camera.
+- `--capture-steer-video <dir>` films the player's own camera for a side input each way, a full turn and a sprint curve; add `--fixed-camera` for the old camera.
 
 ---
 

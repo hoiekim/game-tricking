@@ -1,6 +1,7 @@
 pub mod balance;
 pub mod character;
 pub mod character_mesh;
+pub mod chase_camera;
 pub mod demo_scripts;
 pub mod environment;
 pub mod falling;
@@ -9,6 +10,7 @@ pub mod gait_metrics;
 pub mod gait_profile;
 pub mod get_up;
 pub mod hud;
+pub mod inversion_camera;
 pub mod mocap_reference;
 pub mod motion_edits;
 pub mod physics;
