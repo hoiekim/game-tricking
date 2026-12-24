@@ -1,0 +1,62 @@
+name: Motion guard
+
+# Plays every movement in motion_guard/requirements.md, compares it with the approved version and
+# keeps a video of each. See docs/MOTION_GUARD.md. Separate from the tests and the deploy, so that
+# it doesn't hold them up.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: motion-guard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  motion-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build libraries, ffmpeg and a software graphics driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxkbcommon-x11-0 \
+            ffmpeg mesa-vulkan-drivers
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --example motion_guard
+
+      - name: Compare every movement with the approved version
+        run: target/release/examples/motion_guard check
+
+      - name: Make the videos
+        id: videos
+        if: ${{ !cancelled() }}
+        env:
+          WGPU_BACKEND: vulkan
+        # (Exits with 1 when something changed, which the step above has already said.)
+        run: target/release/examples/motion_guard run || [ -f target/motion-guard/index.html ]
+
+      - name: Show the report
+        if: ${{ !cancelled() }}
+        run: cat target/motion-guard/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: motion-guard
+          path: target/motion-guard
+          retention-days: 14

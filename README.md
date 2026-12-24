@@ -7,6 +7,7 @@
   - [Architecture & Asset Pipeline](docs/ARCHITECTURE.md)
   - [Physics, Subconscious Motion & Camera Design](docs/PHYSICS_AND_MOTION.md)
   - [Testing, Capture Modes & CI Verification](docs/TESTING_AND_VERIFICATION.md)
+  - [Motion Guard: a video of every movement, next to the approved one](docs/MOTION_GUARD.md)
   - [Motion Editor](docs/MOTION_EDITOR.md)
 
 ![Warehouse Establishing Shot](docs/screenshots/01_warehouse_establishing.png)
