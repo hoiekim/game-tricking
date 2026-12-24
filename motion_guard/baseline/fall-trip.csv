@@ -1,0 +1,20 @@
+# Written by `cargo motion-guard approve` or `record`. Number, value, and how far it moves
+# when the start of the scene is nudged by a few mm/s.
+status,approved
+by,Hoie
+date,2026-12-24
+commit,f6b9889
+note,The motion in the videos of f6b9889; Dec 24, 2026
+wobble,0.0000,0.0001,0.0002,0.0003,0.0003,0.0005,0.0012,0.0104,0.0270,0.0313,0.0754,0.0588,0.0529,0.0560,0.0654,0.0703,0.0702,0.0701,0.0697,0.0692,0.0689,0.0687,0.0685,0.0683
+path_wobble,0.0797
+fell,1.0000,0.0000
+braced_going_up,0.0000,0.0000
+brace_time,0.4833,0.0000
+impact,7.1411,0.0003
+hand_height,15.8079,0.0037
+face_to_ground,60.8021,0.0913
+rest_speed,0.0258,0.0152
+lying_height,15.2849,3.0970
+limb_gap,-8.4492,6.9982
+into_floor,2.4149,0.0226
+worst_jolt,13.4487,0.0133
