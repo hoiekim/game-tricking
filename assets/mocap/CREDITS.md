@@ -16,6 +16,9 @@ python3 scripts/bake_mocap_run.py Neutral_FR.bvh assets/mocap/run_neutral \
     --max-turn 1.2 --speed-band 0.25 --track all --symmetrize --harmonics 6
 ```
 
+The motion editor's `examples/motion_editor/jog_recording.csv` is derived from the same recording: joint
+positions of its steadiest strides (frames 455 to 585), averaged and resampled to 60 per stride.
+
 Citation for academic use:
 
 > Ian Mason, Sebastian Starke, and Taku Komura. 2022. Real-Time Style Modelling of Human

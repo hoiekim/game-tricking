@@ -1,5 +1,6 @@
 /target
 /dist
+/motion_references
 **/*.rs.bk
 .DS_Store
 *.swp

@@ -1,0 +1,3 @@
+# Hand edits to the running motion, added on top of what the code produces.
+# Written by the motion editor (cargo motion-editor), see docs/MOTION_EDITOR.md.
+# key,gait,channel,phase,offset (deg or cm)   number,gait,name,offset

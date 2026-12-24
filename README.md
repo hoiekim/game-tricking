@@ -7,6 +7,7 @@
   - [Architecture & Asset Pipeline](docs/ARCHITECTURE.md)
   - [Physics, Subconscious Motion & Camera Design](docs/PHYSICS_AND_MOTION.md)
   - [Testing, Capture Modes & CI Verification](docs/TESTING_AND_VERIFICATION.md)
+  - [Motion Editor](docs/MOTION_EDITOR.md)
 
 ![Warehouse Establishing Shot](docs/screenshots/01_warehouse_establishing.png)
 
@@ -48,6 +49,14 @@ cargo test -- --nocapture
 WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=$PWD xvfb-run -a -s "-screen 0 1280x720x24" \
   cargo run --release -- --capture-demo ./docs/screenshots
 ```
+
+### Editing the running motion
+
+```bash
+cargo motion-editor        # then open http://127.0.0.1:7878
+```
+
+Shows the jog and the sprint beside recorded runners and saves your edits to `assets/motion/run_edits.csv`. See [docs/MOTION_EDITOR.md](docs/MOTION_EDITOR.md).
 
 ### Web & Mobile (WebAssembly + Multi-Touch + Procedural Web Audio)
 

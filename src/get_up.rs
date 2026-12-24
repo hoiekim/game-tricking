@@ -198,7 +198,7 @@ impl BonePose {
 
     /// Bends a limb so that its end joint comes to `target`, with the middle joint towards `hint`.
     /// The hand or foot keeps its rotation in the world.
-    fn reach(&mut self, root: usize, mid: usize, end: usize, hint: Vec3, target: Vec3) {
+    pub(crate) fn reach(&mut self, root: usize, mid: usize, end: usize, hint: Vec3, target: Vec3) {
         let j = self.joints();
         let (l1, l2) = ((j[mid] - j[root]).length(), (j[end] - j[mid]).length());
         let to = target - j[root];
@@ -467,6 +467,9 @@ impl ParkourWorld {
         let p = Vec3::from_array(self.part_pose(BodyPart::Pelvis).translation);
         let pelvis = p + rot[0] * Vec3::new(0.0, -0.02, 0.0) - Vec3::Y * self.foot_lock.pelvis_drop;
         let mut pose = BonePose { pelvis, rot };
+        if let Some(moment) = self.foot_lock.run_moment() {
+            crate::motion_edits::apply_to_pose(&self.foot_lock.edit, moment, &mut pose);
+        }
         if matches!(self.fall.phase, FallPhase::Bracing | FallPhase::Limp) && p.y < 3.0 + self.fall.floor {
             let floor = self.fall.floor - SKIN_GIVE;
             let joints = pose.joints();

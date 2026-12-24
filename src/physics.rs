@@ -407,6 +407,8 @@ pub struct ParkourWorld {
     /// Mocap reference gait cycle the legs and arms track while running (issue #1). `None` keeps
     /// the procedural sine gait.
     pub run_reference: Option<crate::mocap_reference::RunCycle>,
+    /// Hand edits added to the running motion (`assets/motion/run_edits.csv`).
+    pub run_edits: crate::motion_edits::RunEdits,
     /// Running support / propulsion / friction knobs (issue #1).
     pub locomotion_tuning: LocomotionTuning,
     /// Seconds of uninterrupted plain grounded running (no jumps, tricks, landings). The mocap
@@ -574,6 +576,7 @@ impl ParkourWorld {
             locomotion_tuning: LocomotionTuning::default(),
             steady_run_time: 0.0,
             run_bounce_time: 0.0,
+            run_edits: crate::motion_edits::RunEdits::shipped().clone(),
             foot_lock: crate::foot_lock::FootLockSolver::default(),
             foot_lock_enabled: true,
             posture_authority: crate::posture::PostureAuthority::default(),
@@ -1355,6 +1358,8 @@ impl ParkourWorld {
                 }
                 _ => procedural,
             };
+            let edited = self.run_edits.at_speed(self.gait_speed).number(crate::motion_edits::Number::StepRate);
+            let cadence = cadence + edited * std::f32::consts::PI * settled;
             self.gait_phase = (self.gait_phase + dt * cadence) % (std::f32::consts::TAU);
         } else {
             self.run_blend = (self.run_blend - dt * 6.5).max(0.0);
@@ -2947,6 +2952,7 @@ impl ParkourWorld {
             leg(0, BodyPart::LeftThigh, BodyPart::LeftShin),
             leg(1, BodyPart::RightThigh, BodyPart::RightShin),
         ];
+        self.foot_lock.edit = self.run_edits.at_speed(self.gait_speed);
         self.foot_lock.update(dt, body, legs);
     }
 

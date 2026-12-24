@@ -13,6 +13,8 @@
 //! 100STYLE jog, made bouncier so a jog shows a short hop between steps: about 0.42 at 1.5 m/s,
 //! 0.32 from 2.3 to 3.9 m/s and 0.26 at 6.4 m/s.
 
+use crate::motion_edits::{Channel, Number, RunEdit, RunMoment};
+
 type V3 = [f32; 3];
 
 fn sub(a: V3, b: V3) -> V3 {
@@ -236,6 +238,10 @@ pub struct FootLockSolver {
     /// Slowly followed height of the simulated hips while running, which the visible hips bob
     /// about (the simulated body's own bounces are not shown).
     base_y: Option<f32>,
+    /// Hand edits to add at the current speed (`crate::motion_edits`), set before every update.
+    pub edit: RunEdit,
+    /// Gait phase, stance share and facing of the last update, for the edits to the pose.
+    moment: Option<RunMoment>,
 }
 
 impl Default for FootLockSolver {
@@ -254,6 +260,8 @@ impl Default for FootLockSolver {
             residual_drop: 0.0,
             residual_drop_vel: 0.0,
             base_y: None,
+            edit: RunEdit::default(),
+            moment: None,
         }
     }
 }
@@ -266,6 +274,11 @@ impl FootLockSolver {
             max_reach: self.max_reach,
             ..Self::default()
         };
+    }
+
+    /// Where the visible run is in its gait cycle, while the planner drives the legs.
+    pub fn run_moment(&self) -> Option<RunMoment> {
+        self.moment.filter(|m| m.weight > 0.0)
     }
 
     /// Advances the plan by `dt` and solves both legs.
@@ -282,7 +295,15 @@ impl FootLockSolver {
         let v = [body.velocity[0], 0.0, body.velocity[2]];
         let speed = len(v);
         let rate = body.cycle_rate.max(0.3);
-        let duty = duty_factor(speed);
+        let edit = self.edit;
+        let duty = (duty_factor(speed) + edit.number(Number::ContactTime) * rate).clamp(0.12, 0.65);
+        self.moment = Some(RunMoment {
+            phase: body.cycle_phase,
+            duty,
+            weight: w,
+            forward: body.forward.into(),
+            ground_y: body.ground_y,
+        });
         let stance_time = duty / rate;
         // A runner leans from the ankles: the foot lands only a little ahead of the hip and
         // most of the stance is behind it, so the line from the planted foot to the hip leans
@@ -293,7 +314,8 @@ impl FootLockSolver {
         let touch = TOUCHDOWN_AHEAD - 0.025 * (speed - 2.5).clamp(0.0, 3.5);
         // A sprinter's push-off reaches further behind (the stance is long at speed).
         let behind = MAX_BEHIND + 0.06 * smoothstep((speed - 3.74) / 2.1);
-        let ahead = (touch * leg_len).max(stance_len - behind * leg_len);
+        let ahead = (touch * leg_len).max(stance_len - behind * leg_len)
+            + 0.01 * edit.number(Number::LandingAhead);
         let half_stance = if speed > 1e-3 { scale(v, ahead / speed) } else { [0.0; 3] };
         let swing_time = (1.0 - duty) / rate;
 
@@ -301,7 +323,9 @@ impl FootLockSolver {
         let mut planted_now = [false; 2];
         for k in 0..2 {
             let leg = &legs[k];
-            let hip_ground = [leg.hip[0], body.ground_y, leg.hip[2]];
+            // Feet further apart or closer together than the hips, half on each side.
+            let out = if k == 0 { -0.005 } else { 0.005 } * edit.number(Number::StepWidth);
+            let hip_ground = add([leg.hip[0], body.ground_y, leg.hip[2]], [-body.forward[2] * out, 0.0, body.forward[0] * out]);
             let p = (body.cycle_phase + 0.5 * k as f32).rem_euclid(1.0);
             let f = &mut self.feet[k];
             if self.weight <= 0.0 {
@@ -441,7 +465,8 @@ impl FootLockSolver {
         };
         self.base_y = Some(base);
         let bob = if w > 0.0 {
-            let target = base + RUN_LIFT + 0.5 * bob_amplitude(speed) * bob_shape(body.cycle_phase, duty);
+            let target = base + RUN_LIFT + 0.5 * bob_amplitude(speed) * bob_shape(body.cycle_phase, duty)
+                + 0.01 * edit.at(Channel::HipHeight, body.cycle_phase);
             (hip_phys - target) * w
         } else {
             0.0
