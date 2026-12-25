@@ -223,3 +223,26 @@ pub fn play_json(id: &str, edits: &RunEdits) -> Result<String, String> {
         frames.join(",")
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the page offers for a scene is really under way in it at some moment.
+    #[test]
+    fn every_scene_plays_the_moves_that_can_be_edited_in_it() {
+        let started = std::time::Instant::now();
+        let list = list_json().unwrap();
+        println!("[the list took] {:.2} s", started.elapsed().as_secs_f32());
+        let ids = scenes(&[]).unwrap().into_iter().map(|(r, _)| r.id).chain(OTHER_WAYS_UP.map(|w| w.1.to_string()));
+        for id in ids {
+            assert!(list.contains(&format!("\"id\":{}", quote(&id))), "{id} is missing from the list");
+            let s = find(&id).unwrap();
+            let played = s.play(0.0, &RunEdits::default());
+            for m in moves(&s) {
+                let seen = played.live.iter().filter_map(|l| l.moment).any(|now| now.what == m);
+                assert!(seen, "{id} never gets to {}", m.name());
+            }
+        }
+    }
+}
