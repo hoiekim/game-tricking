@@ -78,6 +78,7 @@ pub const NUMBERS: &[Number] = &[
     n("into_obstacle", "Deepest inside the obstacle", "cm", 1, 1.5),
     n("sideways", "Goes sideways to where it faces", "°", 1, 2.0),
     n("thrown_back", "Hips come back from the obstacle", "cm", 1, 3.0),
+    n("back_speed", "Fastest the hips come back", "m/s", 1, 0.3),
     n("head_back", "Head lands this far behind the hips", "cm", 1, 3.0),
     n("end_speed", "Speed at the end", "m/s", 2, 0.05),
     n("into_floor", "Skin below the floor", "cm", 1, 0.7),
@@ -253,6 +254,12 @@ pub fn measure(scene: &Scenario, played: &Played) -> Values {
         }
         Kind::Obstacle => {
             put("fell", frames.iter().any(|f| f.phase == LIMP) as u8 as f32);
+            // Along the way it came.
+            let [x, _, z] = live[0].telemetry.pelvis_vel;
+            let way = Vec3::new(x, 0.0, z).normalize_or_zero();
+            let along = |i: usize| hips(&joints[i]).dot(way);
+            put("thrown_back", 100.0 * (top((0..count).map(along)) - along(last)));
+            put("back_speed", top(live.iter().map(|l| -Vec3::from_array(l.telemetry.pelvis_vel).dot(way))).max(0.0));
             put("balance_time", time(frames.iter().filter(|f| f.phase == RECOVERING).count()));
             put("into_obstacle", 100.0 * top(live.iter().map(|l| l.in_obstacle)));
             let off = (0..count).filter(|&i| frames[i].phase == NOT_FALLING).filter_map(|i| {
@@ -261,11 +268,7 @@ pub fn measure(scene: &Scenario, played: &Played) -> Values {
                 (way.length() > 0.35).then(|| way.angle_between(ahead(live[i].facing)).to_degrees())
             });
             put("sideways", mean(&off.collect::<Vec<_>>()));
-            // Along the way it came: on the back, the head points away from the obstacle.
-            let [x, _, z] = live[0].telemetry.pelvis_vel;
-            let way = Vec3::new(x, 0.0, z).normalize_or_zero();
-            let along = |i: usize| hips(&joints[i]).dot(way);
-            put("thrown_back", 100.0 * (top((0..count).map(along)) - along(last)));
+            // On the back, the head points away from the obstacle.
             put("head_back", 100.0 * (hips(&joints[last]) - joints[last][HEAD]).dot(way));
             put("end_speed", live[last].telemetry.speed_horiz);
             put("end_tilt", tilt(&joints[last]));
