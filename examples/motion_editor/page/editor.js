@@ -748,7 +748,7 @@ let slidersFor = '';
 function showNumbers() {
   const box = $('numbers'), sliders = slidersHere();
   $('numbers-box').hidden = !sliders.length;
-  $('numbers-title').textContent = motion.cycle ? 'Timing and landing' : motion.gait ? 'Taking the turn' : sliders.some(([, n]) => n.name === 'push_strength') ? 'Push' : 'Timing';
+  $('numbers-title').textContent = motion.cycle ? 'Timing and landing' : motion.gait ? 'Taking the turn' : sliders.some(([, n]) => n.name === 'push_strength') ? 'Push' : sliders.some(([, n]) => n.name === 'hand_height') ? 'Hands on the wall' : 'Timing';
   const which = `${motion.id} ${motion.moves}`;
   if (slidersFor !== which) {
     slidersFor = which;

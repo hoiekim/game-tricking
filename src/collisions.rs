@@ -270,11 +270,12 @@ impl ParkourWorld {
         let v = flat(vel);
         let speed = v.norm();
         let mut wanted = 0.0;
+        let seen_before = SEEN_BEFORE * self.hands_early();
         let on_feet = telem.feet_grounded || self.foot_lock_grace > 0.0;
         if on_feet && speed > 1.0 && !input.push_off && self.speed_vault_timer <= 0.0 {
             let dir = v / speed;
             let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
-            let far = speed * SEEN_BEFORE + 0.4;
+            let far = speed * seen_before + 0.4;
             let seen = [0.65, 1.0, 1.35]
                 .into_iter()
                 .filter_map(|h| {
@@ -298,7 +299,7 @@ impl ParkourWorld {
                 // Nothing to be found from above means that it goes up higher than that.
                 let top = if top < HANDS_FROM { 2.2 } else { top };
                 let eta = (dist - 0.4) / speed;
-                wanted = smooth((SEEN_BEFORE - eta) / HANDS_UP_TIME);
+                wanted = smooth((seen_before - eta) / HANDS_UP_TIME);
                 self.collisions.reach = 0.72 + 0.50 * ((top - 0.9) / 0.5).clamp(0.0, 1.0);
             }
         }

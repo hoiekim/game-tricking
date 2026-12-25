@@ -28,6 +28,7 @@ use crate::falling::{FallPhase, JointPose, LandingForecast};
 use crate::get_up::BonePose;
 use crate::physics::{LimbInput, ParkourWorld, PhysicsTelemetry};
 use crate::push_off::PushPhase;
+use crate::walls::{AtWall, AT_ARMS_LENGTH};
 use crate::subconscious::{clamp_limit, AnatomicalJointLimits, CoordinatedPoseTargets};
 
 /// The most points a curve can have.
@@ -82,6 +83,9 @@ named! {
         Land "land" "Landing";
         Catch "catch" "Catching a shaky landing";
         Brace "brace" "Bracing for the fall";
+        AtWall "at-wall" "Hands on the wall";
+        Meet "meet-obstacle" "Hands coming up";
+        Stagger "stagger" "Stumbling after a hit";
         UpBackA "getup-back-a" "Getting up";
         UpBackB "getup-back-b" "Getting up";
         UpFrontA "getup-front-a" "Getting up";
@@ -127,6 +131,10 @@ named! {
         WindUp "wind_up" "s" "Time to wind up before the push";
         Notice "notice" "%" "How early it sees the fall coming";
         Pace "pace" "%" "How quickly it gets up";
+        Sooner "hands_early" "%" "How early the hands come up";
+        HandHeight "hand_height" "cm" "Height of the hands on the wall";
+        HandsApart "hands_apart" "cm" "Distance between the hands";
+        Away "wall_distance" "cm" "Distance from the wall";
     }
     unit 0
     label 1
@@ -136,7 +144,9 @@ impl Effort {
     /// The most an edit may add or take away.
     pub fn limit(self) -> f32 {
         match self {
-            Effort::Push | Effort::Notice | Effort::Pace => 30.0,
+            Effort::Push | Effort::Notice | Effort::Pace | Effort::Sooner => 30.0,
+            Effort::HandHeight | Effort::HandsApart => 25.0,
+            Effort::Away => 10.0,
             Effort::WindUp => 0.2,
         }
     }
@@ -154,7 +164,9 @@ impl Move {
         use Move as M;
         match self {
             M::Stand | M::SetOff | M::Stop | M::PushMidair | M::SafetyRoll => &[],
-            M::Drop | M::Land | M::Catch => &[],
+            M::Drop | M::Land | M::Catch | M::Stagger => &[],
+            M::Meet => &[Effort::Sooner],
+            M::AtWall => &[Effort::HandHeight, Effort::HandsApart, Effort::Away],
             M::Brace => &[Effort::Notice],
             _ if self.is_get_up() => &[Effort::Pace],
             M::CartFull | M::WallKick | M::SpeedVault => &[Effort::Push],
@@ -168,7 +180,9 @@ impl Move {
         let which: fn(Joint) -> bool = match self {
             // While the character runs, its visible legs follow the steps, and to save a landing
             // they go where balance needs them.
-            M::SetOff | M::Stop | M::Catch => |j| !j.is_leg(),
+            M::SetOff | M::Stop | M::Catch | M::Stagger | M::Meet => |j| !j.is_leg(),
+            // The hands lie on the wall.
+            M::AtWall => |j| !j.is_arm(),
             // Nothing holds the hips at a height in the air.
             M::Drop | M::Brace => |j| j != Joint::HipsHeight,
             // The feet stay where the recording puts them.
@@ -181,7 +195,7 @@ impl Move {
     /// Points on this move's curves: a pose that is simply held has one.
     pub fn slots(self) -> usize {
         match self {
-            Move::Stand => 1,
+            Move::Stand | Move::AtWall => 1,
             m if m.is_get_up() => 50,
             _ => 40,
         }
@@ -194,6 +208,11 @@ impl Move {
 }
 
 impl Joint {
+    fn is_arm(self) -> bool {
+        use Joint as J;
+        matches!(self, J::LeftArm | J::RightArm | J::LeftArmOut | J::RightArmOut | J::LeftElbow | J::RightElbow)
+    }
+
     fn is_leg(self) -> bool {
         use Joint as J;
         matches!(
@@ -344,6 +363,21 @@ impl ParkourWorld {
         1.0 + 0.01 * self.move_clock.now.map_or(0.0, |m| self.run_edits.moves.effort(m.what, Effort::Push))
     }
 
+    /// Values for obstacles: how early the hands come up (share of the usual), and how much higher
+    /// and farther out each hand lies on a wall and how much farther away the body stands (m).
+    pub(crate) fn hands_early(&self) -> f32 {
+        1.0 + 0.01 * self.run_edits.moves.effort(Move::Meet, Effort::Sooner)
+    }
+
+    pub(crate) fn hand_shift(&self) -> [f32; 2] {
+        let e = |e| 0.01 * self.run_edits.moves.effort(Move::AtWall, e);
+        [e(Effort::HandHeight), 0.5 * e(Effort::HandsApart)]
+    }
+
+    pub(crate) fn arms_length(&self) -> f32 {
+        AT_ARMS_LENGTH + 0.01 * self.run_edits.moves.effort(Move::AtWall, Effort::Away)
+    }
+
     pub(crate) fn wind_up_change(&self) -> f32 {
         self.move_clock.now.map_or(0.0, |m| self.run_edits.moves.effort(m.what, Effort::WindUp))
     }
@@ -372,13 +406,23 @@ impl ParkourWorld {
         }
         c.pushing = phase;
         let landing = self.fall.is_landing() || self.fall.is_running_on();
-        if landing && !c.landing && !c.is(Move::Catch) {
+        if landing && !c.landing && !c.is(Move::Catch) && !c.is(Move::Stagger) {
             c.begin(Move::Land);
         }
         c.landing = landing;
 
         let idle = c.now.is_none() || c.over || c.is(Move::Stand);
-        if idle && grounded && steering > 0.08 && telem.speed_horiz < 1.0 && self.run_blend < 0.3 {
+        let at_wall = self.walls.does == AtWall::Stops && self.walls.catching > 0.0;
+        let meets = self.collisions.brace > 0.02 && !at_wall;
+        if at_wall && phase == PushPhase::Idle {
+            if !c.is(Move::AtWall) {
+                c.begin(Move::AtWall);
+                // (It eases in.)
+                c.now.iter_mut().for_each(|m| m.weight = 0.0);
+            }
+        } else if meets && !c.is(Move::Meet) && (idle || c.is(Move::SetOff) || c.is(Move::Stop) || c.is(Move::Land)) {
+            c.begin(Move::Meet);
+        } else if idle && grounded && steering > 0.08 && telem.speed_horiz < 1.0 && self.run_blend < 0.3 {
             c.begin(Move::SetOff);
         } else if (idle || c.is(Move::SetOff)) && grounded && steering < 0.08 && telem.speed_horiz > 1.0 && self.run_blend > 0.3
         {
@@ -410,7 +454,9 @@ impl ParkourWorld {
                 Move::Land => m.time > LANDED || (!grounded && m.time > 0.2),
                 Move::Drop => grounded || telem.hands_grounded,
                 // (These belong to a fall, which is over.)
-                Move::Catch | Move::Brace => true,
+                Move::Catch | Move::Brace | Move::Stagger => true,
+                Move::AtWall => !at_wall,
+                Move::Meet => !meets,
                 g if g.is_get_up() => true,
                 Move::CartFull => {
                     grounded && !bending_down && m.time > 0.2 && self.takeoff_drive.remaining <= 0.0
@@ -429,6 +475,8 @@ impl ParkourWorld {
     pub(crate) fn update_fall_clock(&mut self, dt: f32) {
         let what = match self.fall.phase {
             FallPhase::Bracing => Move::Brace,
+            // (Thrown off balance by an obstacle, or by a landing.)
+            FallPhase::Recovering if self.move_clock.is(Move::Stagger) || self.collisions.stunned > 0.0 => Move::Stagger,
             FallPhase::Recovering => Move::Catch,
             FallPhase::GettingUp => {
                 self.move_clock.now = self.get_up.as_ref().map(|g| g.moment());
@@ -536,7 +584,12 @@ impl ParkourWorld {
         if self.run_edits.moves.get(m.what).is_none() {
             return;
         }
-        turn_upper_body(pose, |j| (self.run_edits.moves.at(m.what, j, m.time) * m.weight * share).to_radians());
+        // (Hands that come up to an obstacle are the simulated ones already.)
+        let arms = 1.0 - self.collisions.brace;
+        turn_upper_body(pose, |j| {
+            let share = if j.is_arm() { share * arms } else { share };
+            (self.run_edits.moves.at(m.what, j, m.time) * m.weight * share).to_radians()
+        });
     }
 }
 
@@ -808,6 +861,69 @@ mod tests {
             assert!(neck > lowest - 0.05, "the neck bends {neck} rad");
         }
         assert!(planted > 50 && moved > 0.05, "{planted} planted, head moved {moved} m");
+    }
+
+    /// A walk or run into an obstacle of `obstacle_cases.rs`.
+    fn into_obstacle<T>(case: &str, edits: &str, look: fn(&ParkourWorld) -> T) -> (Vec<Move>, Vec<T>) {
+        let case = crate::obstacle_cases::ObstacleCase::find(case).unwrap();
+        let mut w = case.start();
+        w.run_edits = RunEdits::parse(edits).unwrap();
+        let (mut moves, mut seen) = (Vec::new(), Vec::new());
+        for _ in 0..180 {
+            w.step(1.0 / 60.0, case.input());
+            if let Some(m) = w.move_clock.now {
+                if moves.last() != Some(&m.what) {
+                    moves.push(m.what);
+                }
+            }
+            seen.push(look(&w));
+        }
+        (moves, seen)
+    }
+
+    #[test]
+    fn hands_at_a_wall_go_where_the_edits_put_them() {
+        let palms = |edits: &str| {
+            let (moves, seen) = into_obstacle("wall-walk", edits, |w| {
+                (w.walls.palms(), w.rendered_bones().joints(), w.compute_telemetry().pelvis_pos)
+            });
+            assert_eq!(moves, [Move::Meet, Move::AtWall]);
+            let (palms, joints, hips) = seen.last().unwrap();
+            let [l, r] = palms.map(|p| Vec3::from_array(p.expect("both hands are on the wall").0));
+            // The visible hands are really there.
+            for (palm, hand) in [(l, RigBone::LeftHand), (r, RigBone::RightHand)] {
+                assert!(joints[hand as usize].distance(palm) < 0.05);
+            }
+            let off = Vec3::new(hips[0], 0.0, hips[2]).distance(Vec3::new(0.5 * (l.x + r.x), 0.0, 0.5 * (l.z + r.z)));
+            (0.5 * (l.y + r.y), l.distance(r), off)
+        };
+        let usual = palms("");
+        let moved = palms("number,at-wall,hand_height,15\nnumber,at-wall,hands_apart,-10\nnumber,at-wall,wall_distance,8\n");
+        for (what, by, wanted) in [
+            ("higher", moved.0 - usual.0, 0.15),
+            ("apart", moved.1 - usual.1, -0.10),
+            ("away", moved.2 - usual.2, 0.08),
+        ] {
+            assert!((by - wanted).abs() < 0.035, "{what}: {by} m");
+        }
+    }
+
+    #[test]
+    fn a_hit_can_be_edited_before_and_after() {
+        let look = |w: &ParkourWorld| (w.collisions.brace > 0.5, w.fall.phase, w.measure_joint_angles().l_elbow_x);
+        let (moves, usual) = into_obstacle("wall-jog", "", look);
+        assert_eq!(moves[..2], [Move::Meet, Move::Stagger], "{moves:?}");
+        let up = |s: &[(bool, FallPhase, f32)]| s.iter().position(|s| s.0).unwrap();
+        let early = into_obstacle("wall-jog", "number,meet-obstacle,hands_early,30\n", look).1;
+        assert!(up(&early) + 4 < up(&usual), "{} and {}", up(&early), up(&usual));
+        let bent: String = (0..40).map(|i| format!("joint,stagger,l_elbow,{:.2},50\n", i as f32 * 0.05)).collect();
+        let bent = into_obstacle("wall-jog", &bent, look).1;
+        let most = |s: &[(bool, FallPhase, f32)]| {
+            let v: Vec<f32> = s.iter().filter(|s| s.1 == FallPhase::Recovering).map(|s| s.2).collect();
+            v.iter().sum::<f32>() / v.len() as f32
+        };
+        // (Arms that catch the balance are soft, so they give in only part of the way.)
+        assert!(most(&bent) - most(&usual) > 0.1, "{} and {}", most(&bent), most(&usual));
     }
 
     #[test]

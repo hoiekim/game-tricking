@@ -1982,7 +1982,7 @@ impl ParkourWorld {
                 let closing = -pelvis_linvel.dot(&wall_n);
                 if into < 0.0 && (closing < crate::collisions::STOPS_IN_A_STEP || self.collisions.let_go > 0.0) {
                     // Right up to something low, and to a wall as far as the hands reach.
-                    let stop = if telem.obstacle_vault_ready { 0.34 } else { crate::walls::AT_ARMS_LENGTH };
+                    let stop = if telem.obstacle_vault_ready { 0.34 } else { self.arms_length() };
                     // Closer than that, a step back makes room for the hands.
                     let room = (3.0 * (self.gap_ahead(-wall_n, telem) - stop)).max(-0.6);
                     desired_vel -= wall_n * (into + room).min(0.0);

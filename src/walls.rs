@@ -140,7 +140,7 @@ impl ParkourWorld {
             }
             None
         };
-        let near = self.walls.does == AtWall::Stops && self.walls.gap < AT_ARMS_LENGTH + 0.45;
+        let near = self.walls.does == AtWall::Stops && self.walls.gap < self.arms_length() + 0.45;
         let (want, rate) = if near { (1.0, 1.0 / 0.15) } else { (0.0, 1.0 / 0.30) };
         self.walls.catching += (want - self.walls.catching).clamp(-rate * dt, rate * dt);
         out.map_or(stick, |v| [v.x, -v.z])
@@ -221,7 +221,7 @@ impl ParkourWorld {
                 return None;
             }
             self.walls.does = AtWall::Stops;
-            let room = gap - AT_ARMS_LENGTH - (closing.max(0.0) * 0.10).min(0.15);
+            let room = gap - self.arms_length() - (closing.max(0.0) * 0.10).min(0.15);
             self.walls.arrived = if self.walls.arrived { room < 0.25 } else { room < 0.09 };
             let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
             if self.walls.arrived {
@@ -255,7 +255,7 @@ impl ParkourWorld {
     pub(crate) fn lean_on_wall(&self) -> V {
         let w = &self.walls;
         if w.does == AtWall::Stops && w.arrived {
-            -V::from(w.normal) * ((w.gap - AT_ARMS_LENGTH - 0.03) * 6.0).clamp(0.0, 0.25)
+            -V::from(w.normal) * ((w.gap - self.arms_length() - 0.03) * 6.0).clamp(0.0, 0.25)
         } else {
             V::zeros()
         }
@@ -292,7 +292,7 @@ impl ParkourWorld {
         for (k, shoulder) in [6, 10].into_iter().enumerate() {
             let s = joints[shoulder];
             let reach = (joints[shoulder + 1] - s).length() + (joints[shoulder + 2] - joints[shoulder + 1]).length();
-            let place = if wanted { self.hand_place(s, normal, w.top + floor) } else { None };
+            let place = if wanted { self.hand_place(s, k, normal, w.top + floor) } else { None };
             let wrist = |h: &Hand| h.at - h.palm * PALM;
             let place = place.map(|(at, palm, fingers)| Hand { at, palm, fingers, weight: 0.0, lifting: false });
             let hand = &mut self.walls.hands[k];
@@ -317,8 +317,9 @@ impl ParkourWorld {
     }
 
     /// Where a hand goes from this shoulder: palm, the way it faces, and the way the fingers point.
-    fn hand_place(&self, shoulder: Vec3, normal: Vec3, top: f32) -> Option<(Vec3, Vec3, Vec3)> {
-        let s = shoulder;
+    fn hand_place(&self, shoulder: Vec3, side: usize, normal: Vec3, top: f32) -> Option<(Vec3, Vec3, Vec3)> {
+        let [higher, out] = self.hand_shift();
+        let s = shoulder + (-normal).cross(Vec3::Y) * if side == 0 { -out } else { out };
         let floor = self.fall.floor;
         let filter = Self::env_query_filter();
         let ray = |y: f32| Ray::new(point![s.x, y, s.z], vector![-normal.x, 0.0, -normal.z]);
@@ -328,10 +329,10 @@ impl ParkourWorld {
             let at = Vec3::new(s.x, top, s.z) - normal * (d + 0.03);
             return Some((at, Vec3::NEG_Y, (-normal + Vec3::NEG_Y * 0.15).normalize()));
         }
-        if top < s.y {
+        if top < s.y + higher.max(0.0) {
             return None;
         }
-        let y = s.y - 0.06;
+        let y = s.y - 0.06 + higher;
         let (_, d) = cast(y)?;
         Some((Vec3::new(s.x, y, s.z) - normal * d, -normal, Vec3::Y))
     }

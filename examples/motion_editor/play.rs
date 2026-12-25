@@ -57,6 +57,10 @@ fn moves(s: &Scenario) -> Vec<Move> {
         "landing-shaky" => vec![Move::Catch],
         "landing-failed" => vec![Move::Catch, Move::Brace],
         _ if s.kind == Kind::Fall => vec![Move::Brace],
+        "wall-walk" | "wall-slant-walk" => vec![Move::Meet, Move::AtWall],
+        "wall-hit-jog" | "wall-hit-sprint" | "crate-hit-sprint" => vec![Move::Meet, Move::Stagger],
+        "trip-pallets-jog" => vec![Move::Stagger, Move::Brace],
+        "trip-pallet-walk" => vec![Move::Land],
         _ if s.kind == Kind::GetUp => way_up(s),
         id => Move::from_name(id).into_iter().collect(),
     }
@@ -66,6 +70,7 @@ fn gait(s: &Scenario) -> Option<Gait> {
     match s.kind {
         Kind::Turn { .. } | Kind::Curve { .. } if s.id.ends_with("sprint") => Some(Gait::Sprint),
         Kind::Turn { .. } | Kind::Curve { .. } => Some(Gait::Jog),
+        Kind::Obstacle if s.id == "wall-along-jog" => Some(Gait::Jog),
         _ => None,
     }
 }
@@ -77,6 +82,11 @@ fn note(s: &Scenario) -> &'static str {
         Kind::Turn { .. } | Kind::Curve { .. } => {
             "The steps are the run's own: edit those under Jogging or Sprinting. Here you set how the body takes the turn."
         }
+        Kind::Obstacle if gait(s).is_some() => "The steps are the jog's own: edit those under Jogging. Here you set how the body takes the turn, as in every turn of a jog.",
+        _ if moves.contains(&Move::AtWall) => "The hands come up, and then one pose is held while the character stands at the wall. The hands lie on the wall: move them with the sliders.",
+        _ if moves.contains(&Move::Meet) => "You set how the hands come up before the hit, and the back, head and arms while stumbling after it. The hit itself is up to physics, and the legs step where balance needs them.",
+        _ if moves == [Move::Stagger, Move::Brace] => "You set the back, head and arms while stumbling, and where the body reaches in the fall. The hit and the tumble are up to physics.",
+        Kind::Obstacle => "The catch of the foot is up to physics. You set how the body comes down off the pallet, which it shares with every plain landing.",
         _ if moves.contains(&Move::Brace) => "You set how the body braces: where arms, legs and head reach before the impact, and how early. After it the muscles let go and physics does the rest. Every fall shares these edits.",
         _ if moves == [Move::Catch] => "You set the back, head and arms. The legs step where balance needs them.",
         Kind::Landing => "You set what the joints aim for while the body comes down and lands. Every plain landing shares these edits, also those of jumps and tricks.",

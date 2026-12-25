@@ -279,7 +279,7 @@ function drawPlay() {
   const hips = (x) => point(x, 0);
   const pane = (i, text, color, bodies) => {
     ctx.save();
-    ctx.beginPath(); ctx.rect(i * layout.pane, 0, layout.pane - 14, h); ctx.clip();
+    ctx.beginPath(); ctx.rect(i * layout.pane, 26, layout.pane - 14, h - 26); ctx.clip();
     const at = look(hips(bodies[0][0]), (i + 0.48) * layout.pane, clock);
     drawGround(ctx, at, hips(bodies[0][0]), result.blocks);
     for (const [frame, col, width] of bodies) drawBody(ctx, frame, look(hips(frame), (i + 0.48) * layout.pane, clock), col, width);
@@ -432,7 +432,7 @@ function drawPlayPlot() {
     }
   });
   ctx.fillStyle = '#6a655a';
-  for (const x of wins) ctx.fillText(moveOf(x.name).label, X(x.from) + 5, 20);
+  for (const x of wins) if (X(x.to) - X(x.from) > ctx.measureText(moveOf(x.name).label).width) ctx.fillText(moveOf(x.name).label, X(x.from) + 5, 20);
 
   const step = [5, 10, 20, 45, 90, 180].find((s) => (hi - lo) / s <= 7) || 360;
   ctx.textAlign = 'right';

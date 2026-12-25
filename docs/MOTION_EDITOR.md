@@ -1,6 +1,6 @@
 # Motion editor
 
-A web page on your own computer that shows every motion of the game and lets you edit it: walking, jogging and sprinting stride by stride, and turns, jumps, vaults, tricks, landings, falls and getting up from start to end. The jog and the sprint stand beside recorded runners.
+A web page on your own computer that shows every motion of the game and lets you edit it: walking, jogging and sprinting stride by stride, and turns, jumps, vaults, tricks, landings, falls, getting up and meeting obstacles from start to end. The jog and the sprint stand beside recorded runners.
 
 ```bash
 cargo motion-editor
@@ -26,6 +26,9 @@ The list on the left has every scene of the [motion guard](MOTION_GUARD.md), in 
 | Landing | Every joint on the way down and after touchdown; for a shaky landing the back, head and arms, while the legs step where balance needs them |
 | Falling | Where arms, legs, head and back reach before the impact, and how early the character sees the fall coming |
 | Getting up | Back, head, arms and hip height over time, and how quickly it gets up |
+| At a wall | The held pose, how high and how far apart the hands lie on the wall, and how far away the body stands |
+| Running along a wall | The turn, as in every turn of the jog |
+| Hits and trips | How the hands come up and how early, the back, head and arms while stumbling, and the reach if it ends in a fall |
 
 ## Walking, jogging and sprinting
 
@@ -72,6 +75,14 @@ An edit belongs to the motion and not to the scene. An edited front flip changes
 
 A fall can be edited up to the impact. From then on the muscles let go and the body tumbles as physics decides, so there is no pose to drag: holding one would take a hidden force. What shapes the tumble is how the body arrives. Other arms or legs in the reach, or an earlier or later reaction, make it land and roll differently.
 
+### Obstacles
+
+![The motion editor on walking up to a wall](screenshots/motion_editor_wall.png)
+
+A hit is like a fall: what the obstacle does to the body is up to physics, and you edit what the character does about it. Before a hit the hands come up; after it the character stumbles while the legs step where balance needs them. Arms held higher or a back bent further make the body bounce off differently, so look at the whole scene after an edit. The hands coming up are also part of the way to a vault or a wall kick.
+
+Standing at a wall, the hands stay on it, so they have sliders and no joints to drag. A low obstacle isn't seen coming, so a trip has no hands to bring up.
+
 ### Getting up
 
 Getting up plays one of six recordings, which the game picks by how the body lies. Each has edits of its own. Here a joint goes where you drag it, within what a joint can do, and hands and feet on the floor stay on their spots while the body moves between them. An edit to a fall can make the body lie differently, and then the page shows the recording that plays instead. A recording may play mirrored: "left" on the page is always the left you see, and the file counts sides as in the recording.
@@ -113,7 +124,7 @@ Every edited point is one line. Values are offsets added to what the code produc
 key,<walk|jog|sprint>,<channel>,<phase>,<offset in deg or cm>
 number,<walk|jog|sprint>,<contact_time|step_rate|landing_ahead|step_width|turn_lean|turn_rate>,<offset>
 joint,<move>,<channel>,<seconds since it began>,<offset in deg or cm>
-number,<move>,<push_strength|wind_up|notice|pace>,<offset in % or s>
+number,<move>,<push_strength|wind_up|notice|pace|hands_early|hand_height|hands_apart|wall_distance>,<offset in %, s or cm>
 ```
 
 For the first two, phase 0 is that side's foot landing, 0.5 the other foot's. Between the speeds of the walk (1.1 m/s), the jog (1.8 m/s) and the sprint (5.8 m/s) the neighbouring sets blend. `src/motion_edits.rs` reads the file and lists the channels; The points of a move are 0.05 s apart, those of a get up 0.1 s of its recording at the usual pace. `src/move_edits.rs` does so for the moves, and says how to make another motion editable.
@@ -132,7 +143,7 @@ When the running code itself changes, saved offsets sit on top of the new motion
 - The legs while the foot is on the ground: they are solved from the hip and the planted foot. Change the hip height, the landing spot, the distance between the feet or the time on the ground instead.
 - The left and the right side of a stride separately.
 - How a body tumbles after an impact, which physics decides, and the legs while getting up, which stand where the recording has them.
-- Obstacles and walls beyond the vault and the wall kick.
-- The legs while setting off and stopping, which follow the steps, and while catching a shaky landing.
+- What an obstacle does to the body in a hit or a trip, which physics decides too.
+- The legs while setting off and stopping, which follow the steps, and while catching a shaky landing or stumbling after a hit.
 
 The check has no scene for the walk and for the second and third ways of getting up, so it doesn't notice an edit to those by itself. The walk still shows in setting off, stopping and turning.
