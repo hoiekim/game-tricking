@@ -98,55 +98,86 @@ fn nudged(case: &ObstacleCase, nudge: f32) -> ParkourWorld {
     w
 }
 
+/// How a sprint into something tall went on.
+struct Thrown {
+    /// Fastest away from it, and how far the hips went back from where they were closest (m/s, m).
+    rebound: f32,
+    back: f32,
+    /// From the hit until it lay on the floor (s).
+    down: f32,
+    /// How much farther from it the head ended than the hips (m).
+    head: f32,
+}
+
+/// Plays a sprint against a face with this normal until 1 s after the fall.
+fn thrown_back(what: &str, mut w: ParkourWorld, input: LimbInput, normal: [f32; 2], hz: f32) -> Thrown {
+    let n = Vector::new(normal[0], 0.0, normal[1]);
+    let away = |w: &ParkourWorld, p: BodyPart| w.rigid_body_set[w.part_handle(p)].translation().dot(&n);
+    let (mut hit, mut fell, mut lands) = (None, None, false);
+    let (mut rebound, mut back, mut closest) = (0.0_f32, 0.0, f32::MAX);
+    for f in 0..(4.0 * hz) as usize {
+        let t = w.step(1.0 / hz, input);
+        let now = f as f32 / hz;
+        let vel = w.compute_com_state().1;
+        assert!(vel.norm() < 7.0, "{what}: something hurls the body away");
+        if hit.is_none() && w.collisions.hit.is_some() {
+            hit = Some(now);
+        }
+        let Some(hit) = hit else { continue };
+        assert!(t.fall_phase != FallPhase::None || now - hit < 0.25, "{what}: must not stay up");
+        if !lands {
+            rebound = rebound.max(vel.dot(&n));
+            closest = closest.min(away(&w, BodyPart::Pelvis));
+            back = away(&w, BodyPart::Pelvis) - closest;
+            lands = t.pelvis_pos[1] < 0.30;
+        }
+        if t.fall_phase == FallPhase::Limp {
+            fell.get_or_insert(now);
+        }
+        if fell.is_some_and(|fell| now > fell + 1.0) {
+            break;
+        }
+    }
+    let down = fell.unwrap_or_else(|| panic!("{what}: must fall")) - hit.unwrap();
+    Thrown { rebound, back, down, head: away(&w, BodyPart::Head) - away(&w, BodyPart::Pelvis) }
+}
+
 #[test]
 fn a_sprint_into_something_tall_bounces_back_and_falls_every_time() {
     for course in SOLID.into_iter().chain(["barrel", "wall_slant"]) {
         let case = ObstacleCase::find(&format!("{course}-sprint")).unwrap();
-        let n = Vector::new(case.course.normal[0], 0.0, case.course.normal[1]);
         for (nudge, hz) in (-5..=5).flat_map(|i| [(i as f32, 60.0), (i as f32, 120.0)]) {
-            let mut w = nudged(&case, nudge);
-            let (mut hit, mut fell, mut back) = (None, None, 0.0_f32);
-            for f in 0..(2.6 * hz) as usize {
-                let t = w.step(1.0 / hz, case.input());
-                assert!(t.fall_phase != FallPhase::Recovering, "{course}, nudged by {nudge}: tries to stay up");
-                if w.collisions.hit.is_some() {
-                    hit.get_or_insert(f as f32 / hz);
-                    back = back.max(w.compute_com_state().1.dot(&n));
-                }
-                if t.fall_phase == FallPhase::Limp {
-                    fell.get_or_insert(f as f32 / hz);
-                }
-            }
-            let (hit, fell) = (hit.expect("runs into it"), fell.unwrap_or(9.0));
-            assert!((0.5..3.0).contains(&back), "{course}, nudged by {nudge}: bounces back at {back:.1} m/s");
-            assert!(fell - hit < 1.3, "{course}, nudged by {nudge}: down after {:.1} s", fell - hit);
-            let away = |p: BodyPart| w.rigid_body_set[w.part_handle(p)].translation().dot(&n);
-            let over = away(BodyPart::Head) - away(BodyPart::Pelvis);
-            assert!(over > 0.0, "{course}, nudged by {nudge}: goes over backwards, the head is {over:.2} m behind the hips");
+            let what = format!("{course}, nudged by {nudge}, {hz} Hz");
+            let t = thrown_back(&what, nudged(&case, nudge), case.input(), case.course.normal, hz);
+            // Somebody who runs into a wall at 5.8 m/s keeps less than half of that.
+            assert!((0.5..2.9).contains(&t.rebound), "{what}: comes back at {:.1} m/s", t.rebound);
+            assert!(t.down < 1.6, "{what}: down after {:.1} s", t.down);
+            assert!(t.back > 0.2, "{what}: the hips come back only {:.2} m", t.back);
+            assert!(t.head > 0.0, "{what}: goes over backwards, the head is {:.2} m behind the hips", t.head);
         }
     }
 }
 
 #[test]
 fn a_sprint_throws_back_from_any_stride_and_a_little_off_straight() {
+    let (mut back, mut over) = (vec![], 0);
     for course in SOLID.into_iter().filter(|c| *c != "rail").chain(["barrel"]) {
         let c = ObstacleCase::find(&format!("{course}-sprint")).unwrap().course;
         for (i, off) in (0..8).flat_map(|i| [-12.0_f32, 0.0, 12.0].map(|off| (i, off))) {
             let (sin, cos) = off.to_radians().sin_cos();
             let d = [c.dir[0] * cos - c.dir[1] * sin, c.dir[0] * sin + c.dir[1] * cos];
-            let (stick, back) = (if i % 2 == 0 { 1.0 } else { 0.72 }, 4.0 + 0.23 * i as f32);
+            let (stick, from) = (if i % 2 == 0 { 1.0 } else { 0.72 }, 4.0 + 0.23 * i as f32);
             let input = LimbInput { move_dir: [d[0] * stick, -d[1] * stick], ..Default::default() };
-            let mut w = ParkourWorld::with_running_start([c.at[0] - d[0] * back, c.at[1] - d[1] * back], input, 2.5);
-            let what = format!("{course}, {off} degrees off, stick {stick}, from {back:.2} m");
-            let mut fell = false;
-            for _ in 0..200 {
-                fell |= w.step(1.0 / 60.0, input).fall_phase == FallPhase::Limp;
-                assert!(w.compute_com_state().1.norm() < 7.0, "{what}: something hurls the body away");
-                assert!(w.fall.phase != FallPhase::Recovering, "{what}: tries to stay up");
-            }
-            assert!(fell, "{what}: must fall");
+            let w = ParkourWorld::with_running_start([c.at[0] - d[0] * from, c.at[1] - d[1] * from], input, 2.5);
+            let t = thrown_back(&format!("{course}, {off} degrees off, stick {stick}, from {from:.2} m"), w, input, c.normal, 60.0);
+            back.push(t.back);
+            over += (t.head > 0.0) as usize;
         }
     }
+    back.sort_by(f32::total_cmp);
+    let middle = back[back.len() / 2];
+    assert!(middle > 0.4, "half of them come back only {middle:.2} m");
+    assert!(over * 10 > back.len() * 8, "only {over} of {} go over backwards", back.len());
 }
 
 #[test]

@@ -241,15 +241,15 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Asked:** Dec 24, 2026: "the physics should executed causing the character to collide, pushed off, or trip into falling or stumbling."
 
 ### wall-hit-sprint: Sprinting into a wall
-- **Wanted:** The wall throws the body back. It goes over backward, the hands reach for the floor behind it, and it lies there.
-- **Look for:** Standing up again or fighting for balance, sticking to the wall or folding up at its foot, being pushed without a contact, a head that lands first.
-- **Limits:** `fell = 1`, `head_back >= 20`, `end_speed <= 0.5`, `into_obstacle <= 15`, `into_floor <= 8`
+- **Wanted:** It bounces off the wall, staggers back a step or two and falls onto its back.
+- **Look for:** Standing up again, sinking down at the foot of the wall, squatting and rising by itself, being pushed without a contact, a head that lands first.
+- **Limits:** `fell = 1`, `chest_from_up <= 45`, `end_speed <= 0.5`, `into_obstacle <= 15`, `into_floor <= 8`
 - **Asked:** Dec 24, 2026: a sprint into an obstacle bounces back and ends in a fall.
 
 ### crate-hit-sprint: Sprinting into the crate
-- **Wanted:** The hips stop at the crate, the chest goes on for a moment, and the body is thrown back and falls over backward.
-- **Look for:** Gliding up onto the crate, legs through it, staying on the feet.
-- **Limits:** `fell = 1`, `head_back >= 20`, `end_speed <= 0.5`, `into_obstacle <= 15`, `into_floor <= 8`
+- **Wanted:** The hips stop at the crate and the chest goes on for a moment. Then it bounces off, staggers back a step or two and falls onto its back.
+- **Look for:** Gliding up onto the crate, legs through it, standing up again, sinking down at its foot, squatting and rising by itself, being pushed without a contact.
+- **Limits:** `fell = 1`, `chest_from_up <= 45`, `end_speed <= 0.5`, `into_obstacle <= 15`, `into_floor <= 8`
 - **Asked:** Dec 24, 2026: a sprint into an obstacle bounces back and ends in a fall.
 
 ### trip-pallets-jog: Tripping over a stack of pallets

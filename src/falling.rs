@@ -274,6 +274,122 @@ fn smoothstep(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// What trunk and legs of a body that is thrown back are drawn to (radians, + bends forward), and
+/// how hard, as [stiffness, damping]. Found by a search over sprints from many distances and angles
+/// for the falls that go back farthest and end on the back.
+#[derive(Clone, Copy)]
+struct Works {
+    spine: f32,
+    hip: f32,
+    /// How far the hip of the leg that was in front is ahead of the middle.
+    ahead: f32,
+    knee: f32,
+    /// How much more the knee of that leg bends.
+    front: f32,
+    /// How much the hips bend for the trunk tipping back.
+    sits: f32,
+    trunk: [f32; 2],
+    legs: [f32; 2],
+}
+
+impl Works {
+    fn to(self, b: Works, t: f32) -> Works {
+        let mix = |a: f32, b: f32| a + (b - a) * t.clamp(0.0, 1.0);
+        let both = |a: [f32; 2], b: [f32; 2]| [mix(a[0], b[0]), mix(a[1], b[1])];
+        Works {
+            spine: mix(self.spine, b.spine),
+            hip: mix(self.hip, b.hip),
+            ahead: mix(self.ahead, b.ahead),
+            knee: mix(self.knee, b.knee),
+            front: mix(self.front, b.front),
+            sits: mix(self.sits, b.sits),
+            trunk: both(self.trunk, b.trunk),
+            legs: both(self.legs, b.legs),
+        }
+    }
+}
+
+/// Against something chest high: hips and knees give, the arms shove.
+const STRUCK: Works = Works {
+    spine: -0.35,
+    hip: -0.29,
+    ahead: -0.03,
+    knee: 0.68,
+    front: 0.09,
+    sits: 0.00,
+    trunk: [240.0, 54.0],
+    legs: [2380.0, 59.0],
+};
+
+/// After stumbling back: the knees give way and it sits down backwards.
+const SITS_DOWN: Works = Works {
+    spine: 0.01,
+    hip: 0.11,
+    ahead: 0.10,
+    knee: 1.43,
+    front: -0.10,
+    sits: 0.49,
+    trunk: [53.0, 100.0],
+    legs: [1190.0, 120.0],
+};
+
+/// Against something that stops only the hips, a barrel or a rail: the knees fold, ...
+const FOLDS: Works = Works {
+    spine: -0.16,
+    hip: -0.02,
+    ahead: 0.47,
+    knee: 1.44,
+    front: 0.45,
+    sits: -0.04,
+    trunk: [51.0, 150.0],
+    legs: [1170.0, 42.0],
+};
+
+/// ... the legs push off, ...
+const PUSHES: Works = Works {
+    spine: 0.20,
+    hip: -0.51,
+    ahead: -0.59,
+    knee: 1.45,
+    front: 0.33,
+    sits: -0.04,
+    trunk: [51.0, 150.0],
+    legs: [2220.0, 130.0],
+};
+
+/// ... and it goes over backwards.
+const GOES_OVER: Works = Works {
+    spine: -0.12,
+    hip: -0.04,
+    ahead: 0.24,
+    knee: 1.75,
+    front: 0.02,
+    sits: -0.04,
+    trunk: [51.0, 150.0],
+    legs: [2220.0, 130.0],
+};
+/// When it pushes, over how long, and when it goes over (s after the hit).
+const PUSHES_FROM: f32 = 0.02;
+const PUSHES_OVER: f32 = 0.14;
+const GOES_OVER_FROM: f32 = 0.30;
+/// Arms against the wall, height of the shove over its reach, and arms reaching for the floor.
+const SHOVE: [f32; 2] = [1840.0, 40.0];
+const SHOVES_UP: f32 = 0.51;
+const REACH: [f32; 2] = [560.0, 49.0];
+/// Bounce of the body in the contact with what it hits. The floor and the walls have none, and a
+/// contact uses the average.
+const STRUCK_BOUNCE: f32 = 0.54;
+/// The body is off the wall once it moves away this fast (m/s), or after this long (s).
+const OFF_THE_WALL: f32 = 0.38;
+const OFF_BY: f32 = 0.30;
+/// How long it stumbles back then (s), and the lean (rad) that ends it sooner.
+const STUMBLES_FOR: f32 = 0.48;
+pub(crate) const STUMBLES_WITHIN: f32 = 0.95;
+/// It tries to go back this much faster than it was thrown, though the legs never push it.
+pub(crate) const GOES_WITH_IT: f32 = 1.31;
+/// Friction of the feet once the body is down, after a wall and after a rail.
+const FEET_SLIDE: [f32; 2] = [0.14, 0.85];
+
 /// Shoulder angles that point a straight arm along `dir` (unit vector in the torso frame).
 fn aim_arm(dir: Vector<Real>) -> [f32; 3] {
     let s = (-dir.z).clamp(-1.0, 1.0).asin();
@@ -424,6 +540,14 @@ impl ParkourWorld {
                 self.fall.impact_speed = self.fall.impact_speed.max(-com_vel.y);
                 let feet = self.foot_floor_contacts();
                 let thrown = self.collisions.thrown;
+                if self.off_the_wall(com_vel) {
+                    // Off the wall again it stumbles back, and nothing slows it down.
+                    self.collisions.staggers(com_vel);
+                    self.set_bounce(0.0);
+                    self.begin_fall_phase(FallPhase::Recovering);
+                    self.begin_recovery();
+                    return LimbInput::default();
+                }
                 if (if thrown { self.thrown_to_the_floor() } else { self.floor_contact_except_shins() })
                     || (self.fall.toppling && self.fall.time > TOPPLE_TIME)
                     // Caught on the hands over what it tripped on, it slumps.
@@ -442,11 +566,15 @@ impl ParkourWorld {
                 // Hips against a rail or an edge don't end it while the trunk is upright.
                 if self.trunk_on_floor() && telem.torso_up_dot < 0.70 {
                     self.hit_the_ground();
-                } else if self.is_kneeling() {
+                } else if self.collisions.thrown && self.fall.time > STUMBLES_FOR {
+                    self.leave_the_feet(Landing::Lost);
+                } else if self.is_kneeling() && !self.collisions.thrown {
                     // Down on a knee the fight is lost: standing up from there takes a get up.
                     self.leave_the_feet(Landing::Lost);
                 } else {
                     match self.update_recovery(dt, &input) {
+                        // Nobody who is thrown back stays up.
+                        Some(true) if self.collisions.thrown => {}
                         Some(true) => {
                             let runs_on = self.recovery.runs_on;
                             self.end_fall();
@@ -668,10 +796,18 @@ impl ParkourWorld {
         landing
     }
 
+    /// Thrown back by a wall, the body has left it.
+    fn off_the_wall(&self, vel: Vector<Real>) -> bool {
+        let c = &self.collisions;
+        let away = c.hit.map_or(0.0, |h| vel.x * h.normal[0] + vel.z * h.normal[2]);
+        c.thrown && c.by_the_chest && !c.staggered && (away > OFF_THE_WALL || self.fall.time > OFF_BY)
+    }
+
     /// A hard hit has just begun that nobody stays up from.
     pub(crate) fn thrown_off_the_feet(&mut self) {
         self.fall.reaction = Reaction::Reach;
         self.fall.impact_speed = 0.0;
+        self.set_bounce(if self.collisions.by_the_chest { STRUCK_BOUNCE } else { 0.0 });
         self.leave_the_feet(Landing::Lost);
     }
 
@@ -697,9 +833,10 @@ impl ParkourWorld {
         self.set_body_surface(0.80, 0.75);
         if self.collisions.thrown {
             // Feet that end up under the body slide out from there, and the hips settle on the floor.
+            let slide = FEET_SLIDE[if self.collisions.by_the_chest { 0 } else { 1 }];
             for part in [BodyPart::LeftShin, BodyPart::RightShin] {
                 if let Some(c) = self.collider_set.get_mut(self.rig.colliders[part as usize]) {
-                    c.set_friction(0.1);
+                    c.set_friction(slide);
                     c.set_friction_combine_rule(CoefficientCombineRule::Min);
                 }
             }
@@ -799,22 +936,36 @@ impl ParkourWorld {
         }
     }
 
-    /// Thrown back by something hard, the body goes over backwards with the knees giving way and the
-    /// hands reaching for the floor behind it. Nothing pushes it: legs and arms, tensed for the blow,
-    /// spring back from what they hit.
+    /// Thrown back by something hard, the body goes over backwards with the hands reaching for the
+    /// floor behind it. Only its joints work here: what carries it back are the contacts with what
+    /// it hit and with the floor.
     fn apply_thrown(&mut self) {
-        // The leg that was in front stays a little in front.
-        let split = 0.10 * (self.fall.start_pose.hip[0][0] - self.fall.start_pose.hip[1][0]).signum();
-        let pose = JointPose {
-            spine: [0.0; 3],
-            hip: [[split, 0.0, -0.15], [-split, 0.0, 0.15]],
-            knee: [-1.73; 2],
+        let time = self.fall.time;
+        let c = &self.collisions;
+        let struck = c.by_the_chest && !c.staggered;
+        let works = match (c.by_the_chest, struck) {
+            (true, true) => STRUCK,
+            (true, false) => SITS_DOWN,
+            _ => FOLDS.to(PUSHES, (time - PUSHES_FROM) / PUSHES_OVER).to(GOES_OVER, (time - GOES_OVER_FROM) / 0.15),
+        };
+        // 1 when the left leg was in front.
+        let left = (self.fall.start_pose.hip[0][0] - self.fall.start_pose.hip[1][0]).signum();
+        let trunk = self.rigid_body_set[self.part_handle(BodyPart::Torso)].position().rotation;
+        let (up, ahead) = (trunk * Vector::y(), trunk * -Vector::z());
+        let tips_back = -(up.x * ahead.x + up.z * ahead.z).clamp(-1.0, 1.0);
+        let hip = works.hip + works.sits * tips_back;
+        let mut pose = JointPose {
+            spine: [works.spine, 0.0, 0.0],
+            hip: [[hip + works.ahead * left, 0.0, -0.15], [hip - works.ahead * left, 0.0, 0.15]],
+            knee: [1.0, -1.0].map(|side| (-works.knee - works.front * left * side).min(0.0)),
             ..self.reaching_pose()
         };
-        self.drive_joints(
-            &pose,
-            &Tone { trunk: [20.0, 115.0], neck: STIFF_NECK, arms: [510.0, 60.0], legs: [900.0, 60.0] },
-        );
+        if struck {
+            pose.shoulder = [-1.0, 1.0].map(|side: f32| aim_arm(vector![0.2 * side, SHOVES_UP, -1.0].normalize()));
+            pose.elbow = [0.15; 2];
+        }
+        let arms = if struck { SHOVE } else { REACH };
+        self.drive_joints(&pose, &Tone { trunk: works.trunk, neck: STIFF_NECK, arms, legs: works.legs });
         // Calf against thigh stops a knee softly, well before the joint does.
         let a = self.measure_joint_angles();
         for (jh, knee) in [(self.rig.joints.l_knee, a.l_knee_x), (self.rig.joints.r_knee, a.r_knee_x)] {
