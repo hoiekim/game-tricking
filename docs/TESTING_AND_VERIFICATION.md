@@ -34,7 +34,7 @@ the [motion guard](MOTION_GUARD.md): `cargo motion-guard`.
 5. `criterion_05_smooth_jump_with_anticipation_extension_and_landing` — Verifies counter-movement coil dip, arm backswing -> overhead launch extension, apex, airborne knee tuck, and cushioned landing recovery.
 6. `criterion_06_natural_acceleration_turns_and_braking` — Verifies smooth start acceleration, `>= 5°` inward turn banking + `>= 10°` head lead on 90° sprint turns, and upright braking settle.
 7. `criterion_07_alive_idle_stability_and_foot_grounding` — Verifies sub-millimeter idle stability with subtle breathing and flush floor contact.
-8. `criterion_08_authentic_environment_contacts` — Verifies wall hand-bracing without clipping and clean crate vault contact.
+8. `criterion_08_authentic_environment_contacts` — Verifies wall hand-bracing without clipping. (`criterion_08b_crate_vault`, clean crate vault contact, is skipped while the speed vault is paused.)
 9. `criterion_09_smooth_subconscious_to_conscious_transitions` — Verifies smooth slew-limited blending when abruptly pressing/releasing conscious limb controls.
 10. `criterion_10_continuous_full_body_trick_flow` — Verifies end-to-end Corkscrew and Cart-Full flow, clearances, and clean upright recovery.
 
@@ -45,7 +45,7 @@ the [motion guard](MOTION_GUARD.md): `cargo motion-guard`.
 4. `test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button` — Off-axis Cart-Fulls + verification that single-button pressing cannot trigger tricks.
 5. `test_goal3_warehouse_wall_containment_and_bracing` — Containment and hand-bracing against all 4 perimeter warehouse walls.
 6. `test_goal3_elevated_obstacles_jump_stand_run_and_drop` — Jumping onto, standing steadily on, and dropping cleanly off the 0.70 m plinth and 1.50 m shipping container.
-7. `test_goal3_obstacle_hand_vault_and_airborne_wall_kick` — Vaulting the teal crate and airborne wall-kick rebounds.
+7. `test_goal3_airborne_wall_kick` — Airborne wall-kick rebounds. (`test_goal3_obstacle_hand_vault`, vaulting the teal crate, is skipped while the speed vault is paused.)
 8. `test_goal2_and_3_mobile_single_thumb_cork_and_container_drop_trick` — Mobile 1-limb-at-a-time Corkscrew timing and container-drop Corkscrew.
 9. `test_biomechanical_realism_corkscrew_and_cartfull` — Strict quantitative audit of head clearance (`>= 0.36 m`), apex height (`1.75..2.45 m`), takeoff smoothness, tight wrap hand distance (`<= 0.40 m`), pinched feet (`<= 0.42 m`), and athletic landing height (`>= 0.68 m`).
 
@@ -84,14 +84,14 @@ the [motion guard](MOTION_GUARD.md): `cargo motion-guard`.
 
 ### `tests/pilot_launch_criteria_tests.rs` (5 tests)
 1. `pilot_p8_kicker_ramp_climb_and_big_air_launch` — Running up the 18.5° kicker ramp and launching into a high-altitude flip.
-2. `pilot_p8_steel_rail_speed_vault_and_container_step_climb` — Vaulting the 0.96 m steel rail and climbing the 0.72 m step block onto the 1.50 m shipping container.
+2. `pilot_p8_container_step_climb` — Climbing the 0.72 m step block onto the 1.50 m shipping container. (`pilot_p8_steel_rail_speed_vault`, vaulting the 0.96 m steel rail, is skipped while the speed vault is paused.)
 3. `pilot_p12_expanded_pure_physics_trick_repertoire` — Verifies Backflip, Frontflip, Sideflip, Butterfly Twist, and Wall-Kick Flip recognition.
 4. `pilot_p11_and_p13_organic_xp_progression_combo_chain_and_style_grading` — Chaining Corkscrew -> Cart-Full within 4 s for x2 combo, S-Rank grading, XP gain, and deeper slow-mo.
 5. `pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault` — Full-speed Parkour Safety Roll and side-sweep Speed Vault traversal.
 
 ### `tests/motion_naturalness_audit.rs` (4 tests)
 1. `natural_01_sprint_gait_phase_knee_fold_arm_swing_and_smoothness` — 60 Hz audit of sprint knee-fold phase (swing recovery vs. stance), hip/arm arc, and Log Dimensionless Jerk (LDJ) smoothness.
-2. `natural_02_speed_vault_full_speed_upright_sweep_no_faceplant` — Verifies 1.0x full-speed Speed Vault with upright sideways leg sweep and smooth LDJ.
+2. `natural_02_speed_vault_full_speed_upright_sweep_no_faceplant` — Verifies 1.0x full-speed Speed Vault with upright sideways leg sweep and smooth LDJ. (Skipped while the speed vault is paused.)
 3. `natural_03_parkour_safety_roll_full_speed_compact_360_clean_exit` — Verifies 1.0x full-speed compact 360° diagonal shoulder roll cleanly springing back into sprint.
 4. `natural_04_corkscrew_and_cartfull_silhouette_and_landing_quality` — Audits full-body silhouettes, V-split handstand, wrap tightness, and non-over-rotated landings.
 

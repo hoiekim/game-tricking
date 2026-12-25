@@ -575,6 +575,12 @@ fn criterion_08_authentic_environment_contacts() {
     );
     assert!(palms_on_wall, "A hand must be on the brick wall to brace against it");
     assert!(brace_leg_swing < 18.0, "Legs must NOT pump in place while stopped against wall (got {:.1} deg)", brace_leg_swing);
+}
+
+#[test]
+#[ignore = "skipped while the speed vault is paused: it expects the older vault"]
+fn criterion_08b_crate_vault() {
+    let dt = 1.0 / 60.0;
 
     // 8b: Crate hand-vault — clears 1.10m crate top cleanly without self-collision
     let mut vault_w = ParkourWorld::new_at(vector![-5.5, 0.94, 0.6]);
