@@ -116,6 +116,11 @@ const STUNNED: f32 = 0.5;
 const WARY_STICK: f32 = 0.25;
 /// How much flesh and bent arms throw back of a hard hit.
 const BOUNCE: f32 = 0.8;
+/// Nobody who runs into something at this speed (m/s) or faster stays up, if it is at least this
+/// high (m) and faces them within this angle (cosine).
+const THROWN_FROM: f32 = 4.0;
+const THROWN_BY: f32 = 0.80;
+const THROWN_WITHIN: f32 = 0.86;
 
 /// A hit against something upright.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -193,6 +198,8 @@ pub struct Collisions {
     time: f32,
     since_touch: f32,
     reacted: bool,
+    /// The hit throws the body back off its feet.
+    pub(crate) thrown: bool,
 }
 
 impl Collisions {
@@ -251,6 +258,7 @@ impl Default for Collisions {
             time: 0.0,
             since_touch: 0.0,
             reacted: false,
+            thrown: false,
         }
     }
 }
@@ -718,6 +726,15 @@ impl ParkourWorld {
         }
         c.let_go = c.let_go.max(((hit.speed - LETS_GO_FROM) / LETS_GO_OVER).clamp(0.0, 1.0));
         let hit = *hit;
+        if self.throws_back() {
+            let c = &mut self.collisions;
+            (c.reacted, c.thrown, c.wary) = (true, true, true);
+            c.hit = Some(Hit { low: false, ..hit });
+            (c.stunned, c.since_knock, c.knocked) = (STUNNED, 0.0, flat(vel));
+            self.thrown_off_the_feet();
+            return;
+        }
+        let c = &mut self.collisions;
         let time = c.time;
         let trips = hit.low && hit.height < SHIN_HEIGHT && hit.speed > LETS_GO_FROM;
         // Who trips over something knows at once and throws the hands forward.
@@ -737,6 +754,21 @@ impl ParkourWorld {
         }
     }
 
+    /// Hard into something that is hip high or taller, face on: that throws anybody back.
+    fn throws_back(&self) -> bool {
+        let before = flat(self.collisions.before);
+        let speed = before.norm();
+        if speed < THROWN_FROM {
+            return false;
+        }
+        // An arm may meet the side of a barrel first: what counts is what is ahead of the body.
+        let [x, z] = self.collisions.at;
+        let ray = Ray::new(point![x, self.fall.floor + THROWN_BY, z], before / speed);
+        self.query_pipeline
+            .cast_ray_and_get_normal(&self.rigid_body_set, &self.collider_set, &ray, 1.2, true, Self::env_query_filter())
+            .is_some_and(|(_, ahead)| -flat(ahead.normal).dot(&before) > THROWN_WITHIN * speed)
+    }
+
     fn lose_balance(&mut self, trips: bool, vel: V) {
         let c = &mut self.collisions;
         c.stunned = STUNNED;
@@ -744,6 +776,7 @@ impl ParkourWorld {
         c.knocked = flat(vel);
         // Something low is tripped over, not walked into again.
         c.wary = !trips;
+        c.thrown = false;
         self.react_to_knock(true);
     }
 

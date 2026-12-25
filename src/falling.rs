@@ -423,7 +423,8 @@ impl ParkourWorld {
             FallPhase::Bracing => {
                 self.fall.impact_speed = self.fall.impact_speed.max(-com_vel.y);
                 let feet = self.foot_floor_contacts();
-                if self.floor_contact_except_shins()
+                let thrown = self.collisions.thrown;
+                if (if thrown { self.thrown_to_the_floor() } else { self.floor_contact_except_shins() })
                     || (self.fall.toppling && self.fall.time > TOPPLE_TIME)
                     // Caught on the hands over what it tripped on, it slumps.
                     || (self.collisions.tripped() && self.fall.time > 0.25 && com_vel.norm() < 0.25)
@@ -667,6 +668,13 @@ impl ParkourWorld {
         landing
     }
 
+    /// A hard hit has just begun that nobody stays up from.
+    pub(crate) fn thrown_off_the_feet(&mut self) {
+        self.fall.reaction = Reaction::Reach;
+        self.fall.impact_speed = 0.0;
+        self.leave_the_feet(Landing::Lost);
+    }
+
     /// Carries on from a landing on the feet that isn't simply stable. A shaky one is fought for.
     /// In a lost one nothing holds the body up: it goes over, reaching for the ground.
     fn leave_the_feet(&mut self, landing: Landing) {
@@ -687,9 +695,19 @@ impl ParkourWorld {
         self.set_limp_contacts(true);
         // The floor has no bounce of its own, and contacts use the average of both.
         self.set_body_surface(0.80, 0.75);
+        if self.collisions.thrown {
+            // Feet that end up under the body slide out from there, and the hips settle on the floor.
+            for part in [BodyPart::LeftShin, BodyPart::RightShin] {
+                if let Some(c) = self.collider_set.get_mut(self.rig.colliders[part as usize]) {
+                    c.set_friction(0.1);
+                    c.set_friction_combine_rule(CoefficientCombineRule::Min);
+                }
+            }
+        }
     }
 
     fn start_getting_up(&mut self) {
+        self.collisions.thrown = false;
         self.start_get_up();
         self.begin_fall_phase(FallPhase::GettingUp);
         self.set_limp_contacts(false);
@@ -697,6 +715,7 @@ impl ParkourWorld {
     }
 
     pub(crate) fn end_fall(&mut self) {
+        self.collisions.thrown = false;
         self.set_body_surface(0.0, 1.1);
         self.fall = FallState::default();
         self.prev_pose = None;
@@ -780,7 +799,43 @@ impl ParkourWorld {
         }
     }
 
+    /// Thrown back by something hard, the body goes over backwards with the knees giving way and the
+    /// hands reaching for the floor behind it. Nothing pushes it: legs and arms, tensed for the blow,
+    /// spring back from what they hit.
+    fn apply_thrown(&mut self) {
+        // The leg that was in front stays a little in front.
+        let split = 0.10 * (self.fall.start_pose.hip[0][0] - self.fall.start_pose.hip[1][0]).signum();
+        let pose = JointPose {
+            spine: [0.0; 3],
+            hip: [[split, 0.0, -0.15], [-split, 0.0, 0.15]],
+            knee: [-1.73; 2],
+            ..self.reaching_pose()
+        };
+        self.drive_joints(
+            &pose,
+            &Tone { trunk: [20.0, 115.0], neck: STIFF_NECK, arms: [510.0, 60.0], legs: [900.0, 60.0] },
+        );
+        // Calf against thigh stops a knee softly, well before the joint does.
+        let a = self.measure_joint_angles();
+        for (jh, knee) in [(self.rig.joints.l_knee, a.l_knee_x), (self.rig.joints.r_knee, a.r_knee_x)] {
+            if knee < -2.0 {
+                if let Some(j) = self.impulse_joint_set.get_mut(jh) {
+                    j.data.set_motor(JointAxis::AngX, -2.0, 0.0, 6000.0, 120.0);
+                }
+            }
+        }
+    }
+
+    /// The trunk or the head has reached the floor (not just the thing that was hit).
+    fn thrown_to_the_floor(&self) -> bool {
+        let low = |p: &BodyPart| self.rigid_body_set[self.part_handle(*p)].translation().y < self.fall.floor + 0.45;
+        [BodyPart::Pelvis, BodyPart::Torso, BodyPart::Head].iter().any(|p| low(p) && self.part_on_floor(*p))
+    }
+
     fn apply_bracing(&mut self) {
+        if self.collisions.thrown {
+            return self.apply_thrown();
+        }
         // Hands that land first slide along with the body instead of staying behind it.
         if self.collisions.tripped() {
             for part in [BodyPart::LeftForearm, BodyPart::RightForearm] {

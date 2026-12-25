@@ -89,22 +89,69 @@ fn a_jog_into_something_tall_bumps_back_and_is_caught() {
     }
 }
 
+/// The start of a case with the trunk pushed by a few mm/s.
+fn nudged(case: &ObstacleCase, nudge: f32) -> ParkourWorld {
+    let mut w = case.start();
+    let torso = w.part_handle(BodyPart::Torso);
+    let v = *w.rigid_body_set[torso].linvel() + Vector::new(0.6, 0.2, 1.0) * 0.001 * nudge;
+    w.rigid_body_set[torso].set_linvel(v, true);
+    w
+}
+
 #[test]
-fn a_sprint_hits_hard() {
-    let mut falls = 0;
-    for course in SOLID.into_iter().chain(["barrel"]) {
-        let o = run(&format!("{course}-sprint"));
-        assert!(o.speed > 5.0, "{course}: comes in at a sprint");
-        assert!(o.stumbled || o.fell, "{course}: nobody stays steady at that speed");
-        assert!(o.end_speed < 1.4, "{course}: that is the end of the run");
-        falls += o.fell as usize;
+fn a_sprint_into_something_tall_bounces_back_and_falls_every_time() {
+    for course in SOLID.into_iter().chain(["barrel", "wall_slant"]) {
+        let case = ObstacleCase::find(&format!("{course}-sprint")).unwrap();
+        let n = Vector::new(case.course.normal[0], 0.0, case.course.normal[1]);
+        for (nudge, hz) in (-5..=5).flat_map(|i| [(i as f32, 60.0), (i as f32, 120.0)]) {
+            let mut w = nudged(&case, nudge);
+            let (mut hit, mut fell, mut back) = (None, None, 0.0_f32);
+            for f in 0..(2.6 * hz) as usize {
+                let t = w.step(1.0 / hz, case.input());
+                assert!(t.fall_phase != FallPhase::Recovering, "{course}, nudged by {nudge}: tries to stay up");
+                if w.collisions.hit.is_some() {
+                    hit.get_or_insert(f as f32 / hz);
+                    back = back.max(w.compute_com_state().1.dot(&n));
+                }
+                if t.fall_phase == FallPhase::Limp {
+                    fell.get_or_insert(f as f32 / hz);
+                }
+            }
+            let (hit, fell) = (hit.expect("runs into it"), fell.unwrap_or(9.0));
+            assert!((0.5..3.0).contains(&back), "{course}, nudged by {nudge}: bounces back at {back:.1} m/s");
+            assert!(fell - hit < 1.3, "{course}, nudged by {nudge}: down after {:.1} s", fell - hit);
+            let away = |p: BodyPart| w.rigid_body_set[w.part_handle(p)].translation().dot(&n);
+            let over = away(BodyPart::Head) - away(BodyPart::Pelvis);
+            assert!(over > 0.0, "{course}, nudged by {nudge}: goes over backwards, the head is {over:.2} m behind the hips");
+        }
     }
-    assert!((1..SOLID.len() + 1).contains(&falls), "some of them end on the floor and some don't: {falls}");
+}
+
+#[test]
+fn a_sprint_throws_back_from_any_stride_and_a_little_off_straight() {
+    for course in SOLID.into_iter().filter(|c| *c != "rail").chain(["barrel"]) {
+        let c = ObstacleCase::find(&format!("{course}-sprint")).unwrap().course;
+        for (i, off) in (0..8).flat_map(|i| [-12.0_f32, 0.0, 12.0].map(|off| (i, off))) {
+            let (sin, cos) = off.to_radians().sin_cos();
+            let d = [c.dir[0] * cos - c.dir[1] * sin, c.dir[0] * sin + c.dir[1] * cos];
+            let (stick, back) = (if i % 2 == 0 { 1.0 } else { 0.72 }, 4.0 + 0.23 * i as f32);
+            let input = LimbInput { move_dir: [d[0] * stick, -d[1] * stick], ..Default::default() };
+            let mut w = ParkourWorld::with_running_start([c.at[0] - d[0] * back, c.at[1] - d[1] * back], input, 2.5);
+            let what = format!("{course}, {off} degrees off, stick {stick}, from {back:.2} m");
+            let mut fell = false;
+            for _ in 0..200 {
+                fell |= w.step(1.0 / 60.0, input).fall_phase == FallPhase::Limp;
+                assert!(w.compute_com_state().1.norm() < 7.0, "{what}: something hurls the body away");
+                assert!(w.fall.phase != FallPhase::Recovering, "{what}: tries to stay up");
+            }
+            assert!(fell, "{what}: must fall");
+        }
+    }
 }
 
 #[test]
 fn low_things_trip() {
-    for name in ["pallet-jog", "ramp_side-jog", "pallets-jog", "plinth-jog", "ramp_side-sprint", "pallets-sprint", "plinth-sprint"] {
+    for name in ["ramp_side-jog", "pallets-jog", "plinth-jog", "ramp_side-sprint", "pallets-sprint", "plinth-sprint"] {
         let o = run(name);
         assert!(o.fell, "{name}: a leg caught at a run ends in a fall");
         // Onto the plinth it goes with the chest, and the hips stay at its edge.
@@ -114,11 +161,12 @@ fn low_things_trip() {
 }
 
 #[test]
-fn a_walker_lifts_the_feet_over_low_things() {
-    // The foot is somewhere else in its stride from every distance.
-    for name in ["pallet", "ramp_side", "pallets"] {
+fn a_walk_or_a_jog_lifts_the_feet_over_low_things() {
+    // The foot is somewhere else in its stride from every distance. A jog goes over one pallet too.
+    const WALKS: [f32; 3] = [0.2, 0.25, 0.3];
+    for (name, sticks) in [("pallet", WALKS), ("ramp_side", WALKS), ("pallets", WALKS), ("pallet", [0.35, 0.4, 0.5])] {
         let c = COURSES.iter().find(|c| c.name == name).unwrap();
-        for (stick, i) in [0.2, 0.25, 0.3].into_iter().flat_map(|s| (0..8).map(move |i| (s, i))) {
+        for (stick, i) in sticks.into_iter().flat_map(|s| (0..8).map(move |i| (s, i))) {
             let input = LimbInput { move_dir: [c.dir[0] * stick, -c.dir[1] * stick], ..Default::default() };
             let back = 1.2 + 0.09 * i as f32;
             let from = [c.at[0] - c.dir[0] * back, c.at[1] - c.dir[1] * back];
@@ -141,7 +189,7 @@ fn a_walker_lifts_the_feet_over_low_things() {
 
 #[test]
 fn whoever_trips_reaches_ahead_until_the_chest_lands() {
-    for name in ["pallet-jog", "ramp_side-jog", "ramp_side-sprint", "pallets-jog", "pallets-sprint"] {
+    for name in ["ramp_side-jog", "ramp_side-sprint", "pallets-jog", "pallets-sprint"] {
         let case = ObstacleCase::find(name).unwrap();
         let mut w = case.start();
         while !matches!(w.step(DT, case.input()).fall_phase, FallPhase::Limp) {}
@@ -158,7 +206,7 @@ fn whoever_trips_reaches_ahead_until_the_chest_lands() {
 
 #[test]
 fn a_trip_tips_the_body_over_and_speeds_nothing_up() {
-    for name in ["pallet-jog", "ramp_side-jog", "pallet-sprint", "ramp_side-sprint", "pallets-jog"] {
+    for name in ["ramp_side-jog", "pallet-sprint", "ramp_side-sprint", "pallets-jog"] {
         let case = ObstacleCase::find(name).unwrap();
         let mut w = case.start();
         let body = |w: &ParkourWorld| {

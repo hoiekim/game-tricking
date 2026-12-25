@@ -245,7 +245,8 @@ fn coming_down_from_a_container_stays_on_the_feet() {
             let mut off = false;
             for f in 0..240 {
                 off |= w.compute_telemetry().ground_y < 0.5;
-                let go = f < 200 && (held || !off);
+                // Stops short of the column across the yard.
+                let go = f < 170 && (held || !off);
                 let t = w.step(DT, LimbInput { move_dir: [if go { -stick } else { 0.0 }, 0.0], ..Default::default() });
                 assert!(!t.fall_phase.is_down(), "stick {stick}, held {held}: {:?} at frame {f}", t.fall_phase);
             }
