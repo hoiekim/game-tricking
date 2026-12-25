@@ -600,10 +600,15 @@ impl ParkourWorld {
                 let thrown = self.collisions.thrown;
                 if self.off_the_wall(com_vel) {
                     // Off the wall again it stumbles back, and nothing slows it down.
+                    let stumbles = self.throw().is_some_and(|t| t.stumbles_for > 0.0);
                     self.collisions.staggers(com_vel);
                     self.set_bounce(0.0);
-                    self.begin_fall_phase(FallPhase::Recovering);
-                    self.begin_recovery();
+                    if stumbles {
+                        self.begin_fall_phase(FallPhase::Recovering);
+                        self.begin_recovery();
+                    } else {
+                        self.leave_the_feet(Landing::Lost);
+                    }
                     return LimbInput::default();
                 }
                 if (if thrown { self.thrown_to_the_floor() } else { self.floor_contact_except_shins() })
