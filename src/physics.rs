@@ -426,6 +426,10 @@ pub struct ParkourWorld {
     pub run_edits: crate::motion_edits::RunEdits,
     /// The jump, trick or other single move under way, for the edits.
     pub move_clock: crate::move_edits::MoveClock,
+    /// The body goes down sideways onto its hands for a cartwheel.
+    cartwheeling: bool,
+    /// Seconds left in which the visible feet of a trick are held to the floor they are close to.
+    pub(crate) sole_hold: f32,
     /// Running support / propulsion / friction knobs (issue #1).
     pub locomotion_tuning: LocomotionTuning,
     /// Seconds of uninterrupted plain grounded running (no jumps, tricks, landings). The mocap
@@ -451,8 +455,10 @@ pub struct ParkourWorld {
     /// Floor under the last planned step, from the hips (m).
     foot_lock_floor: f32,
     /// Height of the floor in the last step (m), and whether the body has left an edge since it stood.
-    foot_lock_ground: f32,
+    pub(crate) foot_lock_ground: f32,
     stepped_off: bool,
+    /// A step up or down that a walker sees and takes (`crate::steps`).
+    pub(crate) steps: [Option<ColliderHandle>; 2],
     /// Horizontal speed held over about a stride (m/s). Choosing between the mocap and the
     /// procedural gait by it (rather than by the speed of the moment, which rises and falls
     /// within every step) keeps the blend from flickering step to step.
@@ -611,6 +617,8 @@ impl ParkourWorld {
             run_bounce_time: 0.0,
             run_edits: crate::motion_edits::RunEdits::shipped().clone(),
             move_clock: Default::default(),
+            cartwheeling: false,
+            sole_hold: 0.0,
             foot_lock: crate::foot_lock::FootLockSolver::default(),
             foot_lock_enabled: true,
             posture_authority: crate::posture::PostureAuthority::default(),
@@ -619,6 +627,7 @@ impl ParkourWorld {
             foot_lock_floor: -0.94,
             foot_lock_ground: 0.0,
             stepped_off: false,
+            steps: [None; 2],
             gait_speed: 0.0,
             fall: crate::falling::FallState::default(),
             recovery: crate::balance::Recovery::default(),
@@ -824,6 +833,7 @@ impl ParkourWorld {
                 .friction(1.1)
                 .restitution(0.0)
                 .collision_groups(char_groups)
+                .active_hooks(ActiveHooks::FILTER_CONTACT_PAIRS)
                 .build();
             let ch = colliders.insert_with_parent(col, h, bodies);
             (h, ch)
@@ -1175,6 +1185,7 @@ impl ParkourWorld {
         let steps = ((clamped_dt / sub_dt).round() as usize).max(1);
         let actual_dt = clamped_dt / steps as f32;
         self.integration_parameters.dt = actual_dt;
+        self.mind_steps(&input);
         self.meet_obstacle(clamped_dt, &input);
 
         for _ in 0..steps {
@@ -1206,6 +1217,7 @@ impl ParkourWorld {
                 self.apply_fall_controls(actual_dt, &held);
             }
 
+            let hooks = self.step_hooks();
             self.physics_pipeline.step(
                 &self.gravity,
                 &self.integration_parameters,
@@ -1218,7 +1230,7 @@ impl ParkourWorld {
                 &mut self.multibody_joint_set,
                 &mut self.ccd_solver,
                 Some(&mut self.query_pipeline),
-                &(),
+                &hooks,
                 &(),
             );
             // Strictly enforce human anatomical joint ranges of motion top-down across all 10 joints
@@ -1245,6 +1257,12 @@ impl ParkourWorld {
             self.prev_tucked = input.arm_tuck;
         }
 
+        self.cartwheeling = self.is_doing(&[Move::CartFull]);
+        if self.is_doing(&SOLES_HELD) {
+            self.sole_hold = SOLE_HOLD_TIME;
+        } else {
+            self.sole_hold = (self.sole_hold - clamped_dt).max(0.0);
+        }
         self.update_foot_lock(clamped_dt, prev_gait_phase);
         self.place_hands(clamped_dt, &input);
         self.familiar_motion_cap = 1.0;
@@ -2182,21 +2200,22 @@ impl ParkourWorld {
             }
 
             if push_triggered && has_hand_kick_intent && self.hand_push_cooldown <= 0.0 {
-                // Human-scale vertical launch peaking cleanly at ~2.05-2.20m, carrying smooth cartwheel-exit
-                // momentum into a rising diagonal 360+ Full twist and landing dead upright!
+                // Human-scale vertical launch peaking cleanly at ~2.05-2.20m, carrying cartwheel-exit
+                // momentum into a rising full twist. The cartwheel's rotation, the twist and the
+                // backward turn are matched so that the body comes round to its feet.
                 let speed_bonus = (telem.speed_horiz * 0.08).min(0.32);
                 let launch_vy = (4.70 + speed_bonus) * self.push_effort();
                 let fwd_launch = 2.9 + speed_bonus * 0.4;
-                let twist_cmd = if input.head_turn.abs() > 0.1 {
-                    -input.head_turn * 6.8
+                let (twist_cmd, back, over) = if input.head_turn.abs() > 0.1 {
+                    (-input.head_turn * 6.5, 1.4, 4.35)
                 } else if self.momentum.head_twist_dir.abs() > 0.15 {
-                    -self.momentum.head_twist_dir * 6.2
+                    (-self.momentum.head_twist_dir * 6.2, 1.9, 4.2)
                 } else {
-                    roll_sign * 5.2
+                    (roll_sign * 5.2, 1.9, 4.2)
                 };
-                let launch_angvel = heading_right * 1.9
+                let launch_angvel = heading_right * back
                     + Vector::y() * twist_cmd
-                    + (-heading_fwd) * (roll_sign * 4.1);
+                    + (-heading_fwd) * (roll_sign * over);
                 let side_v = pelvis_linvel.dot(&heading_right) * 0.35;
                 let target_v =
                     heading_fwd * fwd_launch + heading_right * side_v + Vector::y() * launch_vy;
@@ -3113,8 +3132,11 @@ impl ParkourWorld {
         let settled = (self.steady_run_time > 0.15 || self.fall.is_running_on() && !self.fall.vaulted)
             && self.run_blend > 0.15
             && telem.feet_grounded
-            && self.collisions.physical <= 0.0;
+            && self.collisions.physical <= 0.0
+            && !self.cartwheeling;
+        // (A cartwheel ends it too: the hands go down and the legs over.)
         let interrupted = self.takeoff_drive.remaining > 0.0
+            || self.cartwheeling
             || self.push.phase != crate::push_off::PushPhase::Idle
             || self.push.launched
             || self.parkour_roll_timer > 0.0
@@ -3160,7 +3182,7 @@ impl ParkourWorld {
             .rem_euclid(1.0),
             cycle_rate,
             velocity: [telem.pelvis_vel[0], 0.0, telem.pelvis_vel[2]],
-            ground_y: if at_obstacle { self.collisions.shown_floor(ground_y, dt) } else { ground_y },
+            ground_y: if at_obstacle && !self.is_stepping() { self.collisions.shown_floor(ground_y, dt) } else { ground_y },
             forward: [-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()],
             bank: self.visible_bank,
         };
@@ -3195,7 +3217,11 @@ impl ParkourWorld {
             leg(1, BodyPart::RightThigh, BodyPart::RightShin),
         ];
         self.foot_lock.edit = self.run_edits.at_speed(self.gait_speed);
-        self.foot_lock.update(dt, body, legs);
+        let mut planner = self.foot_lock;
+        let from = telem.pelvis_pos[1] - 0.25;
+        let floor = |[x, z]: [f32; 2]| self.sample_surface_y(x, from, z, 6.0);
+        planner.update_over(dt, body, legs, if self.is_stepping() { Some(&floor) } else { None });
+        self.foot_lock = planner;
     }
 
     /// How much the mocap reference drives the gait at this horizontal speed `[0, 1]`
@@ -3247,6 +3273,8 @@ impl ParkourWorld {
         let gy_lfoot = self.sample_surface_y(l_foot.x, cast_top, l_foot.z, 6.0);
         let gy_rfoot = self.sample_surface_y(r_foot.x, cast_top, r_foot.z, 6.0);
         let ground_y = gy_pelvis.max(gy_lfoot).max(gy_rfoot);
+        // Over a step the hips are carried by the visible feet.
+        let ground_y = self.foot_lock.hips_floor().filter(|_| self.is_stepping()).unwrap_or(ground_y);
 
         let gy_lhand = self.sample_surface_y(l_hand.x, l_hand.y + 0.35, l_hand.z, 2.0);
         let gy_rhand = self.sample_surface_y(r_hand.x, r_hand.y + 0.35, r_hand.z, 2.0);
@@ -3267,7 +3295,8 @@ impl ParkourWorld {
             && (has_floor_contact(BodyPart::LeftShin)
                 || has_floor_contact(BodyPart::RightShin)
                 || (l_foot.y - gy_lfoot) <= 0.22
-                || (r_foot.y - gy_rfoot) <= 0.22);
+                || (r_foot.y - gy_rfoot) <= 0.22
+                || self.stands_on_a_step());
 
         // Only count horizontal supporting surfaces for hands_grounded (not vertical brick wall brushes!)
         let hands_grounded = has_floor_contact(BodyPart::LeftForearm)
@@ -3431,6 +3460,12 @@ pub fn jog_cadence(v: f32) -> f32 {
 
 /// How far before mid-stance the leading foot of a landing at a run is (rad of the gait cycle).
 const LANDED_STRIDE: f32 = 0.8;
+
+/// Tricks whose visible feet stand flat on the floor they push off from and land on
+/// (`ParkourWorld::sole_flatness`), and for how long after the trick (s).
+const SOLES_HELD: [Move; 5] =
+    [Move::CartFull, Move::FrontFlip, Move::BackFlip, Move::SideFlip, Move::ButterflyTwist];
+const SOLE_HOLD_TIME: f32 = 1.2;
 
 /// Most a shoulder's forward/back target may lead the arm's actual angle (rad).
 pub const SHOULDER_LEAD: f32 = 1.4;

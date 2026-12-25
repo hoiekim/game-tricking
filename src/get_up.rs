@@ -519,8 +519,28 @@ impl ParkourWorld {
                 floor.min(self.sample_surface_y(p.x, floor + 0.4, p.z, 6.0) - SKIN_GIVE)
             });
             pose.keep_each_above(floor, limb_floors);
+        } else {
+            self.stand_on_the_soles(&mut pose);
         }
         pose
+    }
+
+    /// The simulated legs end in a rounded tip without a foot. Where a deep crouch needs more bend
+    /// than an ankle has, the heel of the visible foot comes up and the ball stays on the floor; and
+    /// legs that are placed by posture bend as far as the hips are still low after a landing.
+    fn stand_on_the_soles(&self, pose: &mut BonePose) {
+        let hold = self.sole_hold();
+        if hold <= 0.0 {
+            return;
+        }
+        for (root, mid, end) in LIMBS.into_iter().filter(|l| l.2 > 12) {
+            let joints = pose.joints();
+            let (low, at) = pose.lowest(&joints, &[end, end + 1]);
+            let floor = self.sample_surface_y(at.x, joints[root].y, at.z, 6.0) - SKIN_GIVE;
+            if low < floor {
+                pose.reach(root, mid, end, joints[mid], joints[end] + Vec3::Y * ((floor - low) * hold));
+            }
+        }
     }
 
     /// Chooses the recording for the way the body lies and starts it.

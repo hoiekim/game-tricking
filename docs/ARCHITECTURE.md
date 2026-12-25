@@ -24,6 +24,7 @@ game-tricking/
 │   ├── chase_camera.rs        # Camera swinging behind the character, heading a held control steers
 │   ├── camera_room.rs         # Camera kept out of walls and obstacles, with the character in view
 │   ├── collisions.rs          # Running into things: hands up, being hit, tripping
+│   ├── steps.rs               # Walking onto and off low steps
 │   ├── walls.rs               # Standing at a wall with the hands on it, or turning along it
 │   ├── obstacle_cases.rs      # Named, repeatable runs into every obstacle, for tests, report and film
 │   ├── inversion_camera.rs    # INV CAM: when the camera turns upside down with the body, and which way round

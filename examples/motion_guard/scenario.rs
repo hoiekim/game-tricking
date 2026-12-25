@@ -687,7 +687,7 @@ pub const SCENARIOS: &[Scenario] = &[
         focus: (0.4, 2.0),
     },
     Scenario {
-        id: "trip-pallet-walk",
+        id: "step-pallet-walk",
         place: Place::RunUp("pallet-walk"),
         throw: None,
         warm: 0.0,

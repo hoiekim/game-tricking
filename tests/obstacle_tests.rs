@@ -54,7 +54,10 @@ fn run(name: &str) -> Outcome {
         o.stumbled |= t.fall_phase == FallPhase::Recovering;
         o.fell |= matches!(t.fall_phase, FallPhase::Bracing | FallPhase::Limp);
         o.depth = o.depth.max(w.visible_depth_in_obstacles());
-        o.rise = o.rise.max(t.pelvis_pos[1] - start);
+        // (Falling over a barrel, the hips go up while the trunk goes down.)
+        if !o.fell {
+            o.rise = o.rise.max(t.pelvis_pos[1] - start);
+        }
         o.past = o.past.max(gone);
         (o.end_up, o.end_speed) = (t.torso_up_dot, t.speed_horiz);
     }
@@ -111,28 +114,51 @@ fn low_things_trip() {
 }
 
 #[test]
-fn most_walkers_get_over_a_pallet() {
+fn a_walker_lifts_the_feet_over_low_things() {
     // The foot is somewhere else in its stride from every distance.
-    let c = COURSES.iter().find(|c| c.name == "pallet").unwrap();
-    let input = LimbInput { move_dir: [c.dir[0] * 0.25, -c.dir[1] * 0.25], ..Default::default() };
-    let mut over = 0;
-    for i in 0..8 {
-        let back = 1.2 + 0.09 * i as f32;
-        let from = [c.at[0] - c.dir[0] * back, c.at[1] - c.dir[1] * back];
-        let mut w = ParkourWorld::with_running_start(from, input, 2.5);
-        let mut fell = false;
-        for _ in 0..(3.0 / DT) as usize {
-            fell |= matches!(w.step(DT, input).fall_phase, FallPhase::Bracing | FallPhase::Limp);
+    for name in ["pallet", "ramp_side", "pallets"] {
+        let c = COURSES.iter().find(|c| c.name == name).unwrap();
+        for (stick, i) in [0.2, 0.25, 0.3].into_iter().flat_map(|s| (0..8).map(move |i| (s, i))) {
+            let input = LimbInput { move_dir: [c.dir[0] * stick, -c.dir[1] * stick], ..Default::default() };
+            let back = 1.2 + 0.09 * i as f32;
+            let from = [c.at[0] - c.dir[0] * back, c.at[1] - c.dir[1] * back];
+            let mut w = ParkourWorld::with_running_start(from, input, 2.5);
+            let (mut stands_on_it, mut depth) = (false, 0.0_f32);
+            let mut past = -back;
+            while past < 1.3 {
+                let t = w.step(DT, input);
+                past += (t.pelvis_vel[0] * c.dir[0] + t.pelvis_vel[2] * c.dir[1]) * DT;
+                assert!(t.fall_phase == FallPhase::None, "{name}, stick {stick}, start {i}: {:?}", t.fall_phase);
+                stands_on_it |= w.foot_lock.solves.iter().flatten().any(|s| s.planted && s.contact[1] > 0.10);
+                depth = depth.max(w.visible_depth_in_obstacles());
+            }
+            assert!(w.collisions.hit.is_none(), "{name}, stick {stick}, start {i}: no leg catches on it");
+            assert!(stands_on_it, "{name}, stick {stick}, start {i}: a foot is put down on top of it");
+            assert!(depth < 0.10, "{name}, stick {stick}, start {i}: a visible foot is {depth:.2} m deep in it");
         }
-        over += !fell as usize;
     }
-    println!("{over} of 8 walk on");
-    assert!(over >= 6, "only {over} of 8 walk on over one pallet");
+}
+
+#[test]
+fn whoever_trips_reaches_ahead_until_the_chest_lands() {
+    for name in ["pallet-jog", "ramp_side-jog", "ramp_side-sprint", "pallets-jog", "pallets-sprint"] {
+        let case = ObstacleCase::find(name).unwrap();
+        let mut w = case.start();
+        while !matches!(w.step(DT, case.input()).fall_phase, FallPhase::Limp) {}
+        let up = w.compute_telemetry().torso_up_dot;
+        assert!(up < 0.5, "{name}: the arms don't let go while the trunk is still up: {up:.2}");
+        let j = w.rendered_bones().joints();
+        for (hand, arm) in [(RigBone::LeftHand, RigBone::LeftUpperArm), (RigBone::RightHand, RigBone::RightUpperArm)] {
+            let to = j[hand as usize] - j[arm as usize];
+            let ahead = to.x * case.course.dir[0] + to.z * case.course.dir[1];
+            assert!(ahead > -0.15, "{name}: {hand:?} is {:.2} m behind the shoulder", -ahead);
+        }
+    }
 }
 
 #[test]
 fn a_trip_tips_the_body_over_and_speeds_nothing_up() {
-    for name in ["pallet-jog", "ramp_side-jog", "pallet-sprint", "ramp_side-sprint"] {
+    for name in ["pallet-jog", "ramp_side-jog", "pallet-sprint", "ramp_side-sprint", "pallets-jog"] {
         let case = ObstacleCase::find(name).unwrap();
         let mut w = case.start();
         let body = |w: &ParkourWorld| {
@@ -147,13 +173,13 @@ fn a_trip_tips_the_body_over_and_speeds_nothing_up() {
         let (mut came_in, mut fastest, mut snap) = (0.0_f32, 0.0_f32, 0.0_f32);
         let mut since = 0.0;
         while since < 0.7 {
-            w.step(DT, case.input());
+            let t = w.step(DT, case.input());
             if w.collisions.hit.is_none() {
                 came_in = came_in.max(body(&w));
                 continue;
             }
             since += DT;
-            if w.fall.phase == FallPhase::Limp {
+            if w.fall.phase == FallPhase::Limp || w.fall.phase == FallPhase::Bracing && t.hands_grounded {
                 break; // Whatever happens on the floor is another matter.
             }
             fastest = fastest.max(body(&w));
@@ -184,16 +210,13 @@ fn nobody_rises_from_the_floor_without_getting_up() {
 fn a_neck_never_bends_too_far() {
     for case in ObstacleCase::all() {
         let mut w = case.start();
-        let mut long = 0.0;
         for _ in 0..(3.0 / DT) as usize {
             w.step(DT, case.input());
             if w.fall.phase == FallPhase::Limp {
                 let (neck, lim) = (w.measure_joint_angles().neck, &w.joint_limits);
                 let past = |v: f32, l: [f32; 2]| (l[0] - v).max(v - l[1]).to_degrees();
                 let past = past(neck[0], lim.neck_x).max(past(neck[2], lim.neck_z));
-                // The blow of landing on the head bends it farther for a moment.
-                long = if past > 10.0 { long + DT } else { 0.0 };
-                assert!(past < 25.0 && long < 0.06, "{}: the neck is {past:.0} degrees past its limit", case.name());
+                assert!(past < 16.0, "{}: the neck is {past:.0} degrees past its limit", case.name());
             }
         }
     }
@@ -406,4 +429,49 @@ fn a_corner_stops_it_and_the_end_of_a_wall_lets_go() {
     let t = w.compute_telemetry();
     assert!(along, "follows the container's side");
     assert!(t.pelvis_pos[0] > 4.4 && t.pelvis_pos[2] < -6.0, "and turns round its end: {:?}", t.pelvis_pos);
+}
+
+/// A run from standing at `at`, with a tiny difference `nudge` in the speed of the trunk.
+fn from_standing(at: [f32; 3], nudge: f32) -> ParkourWorld {
+    let mut w = ParkourWorld::new_at(Vector::from(at));
+    let trunk = w.part_handle(BodyPart::Torso);
+    let v = *w.rigid_body_set[trunk].linvel() + Vector::new(0.6, 0.2, 1.0) * 0.001 * nudge;
+    w.rigid_body_set[trunk].set_linvel(v, true);
+    w
+}
+
+#[test]
+fn tiny_differences_never_slow_a_speed_vault_down() {
+    for nudge in -5..=5 {
+        let mut w = from_standing([-5.5, 0.94, 1.4], nudge as f32);
+        let (mut slowest, mut vaulted) = (f32::MAX, false);
+        for i in 0..132 {
+            let ready = w.compute_telemetry().obstacle_vault_ready && w.vault_cooldown <= 0.0;
+            let arm_raise = if ready { -1.0 } else { 0.0 };
+            let input = LimbInput { move_dir: [0.0, 1.0], arm_raise, push_off: ready, ..Default::default() };
+            let t = w.step(1.0 / 60.0, input);
+            vaulted |= t.just_vaulted;
+            if i > 26 {
+                slowest = slowest.min(t.speed_horiz);
+            }
+        }
+        assert!(vaulted && slowest > 1.65, "nudged by {nudge}: down to {slowest:.2} m/s");
+    }
+}
+
+#[test]
+fn landing_a_big_jump_in_front_of_a_wall_is_no_crash() {
+    for nudge in -5..=5 {
+        let mut w = from_standing([-5.6, 0.94, -6.8], nudge as f32);
+        let mut jumped = false;
+        for i in 0..220 {
+            let t = w.compute_telemetry();
+            let push_off = !jumped && t.on_ramp && t.ground_y > 0.60;
+            jumped |= push_off;
+            let stick = if i < 145 { 1.0 } else { 0.0 };
+            w.step(1.0 / 60.0, LimbInput { move_dir: [0.0, stick], push_off, ..Default::default() });
+        }
+        let t = w.compute_telemetry();
+        assert!(jumped && t.torso_up_dot > 0.97, "nudged by {nudge}: ends leaning, up {:.2}", t.torso_up_dot);
+    }
 }

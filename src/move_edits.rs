@@ -358,6 +358,11 @@ impl MoveClock {
 }
 
 impl ParkourWorld {
+    /// One of these moves is under way.
+    pub(crate) fn is_doing(&self, moves: &[Move]) -> bool {
+        self.move_clock.now.is_some_and(|m| !self.move_clock.over && moves.contains(&m.what))
+    }
+
     /// The share of the usual push the legs or hands give in the move under way.
     pub(crate) fn push_effort(&self) -> f32 {
         1.0 + 0.01 * self.move_clock.now.map_or(0.0, |m| self.run_edits.moves.effort(m.what, Effort::Push))

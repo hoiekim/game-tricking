@@ -279,9 +279,10 @@ pub const INVERSION_CASES: [InversionCase; 12] = [
         script: |t| DemoSequence::CartFull.sample_input(t),
     },
     InversionCase {
+        // Swings round level with the floor and never goes over its head.
         name: "b_twist",
         seconds: 2.0,
-        inversions: 1,
+        inversions: 0,
         thrown: None,
         script: |t| {
             let head = LimbInput { head_turn: -1.0, ..Default::default() };

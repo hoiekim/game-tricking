@@ -254,15 +254,15 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 
 ### trip-pallets-jog: Tripping over a stack of pallets
 - **Wanted:** A leg catches on the stack, the body goes over it with the hands thrown forward, and lies there.
-- **Look for:** Stepping up as if the stack weren't there, hands that stay back, a head that lands first.
+- **Look for:** Stepping up as if the stack weren't there, hands that stay back or let go early, a trunk that jerks upright, a head that lands first.
 - **Limits:** `fell = 1`, `into_obstacle <= 12`, `into_floor <= 8`
 - **Asked:** Dec 24, 2026, as above.
 
-### trip-pallet-walk: Catching a foot on a pallet
-- **Wanted:** At a walk one catch of the foot is a stumble: the character steps on over it and keeps walking.
-- **Look for:** A fall from next to nothing, or no reaction at all.
-- **Limits:** `fell = 0`, `end_speed >= 0.8`, `end_tilt <= 20`, `into_obstacle <= 12`
-- **Asked:** Dec 24, 2026, as above.
+### step-pallet-walk: Walking over a pallet
+- **Wanted:** The character lifts each foot onto the pallet, crosses it and steps down again, without breaking its walk.
+- **Look for:** A foot on the edge or through it, a stumble or a fall, a body that floats up instead of stepping.
+- **Limits:** `fell = 0`, `balance_time = 0`, `end_speed >= 0.8`, `end_tilt <= 20`, `into_obstacle <= 5`
+- **Asked:** Dec 24, 2026: tripping is for running into something, so a walk goes over it.
 
 ## Camera
 

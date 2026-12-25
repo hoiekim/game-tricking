@@ -72,6 +72,8 @@ const FALLING_SPEED: [f32; 2] = [1.0, 3.0];
 const NOTICE_BY_EXPERIENCE: [f32; 2] = [1.35, 0.68];
 /// A body toppling over its feet that hasn't reached the ground after this long lets go (s).
 const TOPPLE_TIME: f32 = 1.1;
+/// How far ahead the hands reach after a trip: where the body gets in this time (s).
+const REACHES_AHEAD: f32 = 0.45;
 /// A landing can still go wrong for this long after touchdown (s).
 const LANDING_WATCH: f32 = 0.5;
 /// Deepest squat of a landing at a run, as a share of a full one.
@@ -84,6 +86,10 @@ const VAULT_CARRIES: f32 = 0.45;
 const ROLL_CARRIES: f32 = 0.75;
 /// A landing that keeps going forward faster than this (m/s) runs on.
 pub(crate) const RUNNING: f32 = 2.5;
+/// Stiffness and damping of a neck tensed for a blow.
+const STIFF_NECK: [f32; 2] = [900.0, 150.0];
+/// How far short of its limit a neck stays before such a blow (rad).
+const NECK_SPARE: f32 = 0.35;
 /// Nobody stands leaning farther than this (rad), however they got there.
 const UPRIGHT_ON_FEET: f32 = 0.85;
 /// Instability at which a landing that began stable is given up.
@@ -237,7 +243,7 @@ impl JointPose {
         }
     }
 
-    fn lerp(&self, to: &Self, t: f32) -> Self {
+    pub(crate) fn lerp(&self, to: &Self, t: f32) -> Self {
         let m = |a: f32, b: f32| a + (b - a) * t;
         let m3 = |a: [f32; 3], b: [f32; 3]| [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2])];
         Self {
@@ -419,6 +425,8 @@ impl ParkourWorld {
                 let feet = self.foot_floor_contacts();
                 if self.floor_contact_except_shins()
                     || (self.fall.toppling && self.fall.time > TOPPLE_TIME)
+                    // Caught on the hands over what it tripped on, it slumps.
+                    || (self.collisions.tripped() && self.fall.time > 0.25 && com_vel.norm() < 0.25)
                 {
                     self.hit_the_ground();
                 } else if (feet[0] || feet[1]) && !self.fall.toppling {
@@ -555,17 +563,27 @@ impl ParkourWorld {
         })
     }
 
-    /// How flat a foot this far above the floor is held to it (0 to 1): coming down, and for a moment
-    /// after a landing. A run rolls its feet its own way.
+    /// How far the visible feet of a trick are held to the floor `[0, 1]`: as far as they don't run.
+    pub(crate) fn sole_hold(&self) -> f32 {
+        let run = self.foot_lock.run_moment().map_or(0.0, |m| m.weight);
+        (self.sole_hold / 0.3).min(1.0) * (1.0 - run)
+    }
+
+    /// How flat a foot this far above the floor is held to it (0 to 1): coming down, for a moment
+    /// after a landing, and in the crouch and the push of a trick, when the shin tips over the
+    /// foot. A run rolls its feet its own way.
     pub(crate) fn sole_flatness(&self, height: f32) -> f32 {
-        if self.fall.phase != FallPhase::None || self.foot_lock.run_moment().is_some() {
+        if self.fall.phase != FallPhase::None {
             return 0.0;
+        }
+        let trick = self.sole_hold();
+        if self.foot_lock.run_moment().is_some() {
+            return trick * smoothstep((0.35 - height) / 0.25);
         }
         let (_, vel) = self.compute_com_state();
         let coming_down = if self.fall.air_time > 0.2 { (-vel.y - 0.5).clamp(0.0, 1.0) } else { 0.0 };
         let landed = (self.fall.landing_watch / 0.15).min(1.0);
-        let near = ((0.35 - height) / 0.25).clamp(0.0, 1.0);
-        coming_down.max(landed) * near * near * (3.0 - 2.0 * near)
+        coming_down.max(landed).max(trick) * smoothstep((0.35 - height) / 0.25)
     }
 
     /// Nobody stops dead on landing at a run. With the stick let go, the legs take the speed out of
@@ -603,6 +621,9 @@ impl ParkourWorld {
         BodyPart::ALL
             .into_iter()
             .filter(|p| !matches!(p, BodyPart::LeftShin | BodyPart::RightShin))
+            // Whoever trips lands on knees and hands first, and the arms go on holding the chest off
+            // the floor.
+            .filter(|p| !self.collisions.tripped() || matches!(p, BodyPart::Torso | BodyPart::Head))
             .any(|p| self.part_on_floor(p))
     }
 
@@ -719,6 +740,7 @@ impl ParkourWorld {
             if let Some(col) = self.collider_set.get_mut(ch) {
                 col.set_restitution(restitution);
                 col.set_friction(friction);
+                col.set_friction_combine_rule(CoefficientCombineRule::Average);
             }
         }
     }
@@ -759,6 +781,15 @@ impl ParkourWorld {
     }
 
     fn apply_bracing(&mut self) {
+        // Hands that land first slide along with the body instead of staying behind it.
+        if self.collisions.tripped() {
+            for part in [BodyPart::LeftForearm, BodyPart::RightForearm] {
+                if let Some(c) = self.collider_set.get_mut(self.rig.colliders[part as usize]) {
+                    c.set_friction(0.1);
+                    c.set_friction_combine_rule(CoefficientCombineRule::Min);
+                }
+            }
+        }
         let t = self.fall.time;
         let react = match self.fall.reaction {
             // Fling everything open.
@@ -782,18 +813,21 @@ impl ParkourWorld {
     }
 
     /// Eyes on the ground, arms and legs thrown at it along the fall.
-    fn reaching_pose(&self) -> JointPose {
+    pub(crate) fn reaching_pose(&self) -> JointPose {
         let torso = &self.rigid_body_set[self.part_handle(BodyPart::Torso)];
         let rot = torso.position().rotation;
         let v = *torso.linvel();
         let down = (vector![v.x * 0.10, -1.0, v.z * 0.10]).normalize();
+        // After a trip the hands go farther ahead, where the chest is going to land.
+        let ahead = if self.collisions.tripped() { REACHES_AHEAD } else { 0.10 };
+        let hands = rot.inverse() * vector![v.x * ahead, -1.0, v.z * ahead].normalize();
         let local_down = rot.inverse() * down;
         let up = local_down.y; // > 0 when the head points down
         let chest_down = -local_down.z; // > 0 when falling on the front
 
         let arm = |side: f32| {
             // Hands land a bit wider than the shoulders.
-            let d = (local_down + vector![side * 0.30, 0.0, 0.0]).normalize();
+            let d = (hands + vector![side * 0.30, 0.0, 0.0]).normalize();
             let mut a = aim_arm(d);
             let lim = &self.joint_limits;
             let (lx, lz) = if side < 0.0 {
@@ -818,7 +852,11 @@ impl ParkourWorld {
         };
         let knee = -0.55 + 0.25 * feet_first - 0.75 * (-chest_down).max(0.0);
         // Eyes on the spot where the body will hit.
-        let (gaze, trunk_turn) = self.look_at_ground(local_down);
+        let (mut gaze, trunk_turn) = self.look_at_ground(local_down);
+        // Thrown headlong, it stops short of the neck's limit: the head is about to hit something.
+        if self.collisions.since_hit < 5.0 {
+            gaze[0] = gaze[0].clamp(lim.neck_x[0] + NECK_SPARE, lim.neck_x[1] - NECK_SPARE);
+        }
         JointPose {
             spine: [-0.10 - 0.25 * (-chest_down).max(0.0), trunk_turn, 0.0],
             neck: gaze,
@@ -913,7 +951,7 @@ impl ParkourWorld {
             if err.norm() > 1e-3 {
                 // Thrown headlong by an obstacle, the neck has to hold the weight of the whole body.
                 let hold =
-                    if child == BodyPart::Head && self.collisions.since_hit < 5.0 { [60000.0, 700.0] } else { [3000.0, 120.0] };
+                    if child == BodyPart::Head && self.collisions.since_hit < 5.0 { [200000.0, 1500.0] } else { [3000.0, 120.0] };
                 self.set_rotation_motor(joint, err, hold);
             }
         }
@@ -961,9 +999,13 @@ impl ParkourWorld {
         };
         let axes = [JointAxis::AngX, JointAxis::AngY, JointAxis::AngZ];
         let tense = self.collisions.tense();
+        // Whoever is thrown to the floor by an obstacle tenses the neck, or the first knock of the
+        // head would whip it past its limit.
+        let thrown = self.collisions.since_hit < 5.0 && matches!(self.fall.phase, FallPhase::Limp | FallPhase::Bracing);
+        let neck = if thrown { STIFF_NECK } else { tone.neck };
         let joints = [
             (self.rig.joints.spine, pose.spine, tone.trunk),
-            (self.rig.joints.neck, pose.neck, tone.neck),
+            (self.rig.joints.neck, pose.neck, neck),
             (self.rig.joints.l_hip, pose.hip[0], tone.legs),
             (self.rig.joints.r_hip, pose.hip[1], tone.legs),
         ];
