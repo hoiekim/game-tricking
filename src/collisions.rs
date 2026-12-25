@@ -59,6 +59,14 @@ const KNEES_GIVE: f32 = 0.18;
 /// The knees stay bent until this long after the hit, and straighten over this long before (s).
 const STAYS_LOW: f32 = 0.80;
 const RISES_OVER: f32 = 0.5;
+/// Thrown back between this slowly and this fast (m/s) right at the hit, the body stays low for
+/// this much longer (s) and rises this much sooner at the end (s). Once the first step is made (s),
+/// the knees also give this much more (m).
+const THROWN_BACK: [f32; 2] = [0.35, 0.6];
+const STAYS_LONGER: f32 = 0.4;
+const RISES_FASTER: f32 = 0.2;
+const FIRST_STEP: f32 = 0.4;
+const GIVES_MORE: f32 = 0.05;
 /// Still faster than this (m/s) after so long (s), the fight for balance is lost.
 const STAGGERS_FOR: f32 = 1.0;
 const STAGGERS_AT: f32 = 1.5;
@@ -804,6 +812,7 @@ impl ParkourWorld {
     /// Knocked back a while ago, upright and slow, nobody goes on stepping to and fro.
     pub(crate) fn stands_after_all(&self, time: f32, upright: bool, spin: f32, speed: f32) -> bool {
         self.collisions.stunned > 0.0 && upright && time > STEADY_AFTER && spin < 1.5 && speed < STEADY_AT
+            && (self.thrown_back() == 0.0 || self.collisions.since_knock > self.stays_low() - 0.1)
     }
 
     /// Steps that haven't slowed the body down by now won't: it goes over. Nor does anyone stay up who
@@ -820,6 +829,19 @@ impl ParkourWorld {
             && (held_fast || late > 0.0 && flat(vel).norm() > (STAGGERS_AT - STAGGERS_LESS * late).max(0.4) || struck())
     }
 
+    /// How hard the hit threw the body back, from 0 to 1.
+    fn thrown_back(&self) -> f32 {
+        if self.collisions.hit.is_none_or(|h| h.low) {
+            return 0.0;
+        }
+        ((self.collisions.knocked.norm() - THROWN_BACK[0]) / (THROWN_BACK[1] - THROWN_BACK[0])).clamp(0.0, 1.0)
+    }
+
+    /// How long after a bump the knees stay bent (s).
+    fn stays_low(&self) -> f32 {
+        STAYS_LOW + STAYS_LONGER * self.thrown_back()
+    }
+
     /// Way up for the trunk, and how much lower the hips go (m), while stepping back from a bump.
     /// Recorded people bend their knees and lean against the way they are thrown.
     pub(crate) fn leans_into_knock(&self, vel: V) -> (V, f32) {
@@ -829,8 +851,11 @@ impl ParkourWorld {
             return (Vector::y(), 0.0);
         }
         let much = ((speed - 0.05) / 0.95).clamp(0.0, 1.0) * (c.since_knock / 0.15).min(1.0);
-        let low = (c.since_knock / 0.08).min(1.0) * ((STAYS_LOW - c.since_knock) / RISES_OVER).clamp(0.0, 1.0);
-        ((Vector::y() - flat(vel) / speed * (LEANS_IN * much)).normalize(), KNEES_GIVE * much.max(low))
+        let hard = self.thrown_back();
+        let rises = (self.stays_low() - c.since_knock) / (RISES_OVER - RISES_FASTER * hard);
+        let low = (c.since_knock / 0.08).min(1.0) * rises.clamp(0.0, 1.0);
+        let give = KNEES_GIVE + GIVES_MORE * hard * ((c.since_knock - FIRST_STEP) / 0.15).clamp(0.0, 1.0);
+        ((Vector::y() - flat(vel) / speed * (LEANS_IN * much)).normalize(), give * much.max(low))
     }
 
     /// With a leg caught by something low, the floor holds the body up from behind and tips it over:
