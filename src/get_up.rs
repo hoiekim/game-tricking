@@ -519,6 +519,12 @@ impl ParkourWorld {
                 floor.min(self.sample_surface_y(p.x, floor + 0.4, p.z, 6.0) - SKIN_GIVE)
             });
             pose.keep_each_above(floor, limb_floors);
+            if self.fell_off_a_crate() {
+                // An arm right below its shoulder swings aside only a little each time.
+                for _ in 0..3 {
+                    pose.keep_each_above(floor, limb_floors);
+                }
+            }
         } else {
             self.stand_on_the_soles(&mut pose);
         }

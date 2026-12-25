@@ -159,21 +159,43 @@ fn a_sprint_into_something_tall_bounces_back_and_falls_every_time() {
 }
 
 #[test]
-fn a_sprint_into_the_crate_goes_straight_over_backwards_from_every_start() {
-    // Of 401 starts 34 had a knee deep in the floor once, and 11 ended on the side.
+fn a_sprint_into_the_crate_steps_back_and_lands_hips_first_from_every_start() {
+    // It used to sink to its knees or end on its side from some starts, and to land on its head.
     let case = ObstacleCase::find("crate-sprint").unwrap();
+    let away = |w: &ParkourWorld| {
+        let p = w.rigid_body_set[w.part_handle(BodyPart::Pelvis)].translation();
+        p.x * case.course.normal[0] + p.z * case.course.normal[1]
+    };
+    let (mut head_first, mut backs) = (0, vec![]);
     for i in -40..=40 {
         let nudge = 0.125 * i as f32;
         let mut w = nudged(&case, nudge);
-        let mut deepest = 0.0_f32;
-        for _ in 0..170 {
+        let (mut deepest, mut nearest, mut hips, mut head) = (0.0_f32, f32::MAX, None, None);
+        for frame in 0..180 {
             w.step(1.0 / 60.0, case.input());
-            deepest = deepest.max(-w.rendered_bones().lowest_skin());
+            let bones = w.rendered_bones();
+            deepest = deepest.max(-bones.lowest_skin());
+            if w.collisions.hit.is_some() {
+                nearest = nearest.min(away(&w));
+                let skin = bones.skin_heights();
+                if skin[0].min(skin[1]) < 0.035 {
+                    hips.get_or_insert(frame);
+                }
+                if skin[4] < 0.03 {
+                    head.get_or_insert(frame);
+                }
+            }
         }
         assert!(deepest < 0.078, "nudged by {nudge}: skin {:.1} cm below the floor", 100.0 * deepest);
         let chest = w.rigid_body_set[w.part_handle(BodyPart::Torso)].rotation() * -Vector::z();
         assert!(chest.y > 0.71, "nudged by {nudge}: it doesn't end on its back, the chest points {:.2} up", chest.y);
+        head_first += head.is_some_and(|h| hips.is_none_or(|l| h < l)) as usize;
+        backs.push(away(&w) - nearest);
     }
+    backs.sort_by(f32::total_cmp);
+    println!("head first {head_first}, back {:.2} to {:.2}, middle {:.2} m", backs[0], backs[80], backs[40]);
+    assert!(head_first <= 4, "the head lands before the hips from {head_first} of 81 starts");
+    assert!(backs[0] > 0.5 && backs[40] > 1.0, "comes back only {:.2} m, {:.2} m in the middle", backs[0], backs[40]);
 }
 
 #[test]

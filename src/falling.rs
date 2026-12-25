@@ -309,8 +309,23 @@ impl Works {
     }
 }
 
+/// How a body goes limp: how fast (s) trunk and arms let go, how far out the arms come to lie (rad),
+/// and what little stiffness and drag is left in them.
+#[derive(Clone, Copy)]
+struct Limp {
+    trunk_fades: f32,
+    arms_fade: f32,
+    arms_out: f32,
+    arms_hold: f32,
+    arms_drag: f32,
+}
+
+const LIMP: Limp = Limp { trunk_fades: 0.05, arms_fade: 0.10, arms_out: 0.45, arms_hold: 1.0, arms_drag: 1.0 };
+/// An arm that the body lands on would jerk without some drag in its joints.
+const LIMP_AND_THROWN: Limp = Limp { arms_drag: 20.0, ..LIMP };
+
 /// How something chest high throws the body back.
-struct Throw {
+pub(crate) struct Throw {
     /// While it is struck hips and knees give, ...
     struck: Works,
     /// ... the arms shove, this far up over their reach, with the elbows this far bent, ...
@@ -323,12 +338,24 @@ struct Throw {
     /// It is off again once it moves away this fast (m/s), or after this long (s).
     off_at: f32,
     off_by: f32,
-    /// How long it stumbles back then (s), if it does.
+    /// How long it stumbles back then (s), how far it leans against the throw, and how much faster than
+    /// it was thrown it tries to go. How much of their usual give the knees have, and the bend of the
+    /// back (rad).
     stumbles_for: f32,
+    pub(crate) leans_in: f32,
+    pub(crate) goes_with_it: f32,
+    pub(crate) gives: f32,
+    pub(crate) spine: f32,
     /// After that the knees give way and it goes down backwards, ...
     goes_down: Works,
-    /// ... with the arms reaching for the floor this hard.
+    /// ... with the chin on the chest (rad), or else looking for the floor behind, ...
+    chin: Option<f32>,
+    /// ... and the arms reaching for the floor, this much farther back (rad) and this hard.
+    hands_back: f32,
     reach: [f32; 2],
+    /// Muscles stop elbows and knees softly before they are quite straight: [bend, stiffness, damping].
+    soft_stops: Option<[[f32; 3]; 2]>,
+    limp: Limp,
     /// Friction of the feet once the body is down.
     feet_slide: f32,
 }
@@ -352,6 +379,10 @@ const BY_A_WALL: Throw = Throw {
     off_at: 0.38,
     off_by: 0.30,
     stumbles_for: 0.48,
+    leans_in: 0.22,
+    goes_with_it: 1.31,
+    gives: 1.0,
+    spine: -0.12,
     goes_down: Works {
         spine: 0.01,
         hip: 0.11,
@@ -362,43 +393,55 @@ const BY_A_WALL: Throw = Throw {
         trunk: [53.0, 100.0],
         legs: [1190.0, 120.0],
     },
+    chin: None,
+    hands_back: 0.0,
     reach: [150.0, 49.0],
+    soft_stops: None,
+    limp: LIMP_AND_THROWN,
     feet_slide: 0.14,
 };
 
-/// A crate stops the hips, and the shoulders go on over it. The arms and the hips bring the trunk up
-/// again and it goes straight over backwards. (Stumbling back first, it sank to its knees or turned
-/// over sideways from some starts.)
+/// A crate stops the hips, and the shoulders go on over it, so the arms and the hips first have to bring
+/// the trunk up again. The chin stays on the chest: a head that turns to look for the floor behind
+/// would roll the body onto its side.
 const BY_A_CRATE: Throw = Throw {
     struck: Works {
-        spine: -0.36,
-        hip: -0.26,
-        ahead: -0.02,
-        knee: 0.84,
-        front: 0.35,
-        sits: 0.69,
-        trunk: [173.0, 54.0],
-        legs: [3000.0, 59.0],
+        spine: -0.570,
+        hip: -0.265,
+        ahead: -0.024,
+        knee: 0.752,
+        front: 0.344,
+        sits: 0.482,
+        trunk: [58.9, 72.4],
+        legs: [2453.0, 45.4],
     },
-    shove: [1500.0, 17.0],
-    shoves_up: 0.10,
-    elbows: 0.08,
-    bounce: 0.00,
-    off_at: 0.59,
-    off_by: 0.38,
-    stumbles_for: 0.00,
+    shove: [1619.6, 16.5],
+    shoves_up: -0.129,
+    elbows: 0.0,
+    bounce: 0.007,
+    off_at: 0.607,
+    off_by: 0.309,
+    stumbles_for: 0.350,
+    leans_in: -0.184,
+    goes_with_it: 1.310,
+    gives: 0.567,
+    spine: -0.414,
     goes_down: Works {
-        spine: -0.15,
-        hip: -0.54,
-        ahead: 0.15,
-        knee: 0.69,
-        front: 0.40,
-        sits: 0.17,
-        trunk: [126.0, 59.0],
-        legs: [3000.0, 160.0],
+        spine: 0.155,
+        hip: -0.349,
+        ahead: 0.261,
+        knee: 0.371,
+        front: 0.467,
+        sits: -0.376,
+        trunk: [123.9, 25.4],
+        legs: [3000.0, 70.7],
     },
-    reach: [75.0, 49.0],
-    feet_slide: 1.00,
+    chin: Some(0.228),
+    hands_back: 0.022,
+    reach: [40.0, 49.0],
+    soft_stops: Some([[0.250, 1500.0, 60.0], [0.100, 3000.0, 120.0]]),
+    limp: Limp { trunk_fades: 0.030, arms_fade: 0.057, arms_out: 1.132, arms_hold: 3.1, arms_drag: 20.0 },
+    feet_slide: 0.402,
 };
 
 /// Against something that stops only the hips, a barrel or a rail: the knees fold, ...
@@ -445,8 +488,6 @@ const REACH: [f32; 2] = [150.0, 49.0];
 const FEET_SLIDE: f32 = 0.85;
 /// The lean (rad) that ends the stumble back sooner.
 pub(crate) const STUMBLES_WITHIN: f32 = 0.95;
-/// It tries to go back this much faster than it was thrown, though the legs never push it.
-pub(crate) const GOES_WITH_IT: f32 = 1.31;
 
 /// Shoulder angles that point a straight arm along `dir` (unit vector in the torso frame).
 fn aim_arm(dir: Vector<Real>) -> [f32; 3] {
@@ -602,15 +643,10 @@ impl ParkourWorld {
                 let thrown = self.collisions.thrown;
                 if self.off_the_wall(com_vel) {
                     // Off the wall again it stumbles back, and nothing slows it down.
-                    let stumbles = self.throw().is_some_and(|t| t.stumbles_for > 0.0);
                     self.collisions.staggers(com_vel);
                     self.set_bounce(0.0);
-                    if stumbles {
-                        self.begin_fall_phase(FallPhase::Recovering);
-                        self.begin_recovery();
-                    } else {
-                        self.leave_the_feet(Landing::Lost);
-                    }
+                    self.begin_fall_phase(FallPhase::Recovering);
+                    self.begin_recovery();
                     return LimbInput::default();
                 }
                 if (if thrown { self.thrown_to_the_floor() } else { self.floor_contact_except_shins() })
@@ -872,9 +908,14 @@ impl ParkourWorld {
     }
 
     /// What throws the body back right now, if it is chest high.
-    fn throw(&self) -> Option<&'static Throw> {
+    pub(crate) fn throw(&self) -> Option<&'static Throw> {
         let c = &self.collisions;
         (c.thrown && c.by_the_chest).then_some(if c.over_the_top { &BY_A_CRATE } else { &BY_A_WALL })
+    }
+
+    /// Thrown back by something that ends below the shoulders.
+    pub(crate) fn fell_off_a_crate(&self) -> bool {
+        self.throw().is_some() && self.collisions.over_the_top
     }
 
     /// A hard hit has just begun that nobody stays up from.
@@ -918,8 +959,8 @@ impl ParkourWorld {
     }
 
     fn start_getting_up(&mut self) {
-        self.collisions.thrown = false;
         self.start_get_up();
+        self.collisions.thrown = false;
         self.begin_fall_phase(FallPhase::GettingUp);
         self.set_limp_contacts(false);
         self.set_body_surface(0.0, 1.1);
@@ -1035,6 +1076,10 @@ impl ParkourWorld {
             knee: [1.0, -1.0].map(|side| (-works.knee - works.front * left * side).min(0.0)),
             ..self.reaching_pose()
         };
+        if let Some(t) = throw {
+            pose.shoulder = pose.shoulder.map(|[x, y, z]| [x - t.hands_back, y, z]);
+            pose.neck = t.chin.map_or(pose.neck, |x| [x, 0.0, 0.0]);
+        }
         if let Some(t) = shoves {
             pose.shoulder = [-1.0, 1.0].map(|side: f32| aim_arm(vector![0.2 * side, t.shoves_up, -1.0].normalize()));
             pose.elbow = [t.elbows; 2];
@@ -1047,6 +1092,22 @@ impl ParkourWorld {
             if knee < -2.0 {
                 if let Some(j) = self.impulse_joint_set.get_mut(jh) {
                     j.data.set_motor(JointAxis::AngX, -2.0, 0.0, 6000.0, 120.0);
+                }
+            }
+        }
+        self.keep_limbs_bent();
+    }
+
+    /// An arm or a leg that locks straight between the body and the floor would be a strut.
+    fn keep_limbs_bent(&mut self) {
+        let Some([elbow, knee]) = self.throw().and_then(|t| t.soft_stops) else { return };
+        let a = self.measure_joint_angles();
+        let j = &self.rig.joints;
+        let limbs = [(j.l_elbow, a.l_elbow_x, elbow, 1.0), (j.r_elbow, a.r_elbow_x, elbow, 1.0), (j.l_knee, a.l_knee_x, knee, -1.0), (j.r_knee, a.r_knee_x, knee, -1.0)];
+        for (jh, angle, [bend, k, d], way) in limbs {
+            if angle * way < bend {
+                if let Some(j) = self.impulse_joint_set.get_mut(jh) {
+                    j.data.set_motor(JointAxis::AngX, bend * way, 0.0, k, d);
                 }
             }
         }
@@ -1170,22 +1231,23 @@ impl ParkourWorld {
         // Muscles let go fast; the arms hold out a little longer to protect the head.
         let t = self.fall.time;
         let fade = |tau: f32| (-t / tau).exp();
-        let (body, arms) = (fade(0.05), fade(0.10));
-        let relaxed = JointPose::symmetric(-0.12, -0.05, 0.25, 0.45, 0.45, 0.25, 0.14, -0.40);
+        let limp = self.throw().map_or(if self.collisions.thrown { LIMP_AND_THROWN } else { LIMP }, |t| t.limp);
+        let (body, arms) = (fade(limp.trunk_fades), fade(limp.arms_fade));
+        let chin = self.throw().and_then(|t| t.chin).unwrap_or(-0.05);
+        let relaxed = JointPose::symmetric(-0.12, chin, 0.25, limp.arms_out, 0.45, 0.25, 0.14, -0.40);
         let pose = self.fall.start_pose.lerp(&relaxed, smoothstep(t / 0.5));
         let mix = |rest: f32, tense: f32, f: f32| rest + (tense - rest) * f;
-        // An arm that the body lands on would jerk without some drag in its joints.
-        let drag = if self.collisions.thrown { 20.0 } else { 1.0 };
         self.drive_joints(
             &pose,
             &Tone {
                 trunk: [mix(26.0, 700.0, body), mix(7.0, 55.0, body)],
                 neck: [mix(60.0, 700.0, body), mix(11.0, 52.0, body)],
-                arms: [mix(1.0, 900.0, arms), mix(drag, 60.0, arms)],
+                arms: [mix(limp.arms_hold, 900.0, arms), mix(limp.arms_drag, 60.0, arms)],
                 legs: [mix(1.0, 500.0, body), mix(1.0, 46.0, body)],
             },
         );
         self.push_off_joint_stops();
+        self.keep_limbs_bent();
 
         // Bounces die out and the body comes to rest.
         let settle = smoothstep((t - 0.50) / 0.6);

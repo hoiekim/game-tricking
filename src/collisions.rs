@@ -914,7 +914,8 @@ impl ParkourWorld {
         let rises = (self.stays_low() - c.since_knock) / (RISES_OVER - RISES_FASTER * hard);
         let low = (c.since_knock / 0.08).min(1.0) * rises.clamp(0.0, 1.0);
         let give = KNEES_GIVE + GIVES_MORE * hard * ((c.since_knock - FIRST_STEP) / 0.15).clamp(0.0, 1.0);
-        ((Vector::y() - flat(vel) / speed * (LEANS_IN * much)).normalize(), give * much.max(low))
+        let (leans, gives) = self.throw().map_or((LEANS_IN, 1.0), |t| (t.leans_in, t.gives));
+        ((Vector::y() - flat(vel) / speed * (leans * much)).normalize(), gives * give * much.max(low))
     }
 
     /// With a leg caught by something low, the floor holds the body up from behind and tips it over:

@@ -17,7 +17,7 @@
 
 use rapier3d::prelude::*;
 
-use crate::falling::{FallPhase, JointPose, Tone, GOES_WITH_IT, RUNNING, STUMBLES_WITHIN, TOO_FAST_TO_LAND};
+use crate::falling::{FallPhase, JointPose, Tone, RUNNING, STUMBLES_WITHIN, TOO_FAST_TO_LAND};
 use crate::physics::{BodyPart, LimbInput, ParkourWorld};
 
 type V = Vector<Real>;
@@ -721,7 +721,7 @@ impl ParkourWorld {
     /// goes the way it was thrown.
     fn recovery_velocity(&self, input: &LimbInput) -> V {
         if let Some(vel) = self.collisions.thrown_at() {
-            return vel * GOES_WITH_IT;
+            return vel * self.throw().map_or(1.0, |t| t.goes_with_it);
         }
         vector![input.move_dir[0], 0.0, -input.move_dir[1]].cap_magnitude(1.0) * 1.2
     }
@@ -929,8 +929,9 @@ impl ParkourWorld {
         let turn = 9.5 * time;
         let wheel = if tip_x > 0.0 { 1.0 } else { -1.0 };
         let swing = |phase: f32| (0.35 + 0.65 * (turn + phase).sin() * wheel) * t;
+        let spine = self.throw().map_or(-0.12, |t| t.spine);
         let pose = JointPose {
-            spine: [(-0.12 - 0.5 * tip_x).clamp(-0.7, 0.35), 0.0, (0.5 * tip_z).clamp(-0.4, 0.4)],
+            spine: [(spine - 0.5 * tip_x).clamp(-0.7, 0.35), 0.0, (0.5 * tip_z).clamp(-0.4, 0.4)],
             neck: [(-0.35 * t).clamp(-0.6, 0.5), 0.0, (0.4 * tip_z).clamp(-0.4, 0.4)],
             shoulder: [
                 [0.25 + swing(0.0), 0.0, -0.25 - (0.95 + 0.4 * tip_z) * t],
