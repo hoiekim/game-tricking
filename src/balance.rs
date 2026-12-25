@@ -17,7 +17,7 @@
 
 use rapier3d::prelude::*;
 
-use crate::falling::{FallPhase, JointPose, Tone, RUNNING, TOO_FAST_TO_LAND};
+use crate::falling::{FallPhase, JointPose, Tone, GOES_WITH_IT, RUNNING, STUMBLES_WITHIN, TOO_FAST_TO_LAND};
 use crate::physics::{BodyPart, LimbInput, ParkourWorld};
 
 type V = Vector<Real>;
@@ -605,11 +605,16 @@ impl ParkourWorld {
             }
             self.recovery.landed = true;
             self.recovery.top_speed = flat(m.vel).norm().max(CATCH_UP_SPEED);
-            if judge_landing(&self.touchdown()) == Landing::Lost {
+            if !self.collisions.thrown && judge_landing(&self.touchdown()) == Landing::Lost {
                 return Some(false);
             }
         }
-        if lean > GIVE_UP_LEAN || pelvis_y - m.floor < self.lost_below(GIVE_UP_HEIGHT) || time > GIVE_UP_TIME || self.staggers_on(m.vel) {
+        let lost = if self.collisions.thrown {
+            lean > STUMBLES_WITHIN || pelvis_y - m.floor < self.lost_below(GIVE_UP_HEIGHT)
+        } else {
+            lean > GIVE_UP_LEAN || pelvis_y - m.floor < self.lost_below(GIVE_UP_HEIGHT) || time > GIVE_UP_TIME || self.staggers_on(m.vel)
+        };
+        if lost {
             return Some(false);
         }
 
@@ -712,8 +717,12 @@ impl ParkourWorld {
         (self.recovery.settled > 0.06 || self.recovery.upright > if after_hit { 0.10 } else { 0.20 }).then_some(true)
     }
 
-    /// The player can lean on the way the body stumbles, nothing more.
+    /// The player can lean on the way the body stumbles, nothing more. Thrown back by a wall, it
+    /// goes the way it was thrown.
     fn recovery_velocity(&self, input: &LimbInput) -> V {
+        if let Some(vel) = self.collisions.thrown_at() {
+            return vel * GOES_WITH_IT;
+        }
         vector![input.move_dir[0], 0.0, -input.move_dir[1]].cap_magnitude(1.0) * 1.2
     }
 

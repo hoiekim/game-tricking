@@ -121,6 +121,8 @@ const BOUNCE: f32 = 0.8;
 const THROWN_FROM: f32 = 4.0;
 const THROWN_BY: f32 = 0.80;
 const THROWN_WITHIN: f32 = 0.86;
+/// Whatever is this high (m) stops the chest as well as the hips.
+const CHEST_HIGH: f32 = 1.0;
 
 /// A hit against something upright.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -200,6 +202,10 @@ pub struct Collisions {
     reacted: bool,
     /// The hit throws the body back off its feet.
     pub(crate) thrown: bool,
+    /// What did it is as high as the chest: a wall, not a barrel that stops only the hips.
+    pub(crate) by_the_chest: bool,
+    /// Thrown back, it has come off the wall and stumbles or falls.
+    pub(crate) staggered: bool,
 }
 
 impl Collisions {
@@ -218,6 +224,16 @@ impl Collisions {
     pub(crate) fn rights_itself(&self, least: f32) -> f32 {
         let t = if self.tripped() { ((self.since_knock - RIGHTS_FROM) / RIGHTS_OVER).clamp(0.0, 1.0) } else { 1.0 };
         least + (1.0 - least) * t
+    }
+
+    /// Thrown back, the body comes off the wall with this velocity.
+    pub(crate) fn staggers(&mut self, vel: V) {
+        (self.staggered, self.knocked, self.since_knock) = (true, flat(vel), 0.0);
+    }
+
+    /// Velocity that the hit left the body with, once it is thrown back.
+    pub(crate) fn thrown_at(&self) -> Option<V> {
+        self.thrown.then_some(self.knocked)
     }
 
     /// Something low cost the body its balance a moment ago.
@@ -259,6 +275,8 @@ impl Default for Collisions {
             since_touch: 0.0,
             reacted: false,
             thrown: false,
+            by_the_chest: false,
+            staggered: false,
         }
     }
 }
@@ -726,8 +744,10 @@ impl ParkourWorld {
         }
         c.let_go = c.let_go.max(((hit.speed - LETS_GO_FROM) / LETS_GO_OVER).clamp(0.0, 1.0));
         let hit = *hit;
-        if self.throws_back() {
+        if self.throws_back(THROWN_BY) {
+            let by_the_chest = self.throws_back(CHEST_HIGH);
             let c = &mut self.collisions;
+            (c.by_the_chest, c.staggered) = (by_the_chest, false);
             (c.reacted, c.thrown, c.wary) = (true, true, true);
             c.hit = Some(Hit { low: false, ..hit });
             (c.stunned, c.since_knock, c.knocked) = (STUNNED, 0.0, flat(vel));
@@ -754,8 +774,8 @@ impl ParkourWorld {
         }
     }
 
-    /// Hard into something that is hip high or taller, face on: that throws anybody back.
-    fn throws_back(&self) -> bool {
+    /// Hard into something at least `height` high, face on: that throws anybody back.
+    fn throws_back(&self, height: f32) -> bool {
         let before = flat(self.collisions.before);
         let speed = before.norm();
         if speed < THROWN_FROM {
@@ -763,7 +783,7 @@ impl ParkourWorld {
         }
         // An arm may meet the side of a barrel first: what counts is what is ahead of the body.
         let [x, z] = self.collisions.at;
-        let ray = Ray::new(point![x, self.fall.floor + THROWN_BY, z], before / speed);
+        let ray = Ray::new(point![x, self.fall.floor + height, z], before / speed);
         self.query_pipeline
             .cast_ray_and_get_normal(&self.rigid_body_set, &self.collider_set, &ray, 1.2, true, Self::env_query_filter())
             .is_some_and(|(_, ahead)| -flat(ahead.normal).dot(&before) > THROWN_WITHIN * speed)
@@ -929,7 +949,7 @@ impl ParkourWorld {
     }
 
     /// Bounce of everything but the legs, whose contacts are mostly with the floor.
-    fn set_bounce(&mut self, bounce: f32) {
+    pub(crate) fn set_bounce(&mut self, bounce: f32) {
         for part in BodyPart::ALL.into_iter().filter(|p| !matches!(p, BodyPart::LeftShin | BodyPart::RightShin)) {
             if let Some(c) = self.collider_set.get_mut(self.rig.colliders[part as usize]) {
                 c.set_restitution(bounce);
