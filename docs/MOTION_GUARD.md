@@ -7,7 +7,7 @@ always the same, compares it with the approved version, and makes a video of bot
 ```bash
 cargo motion-guard                    # everything; then open target/motion-guard/index.html
 cargo motion-guard jog cart-full      # only these scenes
-cargo motion-guard check              # only the numbers: about a second once it is built
+cargo motion-guard check              # only the numbers: about 15 seconds once it is built
 cargo motion-guard list               # the scenes
 ```
 
@@ -31,6 +31,22 @@ compares scenes that have no kept version with the same game under the edits in 
 
 `CHANGED` and `BROKEN` end with exit code 1. "Differently" means more than the scene varies by
 itself when its start is nudged by a hair, so a scene that ends in a tumble has more room than a jog.
+
+### From 41 starts
+
+After an impact a hair's difference grows, so one play shows only one of the ways a scene can go. A
+scene that varies is therefore played from 41 starts, whose trunk speeds differ by at most 12 mm/s, and
+compared with the 41 starts kept in `motion_guard/baseline/SCENE.starts`:
+
+- **The motion:** `CHANGED` when the two groups are more than 2.5 cm further apart than the starts of
+  one group are from each other, and when mixing the 82 plays and splitting them at random gets there at
+  most once in 500 times. It finds a change in how a scene usually goes, even when the play in the video looks the same.
+- **The limits:** the report says in how many starts each one breaks. `BROKEN` from 3 more than in the
+  kept version, or more where it often breaks. One or two more are only mentioned, as rounding differs between computers.
+- **Falls:** the report counts them where the scene measures them, and clearly more or fewer is `CHANGED`.
+
+Scenes that don't vary have no `.starts` file. When one begins to vary, the 41 starts are played and
+compared with the one motion it had.
 
 Each video shows the approved version (blue), the current one (orange) and both on top of each other,
 first at normal speed and then four times slower, with the numbers underneath and the game's own
@@ -92,8 +108,9 @@ and doesn't hold them up.
 - **Movements without a scene.** It only sees what is on the list, with the keys the scene holds.
 - **Whether it looks good.** It can say that a motion is different, not that it is better. Where the
   approved version is wrong, the guard protects the mistake.
-- **Small changes in a tumble.** After a hard impact, a nudge of a millimetre can change the rest, so
-  those scenes have more room.
+- **Small changes in a tumble.** In the scenes that vary most (`getup-side`, `trip-pallets-jog`,
+  `wall-hit-sprint`) a change of less than about 5 to 15 cm can hide in what varies by itself.
+- **Rare faults.** What goes wrong in one of a hundred starts is usually not among the 41.
 - **The feel of the controls:** lag, slow motion, touch controls and sound.
 - **The game's look and speed on real devices.** The pictures come from a plain floor without the
   warehouse, on a computer without a graphics card.

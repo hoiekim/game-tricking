@@ -8,6 +8,7 @@ use game_tricking::motion_edits::RunEdits;
 use super::list::Requirement;
 use super::measure::{self, measure, Values};
 use super::scenario::{Kind, Played, Scenario};
+use super::starts::{clearly_more, Starts, COUNT};
 use super::track::{Track, FPS, N};
 
 /// How many slightly different starts show how much the scene varies by itself.
@@ -31,6 +32,8 @@ pub struct Baseline {
     pub wobble: Vec<f32>,
     /// The same for the path (m).
     pub path_wobble: f32,
+    /// The scene from many starts, if it varies.
+    pub starts: Option<Starts>,
     /// Whether a person approved it; otherwise it only records how things were.
     pub approved: bool,
     /// Whether it was played just now with earlier edits, for want of a kept version.
@@ -101,6 +104,8 @@ pub struct Row {
     pub changed: bool,
     pub limit: Option<String>,
     pub breaks: bool,
+    /// In how many of the many starts it breaks the limit, or falls: now, and in the kept version.
+    pub starts: Option<(usize, Option<usize>)>,
 }
 
 pub struct Outcome {
@@ -215,6 +220,7 @@ impl Baseline {
             numbers,
             wobble,
             path_wobble,
+            starts: Some(Starts::play(scene, &played.edits)).filter(Starts::vary),
             approved: false,
             stand_in: false,
             by: String::new(),
@@ -240,6 +246,7 @@ impl Baseline {
             numbers: Vec::new(),
             wobble: Vec::new(),
             path_wobble: 0.0,
+            starts: None,
             approved: false,
             stand_in: false,
             by: String::new(),
@@ -247,6 +254,9 @@ impl Baseline {
             commit: String::new(),
             note: String::new(),
         };
+        if let Ok(b) = std::fs::read(dir.join(format!("{id}.starts"))) {
+            out.starts = Some(Starts::from_bytes(&b).map_err(|e| format!("{id}.starts: {e}"))?);
+        }
         for line in text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
             let (tag, rest) = line.split_once(',').ok_or(format!("{id}.csv: {line}"))?;
             let nums = || -> Vec<f32> { rest.split(',').filter_map(|v| v.parse().ok()).collect() };
@@ -272,6 +282,13 @@ impl Baseline {
     pub fn save(&self, dir: &Path, id: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
         std::fs::write(dir.join(format!("{id}.track")), self.track.to_bytes())?;
+        let starts = dir.join(format!("{id}.starts"));
+        match &self.starts {
+            Some(s) => std::fs::write(starts, s.to_bytes())?,
+            // (An earlier version may have varied.)
+            None if starts.exists() => std::fs::remove_file(starts)?,
+            None => {}
+        }
         let mut s = String::from("# Written by `cargo motion-guard approve` or `record`. Number, value, and how far it moves\n# when the start of the scene is nudged by a few mm/s.\n");
         s += &format!("status,{}\n", if self.approved { "approved" } else { "recorded" });
         for (k, v) in [("by", &self.by), ("date", &self.date), ("commit", &self.commit), ("note", &self.note)] {
@@ -327,11 +344,33 @@ fn broken(key: &str, name: &str, now: f32, limit: &str) -> String {
     }
 }
 
-pub fn judge(scene: &Scenario, req: &Requirement, played: &Played, values: &Values, base: Option<&Baseline>) -> Outcome {
+/// The many starts to compare with `base`: of a scene that varied, that is new, or that now varies.
+pub fn starts(scene: &Scenario, played: &Played, base: Option<&Baseline>) -> Option<Starts> {
+    match base {
+        Some(b) if b.starts.is_none() => Starts::play_if_it_varies(scene, played),
+        _ => Some(Starts::play(scene, &played.edits)).filter(|s| base.is_some() || s.vary()),
+    }
+}
+
+/// `starts` are the ones from `starts`.
+pub fn judge(
+    scene: &Scenario,
+    req: &Requirement,
+    played: &Played,
+    values: &Values,
+    starts: Option<&Starts>,
+    base: Option<&Baseline>,
+) -> Outcome {
     let mut reasons = Vec::new();
     let mut later = Vec::new();
     let mut rows = Vec::new();
     let (mut broke, mut known) = (false, false);
+    // What the starts did in the kept version, which all did the same if none are kept.
+    let before = base.filter(|_| starts.is_some()).map(|b| match &b.starts {
+        Some(s) => s.clone(),
+        None => Starts::alike(&b.track, &b.numbers),
+    });
+    let mut other_ways = false;
     for &(key, now) in values {
         let name = measure::number(key).map_or(key, |n| n.name);
         let then = base.and_then(|b| b.number(key));
@@ -355,6 +394,31 @@ pub fn judge(scene: &Scenario, req: &Requirement, played: &Played, values: &Valu
         } else if changed {
             later.push(format!("{name}: {} before, {} now", words(key, then.unwrap().0), words(key, now)));
         }
+        let count = |s: &Starts| match limit {
+            Some(l) => s.breaking(l),
+            None if key == "fell" => s.count(key, |v| v > 0.5),
+            None => None,
+        };
+        let often = starts.and_then(count).map(|n| (n, before.as_ref().and_then(count)));
+        if let Some((n, then)) = often {
+            let since = then.map_or(String::new(), |t| format!(", {t} before"));
+            let what = match limit {
+                Some(l) if key == "fell" => format!("{} in {n} of {COUNT} starts", if l.max < 0.5 { "It falls" } else { "It doesn't fall" }),
+                Some(l) => format!("{name}: breaks its limit in {n} of {COUNT} starts (limit: {})", limit_words(key, &l.text())),
+                None => format!("It falls in {n} of {COUNT} starts"),
+            };
+            let t = then.unwrap_or(n);
+            if limit.is_some() && clearly_more(n, t) {
+                broke = true;
+                reasons.push(format!("{what}{since}"));
+            } else if limit.is_none() && (clearly_more(n, t) || clearly_more(t, n)) {
+                other_ways = true;
+                later.push(format!("{what}{since}"));
+            } else if n > 0 && (limit.is_some() || base.is_none() && n < COUNT) && !(breaks && n == COUNT) {
+                // One odd start can be another machine's rounding, but should be known.
+                later.push(format!("{what}{since}"));
+            }
+        }
         rows.push(Row {
             key,
             now,
@@ -362,6 +426,7 @@ pub fn judge(scene: &Scenario, req: &Requirement, played: &Played, values: &Valu
             changed,
             limit: limit.map(Limit::text),
             breaks,
+            starts: often,
         });
     }
     use super::list::Limit;
@@ -392,7 +457,16 @@ pub fn judge(scene: &Scenario, req: &Requirement, played: &Played, values: &Valu
             later.insert(1, format!("It is up to {:.0} cm from where it was", 100.0 * d.path));
         }
     }
-    let changed = moved || rows.iter().any(|r| r.changed);
+    let apart = starts.zip(before.as_ref()).map(|(now, then)| now.apart(then)).filter(|a| a.changed);
+    if let Some(a) = apart {
+        let line = format!(
+            "From {COUNT} slightly different starts it moves differently: {:.1} cm apart at {:.1} s, beyond what varies by itself",
+            100.0 * a.by,
+            a.at
+        );
+        later.insert(moved as usize, line);
+    }
+    let changed = moved || apart.is_some() || other_ways || rows.iter().any(|r| r.changed);
     reasons.append(&mut later);
     let verdict = if broke {
         Verdict::Broken

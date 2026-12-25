@@ -38,6 +38,7 @@ mod player_view;
 #[path = "../motion_editor/recording.rs"]
 mod recording;
 pub mod scenario;
+mod starts;
 pub mod track;
 mod video;
 
@@ -218,7 +219,8 @@ fn guard(o: &Options, pictures: bool) -> Result<ExitCode, String> {
             let values = measure::measure(s, &p);
             let judged = Baseline::load(&o.baseline, &r.id).map(|b| {
                 let b = b.or_else(|| o.before.as_ref().map(|edits| Baseline::stand_in(s, edits)));
-                let outcome = compare::judge(s, r, &p, &values, b.as_ref());
+                let starts = compare::starts(s, &p, b.as_ref());
+                let outcome = compare::judge(s, r, &p, &values, starts.as_ref(), b.as_ref());
                 (b, outcome)
             });
             (p, judged)
@@ -381,7 +383,8 @@ mod tests {
         let verdict = |edits: &RunEdits| {
             let played = vault.play(0.0, edits);
             let values = measure::measure(vault, &played);
-            compare::judge(vault, req, &played, &values, Some(&base)).verdict
+            let starts = compare::starts(vault, &played, Some(&base));
+            compare::judge(vault, req, &played, &values, starts.as_ref(), Some(&base)).verdict
         };
         assert_eq!(verdict(before), Verdict::Same);
         let back: String = (0..10).map(|i| format!("key,sprint,trunk_lean,{:.2},-20\n", i as f32 / 20.0)).collect();
@@ -395,9 +398,9 @@ mod tests {
         let played = jog.play(0.0, RunEdits::shipped());
         let values = measure::measure(jog, &played);
         let base = Baseline::of_now(jog, &played, &values);
-        assert_eq!(compare::judge(jog, req, &played, &values, Some(&base)).verdict, Verdict::Same);
+        assert_eq!(compare::judge(jog, req, &played, &values, None, Some(&base)).verdict, Verdict::Same);
         let played = other.play(0.0, RunEdits::shipped());
         let values = measure::measure(jog, &played);
-        assert_eq!(compare::judge(jog, req, &played, &values, Some(&base)).verdict, Verdict::Broken);
+        assert_eq!(compare::judge(jog, req, &played, &values, None, Some(&base)).verdict, Verdict::Broken);
     }
 }

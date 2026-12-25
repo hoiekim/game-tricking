@@ -7,6 +7,7 @@ use std::path::Path;
 use super::compare::{limit_words, words, Baseline, Outcome, Verdict};
 use super::list::Requirement;
 use super::measure;
+use super::starts::COUNT;
 use super::video::verdict_color;
 
 /// One scene's result.
@@ -92,7 +93,7 @@ pub fn json(entries: &[Entry], commit: &str) -> String {
                 .iter()
                 .map(|r| {
                     format!(
-                        "{{\"key\":{},\"name\":{},\"unit\":{},\"approved\":{},\"now\":{},\"limit\":{},\"changed\":{},\"breaks_limit\":{}}}",
+                        "{{\"key\":{},\"name\":{},\"unit\":{},\"approved\":{},\"now\":{},\"limit\":{},\"changed\":{},\"breaks_limit\":{},\"starts\":{}}}",
                         q(r.key),
                         q(measure::number(r.key).map_or("", |n| n.name)),
                         q(measure::number(r.key).map_or("", |n| n.unit)),
@@ -100,7 +101,10 @@ pub fn json(entries: &[Entry], commit: &str) -> String {
                         num(r.now),
                         r.limit.as_ref().map_or("null".into(), |l| q(l)),
                         r.changed,
-                        r.breaks
+                        r.breaks,
+                        r.starts.map_or("null".into(), |(now, then)| {
+                            format!("{{\"of\":{COUNT},\"now\":{now},\"approved\":{}}}", then.map_or("null".into(), |t| t.to_string()))
+                        })
                     )
                 })
                 .collect();
@@ -185,16 +189,23 @@ pub fn html(entries: &[Entry], commit: &str) -> String {
         } else {
             s += "</summary>";
         }
-        s += "<table><tr><th>Number<th>Approved<th>Now<th>Limit</tr>";
+        let varies = e.outcome.rows.iter().any(|r| r.starts.is_some());
+        let often = if varies { format!("<th>Breaks it, or falls, in {COUNT} starts") } else { String::new() };
+        let _ = write!(s, "<table><tr><th>Number<th>Approved<th>Now<th>Limit{often}</tr>");
         for r in &e.outcome.rows {
             let class = if r.breaks { "breaks" } else if r.changed { "changed" } else { "" };
             let _ = write!(
                 s,
-                "<tr class=\"{class}\"><td>{}<td>{}<td>{}<td>{}</tr>",
+                "<tr class=\"{class}\"><td>{}<td>{}<td>{}<td>{}{}</tr>",
                 esc(measure::number(r.key).map_or(r.key, |n| n.name)),
                 r.approved.map_or("".into(), |a| words(r.key, a)),
                 words(r.key, r.now),
-                esc(&r.limit.as_deref().map_or(String::new(), |l| limit_words(r.key, l)))
+                esc(&r.limit.as_deref().map_or(String::new(), |l| limit_words(r.key, l))),
+                match r.starts {
+                    Some((n, Some(t))) => format!("<td>{n}, {t} before"),
+                    Some((n, None)) => format!("<td>{n}"),
+                    None => String::new(),
+                }
             );
         }
         s += "</table></details></article>";

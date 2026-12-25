@@ -95,7 +95,7 @@ The running motion is part of more than running: a jog edit also reaches turns, 
 
 *Green figure: The 100STYLE Dataset - Ian Mason, CC BY 4.0.*
 
-- **First the numbers,** for every scene in `motion_guard/requirements.md`, in a second or two. Nothing is compiled: the editor already holds the guard.
+- **First the numbers,** for every scene in `motion_guard/requirements.md`, in about 15 seconds: scenes that vary are played from 41 starts. Nothing is compiled: the editor already holds the guard.
 - **Then a video of each movement that changed,** one after the other, the ones that break a limit first. You can keep editing meanwhile or stop them. "Show" makes one for a movement that stayed the same.
 - **What it compares with:** the version kept in `motion_guard/baseline/`. A scene that has none yet is compared with the same game under the edits of the last commit, so a change shows there too.
 - **`CHANGED` isn't wrong by itself.** An edit to the jog changes the jog. Look for what you didn't mean to change, undo or adjust, and press "Check again".
