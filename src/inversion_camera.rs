@@ -17,9 +17,9 @@ use std::f32::consts::{PI, TAU};
 
 use crate::physics::{BodyPart, ParkourWorld};
 
-/// The camera turns over when the trunk is past level and about to go below this up component (25
-/// degrees past level)...
-const TURN_OVER_BELOW: f32 = -0.42;
+/// The camera turns over when the trunk is past level and about to go below this up component (40
+/// degrees past level: a butterfly twist, which stays within 25 of level, isn't upside down)...
+const TURN_OVER_BELOW: f32 = -0.65;
 /// ...and upright again when it is rising through the second of these and about to pass the first, in
 /// time to be upright for the landing.
 const TURN_BACK_ABOVE: f32 = 0.10;

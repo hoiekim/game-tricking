@@ -45,6 +45,13 @@ const MAX_LEVER: f32 = 0.14;
 const KICK_LEVER: f32 = 0.165;
 /// Same for turning about the vertical, from the friction couple between two planted feet (m).
 const MAX_TURN_LEVER: f32 = 0.06;
+/// Levers of a butterfly twist: over forward, round the vertical and to the side (m). The chest swings
+/// round low over a wide stance and the back leg swings up behind it, so much more of the push goes
+/// into turning than in a flip, about an axis halfway between lying and upright. A body that keeps
+/// `BUTTERFLY_TILT` (cosine of its angle to that axis) swings down to level and back up on its feet
+/// without ever going over its head.
+const BUTTERFLY_LEVERS: [f32; 3] = [0.145, 0.10, 0.035];
+const BUTTERFLY_TILT: f32 = 0.62;
 /// Leg extension of a full coil (m).
 const FULL_STROKE: f32 = 0.25;
 /// Joint angles where a full bend, arch, side lean and kick end (radians).
@@ -86,6 +93,13 @@ struct Throw {
     kick_left: bool,
     kick_right: bool,
     arms: f32,
+}
+
+impl Throw {
+    /// The chest dips and swings round with the turn of the head.
+    fn is_butterfly(&self) -> bool {
+        self.pitch > 0.0 && self.turn != 0.0 && !self.kick_left && !self.kick_right && self.pitch >= self.roll.abs()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -560,6 +574,10 @@ impl ParkourWorld {
             pitch /= flat;
             roll /= flat;
         }
+        if t.is_butterfly() {
+            let [over, round, side] = BUTTERFLY_LEVERS;
+            return right * (pitch * over) + Vector::y() * (turn * round) - fwd * (turn * side);
+        }
         let lever = if t.kick_left || t.kick_right { KICK_LEVER } else { MAX_LEVER };
         (right * pitch - fwd * roll) * lever + Vector::y() * (turn * MAX_TURN_LEVER)
     }
@@ -704,7 +722,8 @@ impl ParkourWorld {
         if tilt.abs() > 0.75 || around.norm() < 1e-3 {
             return;
         }
-        let want = -head_turn.clamp(-1.0, 1.0) * TWIST_TILT;
+        let most = if self.push.throw.is_butterfly() { BUTTERFLY_TILT } else { TWIST_TILT };
+        let want = -head_turn.clamp(-1.0, 1.0) * most;
         let step = ((want - tilt) * 9.0 * dt).clamp(-TILT_RATE * dt, TILT_RATE * dt);
         let dq = Rotation::new(around.normalize() * step);
         let (com, com_vel) = self.compute_com_state();

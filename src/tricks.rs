@@ -154,6 +154,10 @@ const FULL_TWIST_DEG: f32 = 220.0;
 /// Same after a hand-plant, where the cartwheel makes a quarter of the turn on the hands.
 const HAND_PLANT_TWIST_DEG: f32 = 165.0;
 
+/// Sine of the furthest that the head may dip below level in a butterfly twist: 45 degrees, as in
+/// gymnastics (FIG aerobic code of points, element B457).
+const MOST_BELOW_LEVEL: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
 impl TrickDetector {
     /// Deterministic constructor (fixed `experience`, used by automated tests & benchmarks).
     pub fn new(experience: f32) -> Self {
@@ -440,12 +444,18 @@ impl TrickDetector {
             telem.feet_grounded && telem.torso_up_dot > 0.45 && !self.shaky_landing;
         let inverted = self.min_torso_up_dot < 0.25;
 
+        // Forward into the twist with the body never far from level is a butterfly twist. Head first
+        // over, or backward, it is a corkscrew. (A level body circles round while it twists, which
+        // adds up to as many degrees as a flip.)
+        let level = self.min_torso_up_dot > -MOST_BELOW_LEVEL && self.pitch_fwd_deg > self.pitch_back_deg;
+
         let recognized = if self.had_hand_plant && self.flip_deg >= 210.0 && self.twist_deg >= HAND_PLANT_TWIST_DEG {
             Some(RecognizedTrick::CartFull)
         } else if self.had_wall_kick && (self.flip_deg >= 165.0 || self.twist_deg >= 220.0) {
             Some(RecognizedTrick::WallKickFlip)
         } else if !self.had_hand_plant
             && inverted
+            && !level
             && self.flip_deg >= 200.0
             && self.twist_deg >= FULL_TWIST_DEG
         {
@@ -453,7 +463,7 @@ impl TrickDetector {
         } else if !self.had_hand_plant
             && self.twist_deg >= FULL_TWIST_DEG
             && self.min_torso_up_dot < 0.55
-            && self.flip_deg < 200.0
+            && (level || self.flip_deg < 200.0)
         {
             Some(RecognizedTrick::ButterflyTwist)
         } else if self.had_hand_plant && self.flip_deg >= 140.0 {

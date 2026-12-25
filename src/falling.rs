@@ -555,17 +555,27 @@ impl ParkourWorld {
         })
     }
 
-    /// How flat a foot this far above the floor is held to it (0 to 1): coming down, and for a moment
-    /// after a landing. A run rolls its feet its own way.
+    /// How far the visible feet of a trick are held to the floor `[0, 1]`: as far as they don't run.
+    pub(crate) fn sole_hold(&self) -> f32 {
+        let run = self.foot_lock.run_moment().map_or(0.0, |m| m.weight);
+        (self.sole_hold / 0.3).min(1.0) * (1.0 - run)
+    }
+
+    /// How flat a foot this far above the floor is held to it (0 to 1): coming down, for a moment
+    /// after a landing, and in the crouch and the push of a trick, when the shin tips over the
+    /// foot. A run rolls its feet its own way.
     pub(crate) fn sole_flatness(&self, height: f32) -> f32 {
-        if self.fall.phase != FallPhase::None || self.foot_lock.run_moment().is_some() {
+        if self.fall.phase != FallPhase::None {
             return 0.0;
+        }
+        let trick = self.sole_hold();
+        if self.foot_lock.run_moment().is_some() {
+            return trick * smoothstep((0.35 - height) / 0.25);
         }
         let (_, vel) = self.compute_com_state();
         let coming_down = if self.fall.air_time > 0.2 { (-vel.y - 0.5).clamp(0.0, 1.0) } else { 0.0 };
         let landed = (self.fall.landing_watch / 0.15).min(1.0);
-        let near = ((0.35 - height) / 0.25).clamp(0.0, 1.0);
-        coming_down.max(landed) * near * near * (3.0 - 2.0 * near)
+        coming_down.max(landed).max(trick) * smoothstep((0.35 - height) / 0.25)
     }
 
     /// Nobody stops dead on landing at a run. With the stick let go, the legs take the speed out of

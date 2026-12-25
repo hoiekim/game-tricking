@@ -91,6 +91,10 @@ A push is a push against the ground. `PushOff` runs three phases:
 
 **Rotation comes from a limb that is still moving.** A bend, arch, roll, head turn or kick that begins with the push (held for at most `THROW_FRESH` before it) is drawn back in the coil and thrown during the extension, and the reaction to that throw is the only moment the feet put into the body. Once the motion is finished there is nothing left to throw, so a push from a held bend is a small hop without rotation. An untucked throw doesn't bring the body all the way round; tucking does.
 
+A forward bend together with a turn of the head is a butterfly twist: the chest swings round low and the back leg up behind it (`BUTTERFLY_LEVERS`, `BUTTERFLY_TILT`), so the body turns and twists about level with the floor instead of going over head first.
+
+**The visible feet.** The simulated legs end in a rounded tip. In the crouch, the push and the landing of the tricks in `SOLES_HELD` the visible foot stands flat on the floor, and where the ankle can't bend that far its heel comes up (`stand_on_the_soles`).
+
 The hand-plant push (Cart-Full), the vault and the wall-kick still use their own `TakeoffDrive`.
 
 `cargo run --release --example push_report` prints what each scripted push in `demo_scripts::PUSH_CASES` does (takeoff time, height, angular momentum), and `--capture-run-video <dir> --push-review` renders them.
@@ -171,7 +175,7 @@ The choice holds until the angle is 4 degrees past the line. In a corner the sec
 ### Inversion-Following Camera Toggle (`[V]` / `INV CAM`, `src/inversion_camera.rs`)
 - Off (default): the camera's up is world up.
 - On: the camera turns upside down with the body, one decision at a time.
-  - *When*: it goes by how far the trunk (hips and chest) is tipped over in the world, not by how the head looks on screen, because in a flip seen from behind the head's up passes straight through the view axis and jumps to the other side. The trunk has to go well past level to count as upside down and come well back to count as upright, so bends, leans and wobbles don't move the camera.
+  - *When*: it goes by how far the trunk (hips and chest) is tipped over in the world, not by how the head looks on screen, because in a flip seen from behind the head's up passes straight through the view axis and jumps to the other side. The trunk has to go well past level (about 40°) to count as upside down and come well back to count as upright, so bends, leans, wobbles and a level butterfly twist don't move the camera.
   - *Which way*: picked once, when the body goes over: the side it tips to on screen, or always the same way for a flip straight ahead or back. The camera turns on the same way to come upright, or back the way it came if the body does (a handstand).
   - *How fast*: the roll speeds up and slows down smoothly, up to a fixed top speed.
 - `tests/inversion_camera_tests.rs` runs the moves of `INVERSION_CASES` and fails if the roll goes back and forth. `--capture-demo-video DIR --inversion-review [CASE,...]` records them from the player's camera and prints its roll.
@@ -208,4 +212,5 @@ Steering is relative to the camera and the camera follows the character, which w
 - **Slow-Motion Scaling**: `slowmo_scale(exp) = (0.68 - 0.53 * (exp / 100.0)).clamp(0.15, 0.70)` (`0 XP -> 0.68x`, `50 XP -> 0.415x`, `100 XP -> 0.15x`).
 - **Full-Speed Traversal Exemption**: Walking, sprinting, neutral jumps, Speed Vaults (including upright post-vault drop-offs with no trick inputs), and Parkour Safety Rolls stay at `1.00x`.
 - **12 Recognized Tricks**: `CartFull` (1500 pts / +9.0 XP), `Corkscrew` (1400 / +8.5), `WallKickFlip` (1250 / +7.5), `ButterflyTwist` (1150 / +7.0), `Backflip` / `Frontflip` / `Sideflip` (900 / +5.5), `Twist360` (650 / +4.0), `Cartwheel` (550 / +4.0), `ParkourRoll` (500 / +3.5), `SpeedVault` (450 / +3.0), `FreestyleTrick` (400 / +2.5).
+- **Butterfly twist or corkscrew**: both twist all the way round. Taken forward with the head never more than 45° below level it is a butterfly twist; head first over, or backward, a corkscrew.
 - **Combo & Style Grading**: Landing consecutive tricks within `4.0 s` increments the combo multiplier (`x1..x10`) and awards `S / A / B / C` grades based on clean touchdown, rotation, height, and combo score.

@@ -426,6 +426,10 @@ pub struct ParkourWorld {
     pub run_edits: crate::motion_edits::RunEdits,
     /// The jump, trick or other single move under way, for the edits.
     pub move_clock: crate::move_edits::MoveClock,
+    /// The body goes down sideways onto its hands for a cartwheel.
+    cartwheeling: bool,
+    /// Seconds left in which the visible feet of a trick are held to the floor they are close to.
+    pub(crate) sole_hold: f32,
     /// Running support / propulsion / friction knobs (issue #1).
     pub locomotion_tuning: LocomotionTuning,
     /// Seconds of uninterrupted plain grounded running (no jumps, tricks, landings). The mocap
@@ -611,6 +615,8 @@ impl ParkourWorld {
             run_bounce_time: 0.0,
             run_edits: crate::motion_edits::RunEdits::shipped().clone(),
             move_clock: Default::default(),
+            cartwheeling: false,
+            sole_hold: 0.0,
             foot_lock: crate::foot_lock::FootLockSolver::default(),
             foot_lock_enabled: true,
             posture_authority: crate::posture::PostureAuthority::default(),
@@ -1245,6 +1251,12 @@ impl ParkourWorld {
             self.prev_tucked = input.arm_tuck;
         }
 
+        self.cartwheeling = self.is_doing(&[Move::CartFull]);
+        if self.is_doing(&SOLES_HELD) {
+            self.sole_hold = SOLE_HOLD_TIME;
+        } else {
+            self.sole_hold = (self.sole_hold - clamped_dt).max(0.0);
+        }
         self.update_foot_lock(clamped_dt, prev_gait_phase);
         self.place_hands(clamped_dt, &input);
         self.familiar_motion_cap = 1.0;
@@ -2182,21 +2194,22 @@ impl ParkourWorld {
             }
 
             if push_triggered && has_hand_kick_intent && self.hand_push_cooldown <= 0.0 {
-                // Human-scale vertical launch peaking cleanly at ~2.05-2.20m, carrying smooth cartwheel-exit
-                // momentum into a rising diagonal 360+ Full twist and landing dead upright!
+                // Human-scale vertical launch peaking cleanly at ~2.05-2.20m, carrying cartwheel-exit
+                // momentum into a rising full twist. The cartwheel's rotation, the twist and the
+                // backward turn are matched so that the body comes round to its feet.
                 let speed_bonus = (telem.speed_horiz * 0.08).min(0.32);
                 let launch_vy = (4.70 + speed_bonus) * self.push_effort();
                 let fwd_launch = 2.9 + speed_bonus * 0.4;
-                let twist_cmd = if input.head_turn.abs() > 0.1 {
-                    -input.head_turn * 6.8
+                let (twist_cmd, back, over) = if input.head_turn.abs() > 0.1 {
+                    (-input.head_turn * 6.5, 1.4, 4.35)
                 } else if self.momentum.head_twist_dir.abs() > 0.15 {
-                    -self.momentum.head_twist_dir * 6.2
+                    (-self.momentum.head_twist_dir * 6.2, 1.9, 4.2)
                 } else {
-                    roll_sign * 5.2
+                    (roll_sign * 5.2, 1.9, 4.2)
                 };
-                let launch_angvel = heading_right * 1.9
+                let launch_angvel = heading_right * back
                     + Vector::y() * twist_cmd
-                    + (-heading_fwd) * (roll_sign * 4.1);
+                    + (-heading_fwd) * (roll_sign * over);
                 let side_v = pelvis_linvel.dot(&heading_right) * 0.35;
                 let target_v =
                     heading_fwd * fwd_launch + heading_right * side_v + Vector::y() * launch_vy;
@@ -3113,8 +3126,11 @@ impl ParkourWorld {
         let settled = (self.steady_run_time > 0.15 || self.fall.is_running_on() && !self.fall.vaulted)
             && self.run_blend > 0.15
             && telem.feet_grounded
-            && self.collisions.physical <= 0.0;
+            && self.collisions.physical <= 0.0
+            && !self.cartwheeling;
+        // (A cartwheel ends it too: the hands go down and the legs over.)
         let interrupted = self.takeoff_drive.remaining > 0.0
+            || self.cartwheeling
             || self.push.phase != crate::push_off::PushPhase::Idle
             || self.push.launched
             || self.parkour_roll_timer > 0.0
@@ -3431,6 +3447,12 @@ pub fn jog_cadence(v: f32) -> f32 {
 
 /// How far before mid-stance the leading foot of a landing at a run is (rad of the gait cycle).
 const LANDED_STRIDE: f32 = 0.8;
+
+/// Tricks whose visible feet stand flat on the floor they push off from and land on
+/// (`ParkourWorld::sole_flatness`), and for how long after the trick (s).
+const SOLES_HELD: [Move; 5] =
+    [Move::CartFull, Move::FrontFlip, Move::BackFlip, Move::SideFlip, Move::ButterflyTwist];
+const SOLE_HOLD_TIME: f32 = 1.2;
 
 /// Most a shoulder's forward/back target may lead the arm's actual angle (rad).
 pub const SHOULDER_LEAD: f32 = 1.4;
