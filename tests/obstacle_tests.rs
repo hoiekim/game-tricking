@@ -159,6 +159,24 @@ fn a_sprint_into_something_tall_bounces_back_and_falls_every_time() {
 }
 
 #[test]
+fn a_sprint_into_the_crate_goes_straight_over_backwards_from_every_start() {
+    // Of 401 starts 34 had a knee deep in the floor once, and 11 ended on the side.
+    let case = ObstacleCase::find("crate-sprint").unwrap();
+    for i in -40..=40 {
+        let nudge = 0.125 * i as f32;
+        let mut w = nudged(&case, nudge);
+        let mut deepest = 0.0_f32;
+        for _ in 0..170 {
+            w.step(1.0 / 60.0, case.input());
+            deepest = deepest.max(-w.rendered_bones().lowest_skin());
+        }
+        assert!(deepest < 0.078, "nudged by {nudge}: skin {:.1} cm below the floor", 100.0 * deepest);
+        let chest = w.rigid_body_set[w.part_handle(BodyPart::Torso)].rotation() * -Vector::z();
+        assert!(chest.y > 0.71, "nudged by {nudge}: it doesn't end on its back, the chest points {:.2} up", chest.y);
+    }
+}
+
+#[test]
 fn a_sprint_throws_back_from_any_stride_and_a_little_off_straight() {
     let (mut back, mut over) = (vec![], 0);
     for course in SOLID.into_iter().filter(|c| *c != "rail").chain(["barrel"]) {

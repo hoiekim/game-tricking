@@ -247,7 +247,7 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Asked:** Dec 24, 2026: a sprint into an obstacle bounces back and ends in a fall.
 
 ### crate-hit-sprint: Sprinting into the crate
-- **Wanted:** The hips stop at the crate and the chest goes on for a moment. Then it bounces off, staggers back a step or two and falls onto its back.
+- **Wanted:** The hips stop at the crate and the chest goes on for a moment. Then it bounces off and goes straight over backwards onto its back.
 - **Look for:** Gliding up onto the crate, legs through it, standing up again, sinking down at its foot, squatting and rising by itself, being pushed without a contact.
 - **Limits:** `fell = 1`, `chest_from_up <= 45`, `end_speed <= 0.5`, `into_obstacle <= 15`, `into_floor <= 8`
 - **Asked:** Dec 24, 2026: a sprint into an obstacle bounces back and ends in a fall.

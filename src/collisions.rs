@@ -123,6 +123,8 @@ const THROWN_BY: f32 = 0.80;
 const THROWN_WITHIN: f32 = 0.86;
 /// Whatever is this high (m) stops the chest as well as the hips.
 const CHEST_HIGH: f32 = 1.0;
+/// ... and whatever is this high the shoulders and the head too.
+const SHOULDER_HIGH: f32 = 1.3;
 
 /// A hit against something upright.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -204,6 +206,8 @@ pub struct Collisions {
     pub(crate) thrown: bool,
     /// What did it is as high as the chest: a wall, not a barrel that stops only the hips.
     pub(crate) by_the_chest: bool,
+    /// It ends below the shoulders, like a crate, and the head goes on over it.
+    pub(crate) over_the_top: bool,
     /// Thrown back, it has come off the wall and stumbles or falls.
     pub(crate) staggered: bool,
 }
@@ -276,6 +280,7 @@ impl Default for Collisions {
             reacted: false,
             thrown: false,
             by_the_chest: false,
+            over_the_top: false,
             staggered: false,
         }
     }
@@ -746,8 +751,9 @@ impl ParkourWorld {
         let hit = *hit;
         if self.throws_back(THROWN_BY) {
             let by_the_chest = self.throws_back(CHEST_HIGH);
+            let over_the_top = !self.throws_back(SHOULDER_HIGH);
             let c = &mut self.collisions;
-            (c.by_the_chest, c.staggered) = (by_the_chest, false);
+            (c.by_the_chest, c.over_the_top, c.staggered) = (by_the_chest, over_the_top, false);
             (c.reacted, c.thrown, c.wary) = (true, true, true);
             c.hit = Some(Hit { low: false, ..hit });
             (c.stunned, c.since_knock, c.knocked) = (STUNNED, 0.0, flat(vel));
