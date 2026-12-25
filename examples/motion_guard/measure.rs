@@ -80,6 +80,7 @@ pub const NUMBERS: &[Number] = &[
     n("thrown_back", "Hips come back from the obstacle", "cm", 1, 3.0),
     n("back_speed", "Fastest the hips come back", "m/s", 1, 0.3),
     n("head_back", "Head lands this far behind the hips", "cm", 1, 3.0),
+    n("chest_from_up", "Chest turned from straight up at the end", "°", 0, 8.0),
     n("end_speed", "Speed at the end", "m/s", 2, 0.05),
     n("into_floor", "Skin below the floor", "cm", 1, 0.7),
     n("worst_jolt", "Sharpest jolt of a joint", "m/s", 1, 1.0),
@@ -268,7 +269,10 @@ pub fn measure(scene: &Scenario, played: &Played) -> Values {
                 (way.length() > 0.35).then(|| way.angle_between(ahead(live[i].facing)).to_degrees())
             });
             put("sideways", mean(&off.collect::<Vec<_>>()));
-            // On the back, the head points away from the obstacle.
+            // 0 flat on the back, 180 on the face.
+            let j = &joints[last];
+            let chest = (j[NECK] - hips(j)).cross(j[SHOULDER[1]] - j[SHOULDER[0]]);
+            put("chest_from_up", chest.angle_between(Vec3::Y).to_degrees());
             put("head_back", 100.0 * (hips(&joints[last]) - joints[last][HEAD]).dot(way));
             put("end_speed", live[last].telemetry.speed_horiz);
             put("end_tilt", tilt(&joints[last]));
