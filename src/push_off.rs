@@ -117,12 +117,14 @@ pub struct PushOff {
     /// How long each limb input has been held: pitch, roll, turn, left kick, right kick.
     held: [f32; 5],
     /// Center-of-mass velocity the push is working toward.
-    target_vel: [f32; 3],
+    pub(crate) target_vel: [f32; 3],
     /// Set at toe-off, cleared at touchdown. While set, nothing on the ground can act on the body.
     pub launched: bool,
     launch_age: f32,
     /// Whole-body angular momentum held constant in free flight.
     flight_l: Option<[f32; 3]>,
+    /// This is the last step before a vault.
+    vaulting: bool,
     /// The body has seen the floor coming and opens out of a tuck to meet it with the feet.
     opening: bool,
 }
@@ -158,6 +160,11 @@ impl PushOff {
         matches!(self.phase, PushPhase::Gather | PushPhase::Extend)
     }
 
+    /// The last step of a run-up, which takes `coil` (s) to load, this deep.
+    pub(crate) fn begin_vault(&mut self, coil: f32, depth: f32) {
+        *self = Self { phase: PushPhase::Gather, gather_time: coil, depth, vaulting: true, held: self.held, ..Default::default() };
+    }
+
     /// Coil intensity `[0, 1]` for the subconscious pose.
     pub fn coil(&self) -> f32 {
         match self.phase {
@@ -191,6 +198,9 @@ impl PushOff {
 
     /// Which jump the keys pressed with this push make.
     pub fn pressed_for(&self, running: bool) -> Move {
+        if self.vaulting {
+            return Move::SpeedVault;
+        }
         let t = &self.throw;
         if t.kick_left || t.kick_right {
             Move::Corkscrew
@@ -334,7 +344,7 @@ impl ParkourWorld {
         let support = self.foot_support();
 
         // Touchdown: the ground can act again once the body falls and a foot arrives.
-        if self.push.launched {
+        if self.push.launched && !self.vault.is_airborne() {
             let falling = telem.pelvis_vel[1] < 0.5 && self.push.launch_age > 0.06;
             if (falling && support.clearance.iter().any(|c| *c < 0.20))
                 || (self.push.launch_age > 0.12 && self.touches_anything())
@@ -358,6 +368,7 @@ impl ParkourWorld {
                     return;
                 }
                 self.push.phase = PushPhase::Gather;
+                self.push.vaulting = false;
                 self.push.unsupported = 0.0;
                 self.push.throw = Throw::default();
                 // A leg swung or arms raised a moment ago swing back with the coil and go again.
@@ -381,7 +392,9 @@ impl ParkourWorld {
                 self.push.collect_throw(input);
             }
             PushPhase::Gather => {
-                self.push.collect_throw(input);
+                if !self.push.vaulting {
+                    self.push.collect_throw(input);
+                }
                 // A runner's feet are off the ground between steps. That is still a run-up; a drop
                 // with no floor in reach isn't.
                 let floor_in_reach = support.clearance.iter().any(|c| *c < 0.35);
@@ -400,10 +413,11 @@ impl ParkourWorld {
                 } else {
                     self.push.gather_time
                 };
-                let gather_time = (gather_time + self.wind_up_change()).max(0.08);
+                let gather_time = (gather_time + self.wind_up_change()).max(if self.push.vaulting { 0.03 } else { 0.08 });
                 if self.push.time >= gather_time
                     && support.count() > 0
                     && telem.pelvis_vel[1] > -0.6
+                    && (!self.push.vaulting || self.last_foot_stands(&support) || self.push.time > gather_time + 0.12)
                 {
                     self.begin_extension(telem, &support);
                 }
@@ -473,6 +487,9 @@ impl ParkourWorld {
             dir.y * speed + com_vel.y.max(0.0) * 0.5,
             com_vel.z + dir.z * speed,
         ];
+        if self.push.vaulting {
+            self.push.target_vel = self.vault_take_off(speed).into();
+        }
         self.push.extend_time = (2.0 * stroke * FULL_STROKE / speed.max(1.0)).clamp(0.07, 0.16);
         self.push.phase = PushPhase::Extend;
         self.push.time = 0.0;
@@ -530,7 +547,10 @@ impl ParkourWorld {
         // With nothing thrown, balance uses the same small offset to leave the ground without spin.
         let impulse = mass * dv.norm();
         let lever = self.throw_moment();
-        let moment = if lever.norm() > 0.01 {
+        let moment = if self.push.vaulting {
+            let tip = (self.vault_tips() - l_before) * (dt / left.max(dt)).min(1.0);
+            tip.cap_magnitude(MAX_LEVER * impulse)
+        } else if lever.norm() > 0.01 {
             lever * impulse
         } else {
             let stop = -l_before * (4.0 * dt / left.max(dt)).min(1.0);
@@ -593,19 +613,10 @@ impl ParkourWorld {
     /// Adds `dl` of angular momentum about the center of mass as a rigid rotation of the whole
     /// body, leaving its linear momentum unchanged.
     pub(crate) fn add_angular_momentum(&mut self, dl: Vector<Real>) {
-        let (com, _) = self.compute_com_state();
-        let mut inertia = Matrix::<Real>::zeros();
-        for &h in &self.rig.bodies {
-            let rb = &self.rigid_body_set[h];
-            let r = rb.center_of_mass().coords - com;
-            let q = rb.position().rotation.to_rotation_matrix().into_inner();
-            let local = rb.mass_properties().local_mprops.reconstruct_inertia_matrix();
-            inertia += q * local * q.transpose()
-                + (Matrix::identity() * r.norm_squared() - r * r.transpose()) * rb.mass();
-        }
-        let Some(inv) = inertia.try_inverse() else {
+        let Some(inv) = self.inertia_about_com().try_inverse() else {
             return;
         };
+        let (com, _) = self.compute_com_state();
         let dw = inv * dl;
         for &h in &self.rig.bodies {
             let rb = &mut self.rigid_body_set[h];
@@ -616,9 +627,28 @@ impl ParkourWorld {
         }
     }
 
+    /// Rotational inertia of the whole body, as it is posed now, about its center of mass.
+    pub(crate) fn inertia_about_com(&self) -> Matrix<Real> {
+        let (com, _) = self.compute_com_state();
+        let mut inertia = Matrix::<Real>::zeros();
+        for &h in &self.rig.bodies {
+            let rb = &self.rigid_body_set[h];
+            let r = rb.center_of_mass().coords - com;
+            let q = rb.position().rotation.to_rotation_matrix().into_inner();
+            let local = rb.mass_properties().local_mprops.reconstruct_inertia_matrix();
+            inertia += q * local * q.transpose()
+                + (Matrix::identity() * r.norm_squared() - r * r.transpose()) * rb.mass();
+        }
+        inertia
+    }
+
     /// In free flight nothing outside the body can turn it. Muscles only trade rotation between
     /// body parts, so whatever a step changed in the total is given back.
     pub(crate) fn hold_flight_momentum(&mut self, was_airborne: bool, dt: f32, head_turn: f32) {
+        if self.vault.phase == crate::vault::VaultPhase::OnHand {
+            self.push.flight_l = self.turn_with_the_hand_only();
+            return;
+        }
         if !was_airborne || self.touches_anything() {
             self.push.flight_l = None;
             self.push.opening = false;
@@ -630,7 +660,9 @@ impl ParkourWorld {
             let pelvis = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
             let nearly_up = (pelvis.rotation * Vector::y()).y > 0.3;
             let head_turn = if self.push.opening && nearly_up { 0.0 } else { head_turn };
-            self.steer_twist(l, dt, head_turn);
+            if !self.vault.is_airborne() {
+                self.steer_twist(l, dt, head_turn);
+            }
         }
         if self.push.flight_l.is_none() && !self.push.launched && self.push.phase == PushPhase::Idle {
             self.last_push_of_the_foot();

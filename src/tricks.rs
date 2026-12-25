@@ -283,10 +283,10 @@ impl TrickDetector {
         // Track tactile parkour events (vaults, safety rolls, wall-kicks, ramp launches)
         if telem.just_vaulted {
             self.had_vault = true;
-            if self.phase == TrickPhase::Normal {
-                // Award immediate stylish Speed Vault in the combo chain!
-                self.award_trick(RecognizedTrick::SpeedVault, true, telem);
-            }
+        }
+        if telem.just_cleared && self.had_vault && self.phase == TrickPhase::Normal {
+            // It counts once the body is over.
+            self.award_trick(RecognizedTrick::SpeedVault, true, telem);
         }
         if telem.just_rolled {
             // Award smooth Parkour Safety Roll in the combo chain (even if pre-landing forward lean briefly tilted torso!)

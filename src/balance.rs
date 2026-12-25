@@ -511,7 +511,7 @@ impl ParkourWorld {
     }
 
     /// The spot below a sole that is within `gap` of the floor.
-    fn near_floor(&self, side: usize, gap: f32) -> Option<V> {
+    pub(crate) fn near_floor(&self, side: usize, gap: f32) -> Option<V> {
         let p = self.sole(side);
         let floor = self.sample_surface_y(p.x, p.y + 0.35, p.z, 6.0);
         (p.y - floor < gap).then_some(vector![p.x, floor, p.z])
@@ -531,7 +531,7 @@ impl ParkourWorld {
     }
 
     /// Hip and knee angles that put the sole at `target`.
-    fn leg_to(&self, side: usize, target: V) -> ([f32; 3], f32) {
+    pub(crate) fn leg_to(&self, side: usize, target: V) -> ([f32; 3], f32) {
         const THIGH: f32 = 0.40;
         const SHIN: f32 = 0.45;
         let rot = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position().rotation;

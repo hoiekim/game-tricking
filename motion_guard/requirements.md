@@ -205,7 +205,7 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 ### speed-vault: Speed vault
 - **Wanted:** Over the crate with a hand on it and the legs passing at the side, without slowing down much. Only what the hands and feet push lifts the body: nothing pulls it up to stand on the crate.
 - **Look for:** Limbs through the crate, a body that rises to its feet on top without pushing itself up, a stop up there, a stumble behind it.
-- **Limits:** `recognised = 1`, `fell = 0`, `lowest_speed >= 1.5`, `end_tilt <= 32`
+- **Limits:** `recognised = 1`, `fell = 0`, `lowest_speed >= 1.5`, `end_tilt <= 32`, `second_rise <= 5`
 - **Asked:** Included because the game has it; the lift on Dec 24, 2026.
 
 ### safety-roll: Safety roll

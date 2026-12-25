@@ -940,8 +940,9 @@ fn camera_follow_system(
     let target_roll = if rig.follow_inversion {
         0.0
     } else {
+        // (To the side of the hand that carries the body.)
         let vault_roll = if sim.world.speed_vault_timer > 0.0 {
-            0.105
+            if sim.world.vault.hand_used() == 0 { 0.105 } else { -0.105 }
         } else {
             0.0
         };

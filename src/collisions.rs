@@ -443,7 +443,7 @@ impl ParkourWorld {
         let Some(last) = self.collisions.last_pose.replace(pose) else { return };
         let (now, was) = (pose.joints(), last.joints());
         let filter = Self::env_query_filter();
-        let vault_ready = self.compute_telemetry().obstacle_vault_ready;
+        let vault_ready = self.compute_telemetry().low_obstacle_ahead;
         let touches = (0..now.len()).any(|i| {
             let way = (now[i] - was[i]) / dt;
             let (p, speed) = (now[i], way.length());
@@ -582,7 +582,7 @@ impl ParkourWorld {
     }
 
     pub(crate) fn in_deliberate_move(&self) -> bool {
-        self.speed_vault_timer > 0.0
+        self.vault.is_active()
             || self.parkour_roll_timer > 0.0
             || self.takeoff_drive.remaining > 0.0
             || self.push.phase != PushPhase::Idle

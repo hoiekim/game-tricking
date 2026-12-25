@@ -95,9 +95,23 @@ A forward bend together with a turn of the head is a butterfly twist: the chest 
 
 **The visible feet.** The simulated legs end in a rounded tip. In the crouch, the push and the landing of the tricks in `SOLES_HELD` the visible foot stands flat on the floor, and where the ankle can't bend that far its heel comes up (`stand_on_the_soles`).
 
-The hand-plant push (Cart-Full), the vault and the wall-kick still use their own `TakeoffDrive`.
+The hand-plant push (Cart-Full) and the wall-kick still use their own `TakeoffDrive`.
 
 `cargo run --release --example push_report` prints what each scripted push in `demo_scripts::PUSH_CASES` does (takeoff time, height, angular momentum), and `--capture-run-video <dir> --push-review` renders them.
+
+### Speed vault (`src/vault.rs`)
+
+What gets the body over an obstacle is what a person has:
+
+1. **Run-up**: a vault can be asked for from 0.8 m plus half a second before the obstacle. The run goes on, and the last strides get a little shorter or longer so that a foot stands where the push has to come from.
+2. **Push of a leg**: the push-off above, on one foot, no stronger than in a running jump. It passes a little beside the center of mass, which tips the body towards the hand.
+3. **Flight**: only gravity acts. The legs fold up to the side.
+4. **Hand**: the hand across from the foot that pushed (either one) goes onto the obstacle. While it is there, one force acts at the palm: up to 0.8 times the body's weight, never a pull, and no more sideways than skin holds on wood or steel. It lifts the body a little and, passing beside the center of mass, turns it back for the landing. A hand that has slipped off its spot pushes on nothing.
+5. **Flight and landing**: the legs open once they are past the far edge. Nothing holds the body before a sole is within 6 cm of the floor. From there it is an ordinary landing at a run.
+
+Nothing holds the height of the body or turns it upright on the way. Too slow, too close or too late, it runs into the obstacle or comes down on it, and what happens then is up to balance and falling.
+
+`Style` holds the timing, the leans and the folds for a deep block, a rail and a low block, and what changes with the speed. A vault mixes them by the depth and height of its obstacle.
 
 ### Free fall
 

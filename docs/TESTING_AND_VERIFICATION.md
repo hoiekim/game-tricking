@@ -151,6 +151,11 @@ Plays the runs of `src/obstacle_cases.rs` (14 courses at walk, jog and sprint).
 
 `cargo run --release --example obstacle_report` prints a table of all runs, and with a name (`rail-sprint`) one run step by step.
 
+### `tests/vault_tests.rs` (3 tests)
+1. `in_a_vault_only_the_hand_and_gravity_act_on_the_body`: adds up every force and moment in the air; what isn't gravity, a touch or air drag has to be one hand's push at the spot where it lies.
+2. `a_vault_comes_off_from_nearly_every_run_up`: 64 run-ups at the crate and the rail. The hips never rise a second time and the body never stands up on top.
+3. `too_slow_or_too_late_does_not_get_over_the_crate`.
+
 ### `tests/gait_contact_tests.rs` (2 tests, 1 ignored)
 1. `gait_report_records_contacts_and_steps` — Sanity check that the gait recorder finds foot contacts and alternating strikes on the empty runway floor.
 2. `sprint_feet_stay_planted_and_timing_is_human` (`#[ignore]` until mocap tracking lands, issue #1) — Gait gate: planted-foot skate, step frequency, duty factor and flight time against motion-capture practice and published runner data. Run with `cargo test --release --test gait_contact_tests -- --ignored --nocapture`.

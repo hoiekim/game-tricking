@@ -80,8 +80,6 @@ const LANDING_WATCH: f32 = 0.5;
 pub(crate) const RUNNING_CROUCH: f32 = 0.45;
 /// Speed of a run with the stick all the way (m/s).
 pub(crate) const FULL_RUN: f32 = 5.5;
-/// The hands on the obstacle carry the body for this long after the push of a speed vault (s).
-const VAULT_CARRIES: f32 = 0.45;
 /// Coming up out of a safety roll into the run takes this long (s).
 const ROLL_CARRIES: f32 = 0.75;
 /// A landing that keeps going forward faster than this (m/s) runs on.
@@ -182,10 +180,12 @@ pub struct FallState {
     lying_time: f32,
     /// Seconds left in which the last landing can still go wrong.
     landing_watch: f32,
-    /// Seconds left in which a speed vault or a safety roll still carries the body.
+    /// Seconds left in which a safety roll still carries the body, or a vault is under way.
     vault_time: f32,
     /// This flight began with a speed vault.
     pub(crate) vaulted: bool,
+    /// It is coming down from a vault over an obstacle, not out of a roll.
+    pub(crate) crossed: bool,
     /// The last landing was that of a runner, who carries on in stride.
     runs_on: bool,
     /// The last landing had to be fought for, so its support stays limited to what feet can give.
@@ -515,7 +515,7 @@ impl ParkourWorld {
                     || (launched && com_vel.y > 0.0);
                 self.fall.vault_time =
                     if self.speed_vault_timer > 0.0 {
-                        VAULT_CARRIES
+                        dt
                     } else if self.parkour_roll_timer > 0.0 {
                         ROLL_CARRIES
                     } else {
@@ -523,6 +523,8 @@ impl ParkourWorld {
                     };
                 self.fall.vaulted = self.fall.vault_time > 0.0
                     || (self.fall.vaulted && (self.fall.air_time + landed_after > 0.0 || self.fall.landing_watch > 0.0));
+                self.fall.crossed = self.speed_vault_timer > 0.0
+                    || (self.fall.crossed && self.fall.vaulted && self.parkour_roll_timer <= 0.0);
                 if pushing_off
                     || self.fall.vault_time > 0.0
                     || self.in_controlled_ground_move(&input, telem)
@@ -755,10 +757,12 @@ impl ParkourWorld {
         })
     }
 
-    /// How far the visible feet of a trick are held to the floor `[0, 1]`: as far as they don't run.
+    /// How far the visible feet of a trick are held to the floor `[0, 1]`: as far as they don't run,
+    /// and just after a vault.
     pub(crate) fn sole_hold(&self) -> f32 {
         let run = self.foot_lock.run_moment().map_or(0.0, |m| m.weight);
-        (self.sole_hold / 0.3).min(1.0) * (1.0 - run)
+        let landed = if self.fall.crossed { (self.fall.landing_watch / 0.15).min(1.0) } else { 0.0 };
+        ((self.sole_hold / 0.3).min(1.0) * (1.0 - run)).max(landed)
     }
 
     /// How flat a foot this far above the floor is held to it (0 to 1): coming down, for a moment
@@ -826,6 +830,7 @@ impl ParkourWorld {
             self.push = Default::default();
             self.parkour_roll_timer = 0.0;
             self.speed_vault_timer = 0.0;
+            self.vault = Default::default();
             self.landing_crouch = 0.0;
             self.ground_tuck = 0.0;
             self.run_blend = 0.0;
@@ -882,7 +887,7 @@ impl ParkourWorld {
 
     /// Carries on from a landing on the feet that isn't simply stable. A shaky one is fought for.
     /// In a lost one nothing holds the body up: it goes over, reaching for the ground.
-    fn leave_the_feet(&mut self, landing: Landing) {
+    pub(crate) fn leave_the_feet(&mut self, landing: Landing) {
         self.step_landed_speed = self.step_landed_speed.max(self.fall.impact_speed);
         if landing == Landing::Lost {
             self.begin_fall_phase(FallPhase::Bracing);

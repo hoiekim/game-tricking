@@ -67,6 +67,7 @@ pub const NUMBERS: &[Number] = &[
     n("flip", "Flip", "°", 0, 8.0),
     n("twist", "Twist", "°", 0, 10.0),
     n("peak", "Highest hips", "m", 2, 0.03),
+    n("second_rise", "Hips rise again in the air by", "cm", 1, 1.0),
     n("lowest_head", "Lowest head", "cm", 0, 3.0),
     n("camera_time", "Time until the camera is behind", "s", 2, 0.05),
     n("camera_off", "Camera off from behind at the end", "°", 1, 1.0),
@@ -119,6 +120,24 @@ fn top(v: impl Iterator<Item = f32>) -> f32 {
 
 fn low(v: impl Iterator<Item = f32>) -> f32 {
     v.fold(f32::MAX, f32::min)
+}
+
+/// How far (m) the hips go up again after the first top of a leap, until they are back down at `floor`.
+/// Free flight has one top. What rises a second time is pushed, by a hand or by nothing.
+fn second_rise(height: &[f32], floor: f32) -> f32 {
+    let up = height.iter().skip_while(|y| **y < floor).take_while(|y| **y >= floor);
+    let (mut highest, mut lowest, mut rise) = (f32::MIN, None::<f32>, 0.0f32);
+    for &y in up {
+        // (Half a centimeter tells a top from the noise around it.)
+        if lowest.is_none() && y > highest - 0.005 {
+            highest = highest.max(y);
+            continue;
+        }
+        let low = lowest.map_or(y, |l| l.min(y));
+        lowest = Some(low);
+        rise = rise.max(y - low);
+    }
+    rise
 }
 
 /// Shortest distance between the lines a-b and c-d.
@@ -225,6 +244,11 @@ pub fn measure(scene: &Scenario, played: &Played) -> Values {
                 put("end_tilt", tilt(&joints[last]));
                 put("fell", (0..count).any(falling) as u8 as f32);
                 put("lowest_speed", low((count / 5..count).map(speed)));
+                if matches!(scene.kind, Kind::Trick(Name::SpeedVault)) {
+                    // (No stride lifts the hips this high.)
+                    let height: Vec<f32> = joints.iter().map(|j| hips(j).y).collect();
+                    put("second_rise", 100.0 * second_rise(&height, 1.20));
+                }
             } else {
                 airborne(played, &joints, &mut put);
             }

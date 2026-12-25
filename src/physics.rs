@@ -192,8 +192,10 @@ pub struct PhysicsTelemetry {
     pub wall_contact: bool,
     /// Outward horizontal normal of nearby/contacted wall `[nx, 0.0, nz]`
     pub wall_normal: [f32; 3],
-    /// True when facing a vaultable ledge or crate ahead
+    /// True when a vault over the ledge or crate ahead can be asked for (`crate::vault`)
     pub obstacle_vault_ready: bool,
+    /// Something low enough to get over is right ahead
+    pub low_obstacle_ahead: bool,
     /// Top Y elevation of the vaultable obstacle directly ahead (when `obstacle_vault_ready`)
     pub obstacle_top_y: f32,
     /// Active landing shock-absorption crouch intensity `[0..1]`
@@ -206,8 +208,10 @@ pub struct PhysicsTelemetry {
     pub roll_flip_rate: f32,
     /// Current gait cycle phase (radians) for footstep audio sync
     pub gait_phase: f32,
-    /// True on the frame a hand-vault launches over a crate or rail
+    /// True on the frame the hand comes down on a crate or rail in a vault
     pub just_vaulted: bool,
+    /// True on the frame a vault comes down behind what it crossed
+    pub just_cleared: bool,
     /// True on the frame a landing transitions into a Parkour Safety Shoulder Roll
     pub just_rolled: bool,
     /// True on the frame an airborne wall-kick fires off a vertical wall
@@ -399,6 +403,7 @@ pub struct ParkourWorld {
     pub prev_pose: Option<crate::subconscious::CoordinatedPoseTargets>,
     /// Per-step tactile event flags pulsed on vault, roll, wall-kick, or touchdown
     pub step_vaulted: bool,
+    pub step_cleared: bool,
     pub step_rolled: bool,
     pub step_wall_kicked: bool,
     pub step_landed_speed: f32,
@@ -406,7 +411,9 @@ pub struct ParkourWorld {
     pub parkour_roll_timer: f32,
     /// Cooldown preventing involuntary back-to-back safety rolls from brief post-roll stride hops
     pub parkour_roll_cooldown: f32,
-    /// Active Side-Sweep Speed Vault shaping timer (seconds remaining)
+    /// Vault over an obstacle: run-up, push of a leg, push of the hand
+    pub vault: crate::vault::Vault,
+    /// Seconds until a vault in the air comes down (0 when there is none)
     pub speed_vault_timer: f32,
     /// Smoothly blended grounded tuck / crouch intensity `[0..1]` when holding Shift on the ground
     pub ground_tuck: f32,
@@ -599,6 +606,8 @@ impl ParkourWorld {
             push: crate::push_off::PushOff::default(),
             prev_pose: None,
             step_vaulted: false,
+            step_cleared: false,
+            vault: crate::vault::Vault::default(),
             step_rolled: false,
             step_wall_kicked: false,
             step_landed_speed: 0.0,
@@ -1176,6 +1185,7 @@ impl ParkourWorld {
     pub fn step(&mut self, dt: f32, input: LimbInput) -> PhysicsTelemetry {
         let prev_gait_phase = self.gait_phase;
         self.step_vaulted = false;
+        self.step_cleared = false;
         self.step_rolled = false;
         self.step_wall_kicked = false;
         self.step_landed_speed = 0.0;
@@ -1203,7 +1213,12 @@ impl ParkourWorld {
             input.move_dir = self.mind_walls(actual_dt, input.move_dir, &input, &pre);
             let held = input;
             let input = self.update_fall(actual_dt, input, &pre);
-            let input = self.finish_rotation(input);
+            let mut input = self.finish_rotation(input);
+            let pressed = input;
+            // Once a vault has begun, the limbs are busy with it. Keys still held change nothing.
+            if self.vault.is_active() {
+                input = LimbInput { move_dir: input.move_dir, head_turn: input.head_turn, ..Default::default() };
+            }
             self.momentum.update(actual_dt, &input);
             if pre.hands_grounded {
                 self.recent_hand_plant_timer = 0.22;
@@ -1235,14 +1250,14 @@ impl ParkourWorld {
             );
             // Strictly enforce human anatomical joint ranges of motion top-down across all 10 joints
             self.enforce_anatomical_joint_limits();
-            // (In a vault, a safety roll or a cartwheel entry the body is held up by something.)
+            // (On the hand in a vault, in a safety roll or a cartwheel entry the body is held up by something.)
             let cartwheel_entry = !self.push.launched
                 && pre.height_above_ground < 1.15
                 && input.arm_raise < -0.25
                 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35);
             let airborne = self.takeoff_drive.remaining <= 0.0
                 && self.fall.phase != crate::falling::FallPhase::GettingUp
-                && self.speed_vault_timer <= 0.0
+                && self.vault.phase != crate::vault::VaultPhase::OnHand
                 && self.parkour_roll_timer <= 0.0
                 && !cartwheel_entry
                 && self.push.phase != PushPhase::Extend
@@ -1253,8 +1268,8 @@ impl ParkourWorld {
             self.feel_collisions(actual_dt, velocity_before, on_feet);
 
             self.prev_feet_grounded = pre.feet_grounded;
-            self.prev_push_off = input.push_off;
-            self.prev_tucked = input.arm_tuck;
+            self.prev_push_off = pressed.push_off;
+            self.prev_tucked = pressed.arm_tuck;
         }
 
         self.cartwheeling = self.is_doing(&[Move::CartFull]);
@@ -1270,15 +1285,17 @@ impl ParkourWorld {
     }
 
     fn apply_limb_controls(&mut self, dt: f32, input: LimbInput, telem: &PhysicsTelemetry) {
-        let hand_vault = telem.obstacle_vault_ready && input.arm_raise < -0.2;
+        self.update_vault(dt, &input, telem);
+        let hand_vault = telem.obstacle_vault_ready && input.arm_raise < -0.2 || self.vault.is_active();
         let hand_plant =
             input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35);
-        let wall_kick = telem.wall_contact && !telem.feet_grounded && !telem.obstacle_vault_ready;
+        let wall_kick = telem.wall_contact && !telem.feet_grounded && !telem.low_obstacle_ahead;
         let push_allowed = !hand_vault
             && !hand_plant
             && self.takeoff_drive.remaining <= 0.0
             && self.parkour_roll_timer <= 0.0
-            && self.speed_vault_timer <= 0.0;
+            && self.speed_vault_timer <= 0.0
+            || self.vault.phase == crate::vault::VaultPhase::LegPush;
         self.update_push_off(dt, &input, telem, push_allowed, wall_kick);
         self.update_move_clock(dt, &input, telem);
         let input = self.push.shape_input(input);
@@ -1331,7 +1348,7 @@ impl ParkourWorld {
                 self.step_rolled = true;
             }
             // (A safety roll that starts here counts as a vault from the next step on.)
-            if runs_on && !self.fall.vaulted && self.parkour_roll_timer <= 0.0 {
+            if runs_on && (!self.fall.vaulted || self.fall.crossed) && self.parkour_roll_timer <= 0.0 {
                 self.carry_on_the_stride(telem);
             }
         } else if telem.feet_grounded
@@ -1353,12 +1370,6 @@ impl ParkourWorld {
         self.landing_crouch = (self.landing_crouch - dt * 3.1).max(0.0);
         self.parkour_roll_timer = (self.parkour_roll_timer - dt).max(0.0);
         self.parkour_roll_cooldown = (self.parkour_roll_cooldown - dt).max(0.0);
-        self.speed_vault_timer = (self.speed_vault_timer - dt).max(0.0);
-        // (Feet that brush the obstacle on the way up over it haven't landed.)
-        let landed = telem.feet_grounded && telem.pelvis_vel[1] < 0.5;
-        if landed && self.takeoff_drive.remaining <= 0.0 && self.speed_vault_timer < 0.62 {
-            self.speed_vault_timer = 0.0;
-        }
 
         let move_mag = (input.move_dir[0].powi(2) + input.move_dir[1].powi(2))
             .sqrt()
@@ -1373,7 +1384,7 @@ impl ParkourWorld {
             && self.parkour_roll_timer <= 0.0
             && self.landing_crouch < 0.05
             && !input.push_off
-            && !telem.obstacle_vault_ready
+            && !telem.low_obstacle_ahead
             && telem.pelvis_pos[1] - telem.ground_y < 1.1
             && self.takeoff_drive.remaining <= 0.0
             && !self.push.launched
@@ -1468,7 +1479,7 @@ impl ParkourWorld {
         let wall_blocked = telem.wall_contact && moving_into_wall > 0.35;
         let wall_brace = if matches!(self.walls.does, crate::walls::AtWall::Along(_)) {
             0.0
-        } else if telem.wall_contact && !telem.obstacle_vault_ready {
+        } else if telem.wall_contact && !telem.low_obstacle_ahead {
             (0.45 + 0.55 * moving_into_wall).clamp(0.0, 1.0)
         } else {
             0.0
@@ -1529,6 +1540,7 @@ impl ParkourWorld {
             };
             let edited = self.run_edits.at_speed(self.gait_speed).number(Number::StepRate);
             let cadence = cadence + edited * std::f32::consts::PI * settled;
+            let cadence = if matches!(self.vault.phase, crate::vault::VaultPhase::RunUp | crate::vault::VaultPhase::LegPush) { cadence * self.vault.step_rate.max(0.5) } else { cadence };
             self.gait_phase = (self.gait_phase + dt * cadence) % (std::f32::consts::TAU);
         } else {
             self.run_blend = (self.run_blend - dt * 6.5).max(0.0);
@@ -1568,12 +1580,8 @@ impl ParkourWorld {
             0.0
         };
 
-        // Smooth bell-curve envelopes for Side-Sweep Speed Vault and Parkour Safety Shoulder Roll
-        let speed_vault = if self.speed_vault_timer > 0.0 {
-            ((self.speed_vault_timer / 0.76) * std::f32::consts::PI).sin().clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        // Smooth envelopes for the shape of a vault and the Parkour Safety Shoulder Roll
+        let speed_vault = self.vault.shape();
         let parkour_roll = if self.parkour_roll_timer > 0.0 {
             ((self.parkour_roll_timer / 0.52) * std::f32::consts::PI).sin().clamp(0.0, 1.0)
         } else {
@@ -1655,6 +1663,7 @@ impl ParkourWorld {
             telem,
             &pose_ctx,
         );
+        self.shape_vault(&mut raw_pose);
         self.edit_aim(&mut raw_pose, &self.joint_limits);
 
         // Smooth per-joint slew-rate limiter eliminates unnatural 50 deg/frame snaps during abrupt
@@ -1774,6 +1783,7 @@ impl ParkourWorld {
             let g = gain(auth.torso);
             let sp_stiff = if self.parkour_roll_timer > 0.0 { 2600.0 } else { 1450.0 * g };
             let sp_damp = if self.parkour_roll_timer > 0.0 { 95.0 } else { 78.0 * g.sqrt() };
+            let (sp_stiff, sp_damp) = if self.vault.is_airborne() { (crate::vault::SPINE_HOLDS, 2.0 * crate::vault::SPINE_HOLDS.sqrt()) } else { (sp_stiff, sp_damp) };
             j.data.set_motor_position(JointAxis::AngX, t[0], sp_stiff, sp_damp);
             j.data.set_motor_position(JointAxis::AngY, t[1], 800.0, 62.0);
             j.data.set_motor_position(JointAxis::AngZ, t[2], sp_stiff, sp_damp);
@@ -1875,6 +1885,8 @@ impl ParkourWorld {
             j.data.set_motor_position(JointAxis::AngX, pose.r_elbow_x, el_stiff, el_damp);
         }
 
+        self.reach_with_hand();
+
         let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) =
             if self.parkour_roll_timer > 0.0 {
                 // Strong compact ball tuck during Parkour Safety Roll (prevents centrifugal leg flop!)
@@ -1884,7 +1896,8 @@ impl ParkourWorld {
                 (5200.0, 122.0, 4800.0, 4400.0, 110.0)
             } else if self.speed_vault_timer > 0.0 {
                 // Crisp tucked sideways Speed Vault knee clearance
-                (3800.0, 108.0, 3600.0, 3800.0, 106.0)
+                let (hips, knees) = (crate::vault::HIPS_HOLD, crate::vault::KNEES_HOLD);
+                (hips, 1.75 * hips.sqrt(), hips, knees, 1.75 * knees.sqrt())
             } else if in_cartwheel_motor {
                 // Smooth gymnastic V-split hip abduction during Cartwheel handstand
                 (2100.0, 96.0, 2800.0, 1800.0, 90.0)
@@ -2000,7 +2013,7 @@ impl ParkourWorld {
                 let closing = -pelvis_linvel.dot(&wall_n);
                 if into < 0.0 && (closing < crate::collisions::STOPS_IN_A_STEP || self.collisions.let_go > 0.0) {
                     // Right up to something low, and to a wall as far as the hands reach.
-                    let stop = if telem.obstacle_vault_ready { 0.34 } else { self.arms_length() };
+                    let stop = if telem.low_obstacle_ahead { 0.34 } else { self.arms_length() };
                     // Closer than that, a step back makes room for the hands.
                     let room = (3.0 * (self.gap_ahead(-wall_n, telem) - stop)).max(-0.6);
                     desired_vel -= wall_n * (into + room).min(0.0);
@@ -2089,6 +2102,9 @@ impl ParkourWorld {
             // A landing gets no more help than the ground can give through the feet.
             if self.fall.is_landing() {
                 (forces, torques) = self.limit_to_soles(forces, torques);
+            } else if self.fall.crossed && (0..2).all(|i| self.near_floor(i, crate::vault::SOLE_AT_FLOOR).is_none()) {
+                // Coming down from a vault, nothing pushes before a foot is there.
+                (forces, torques) = ([Vector::zeros(); 2], [Vector::zeros(); 2]);
             }
             for (h, (f, t)) in [pelvis_h, torso_h].into_iter().zip(forces.into_iter().zip(torques)) {
                 let rb = &mut self.rigid_body_set[h];
@@ -2101,6 +2117,7 @@ impl ParkourWorld {
         // Arms extend straight overhead (~159 deg) while weight-bearing vertical support holds pelvis
         // at ~0.89m (palms firmly planted on concrete) and head safely >= 0.44m ABOVE the floor!
         if wants_bend_down
+            && !self.vault.is_active()
             && self.takeoff_drive.remaining <= 0.0
             && (telem.feet_grounded || telem.hands_grounded || telem.height_above_ground < 1.15)
         {
@@ -2170,6 +2187,8 @@ impl ParkourWorld {
             || (input.push_off && telem.torso_up_dot < 0.35);
 
         if hands_in_contact_window
+            && !self.vault.is_active()
+            && !self.fall.crossed
             && self.takeoff_drive.remaining <= 0.0
             && (input.kick_left || input.kick_right || input.push_off)
         {
@@ -2230,55 +2249,6 @@ impl ParkourWorld {
                 self.foot_push_cooldown = 0.35;
                 self.recent_hand_plant_timer = 0.0;
             }
-        }
-
-        // 4b. Parkour Obstacle Hand-Vault (facing a crate/plinth/rail + planting hands O + Push Off Space)
-        if telem.feet_grounded
-            && telem.obstacle_vault_ready
-            && input.push_off
-            && input.arm_raise < -0.2
-            && self.vault_cooldown <= 0.0
-            && self.foot_push_cooldown <= 0.0
-        {
-            let obs_rel_h = (telem.obstacle_top_y - telem.ground_y).clamp(0.35, 1.55);
-            // Pelvis starts ~0.88m above ground; aim apex ~1.02m above obstacle top so tucked knees clear cleanly!
-            let rise = (obs_rel_h + 1.02 - 0.88).clamp(0.70, 1.62);
-            let vault_vy = (2.0 * 14.5 * rise).sqrt().clamp(4.50, 6.85);
-            let vault_fwd = if obs_rel_h < 0.72 {
-                // Sleek low-arc speed-vault over waist-high steel rails!
-                4.95 + (telem.speed_horiz * 0.22).min(1.1)
-            } else {
-                // Clean upright-sideways Speed Vault clearing the crate without clipping the front rim!
-                4.55 + (telem.speed_horiz * 0.22).min(1.1)
-            };
-            self.move_clock.begin(Move::SpeedVault);
-            let target_v = heading_fwd * vault_fwd + Vector::y() * vault_vy * self.push_effort();
-            self.takeoff_drive = TakeoffDrive {
-                remaining: 0.09,
-                target_vel: [target_v.x, target_v.y, target_v.z],
-                target_angvel: [0.0, 0.0, 0.0],
-                drive_angvel: false,
-            };
-            self.step_vaulted = true;
-            self.speed_vault_timer = 0.76;
-            self.vault_cooldown = 0.55;
-            self.foot_push_cooldown = 0.50;
-        }
-
-        // Maintain crisp upright-sideways Speed Vault posture (hand pushing off obstacle, hips swept sideways,
-        // never face-planting horizontally over the crate!)
-        if self.speed_vault_timer > 0.0 && self.takeoff_drive.remaining <= 0.0 && self.parkour_roll_timer <= 0.0 {
-            let sv = ((self.speed_vault_timer / 0.76) * std::f32::consts::PI)
-                .sin()
-                .clamp(0.0, 1.0);
-            let vault_up = (Vector::y() - heading_right * (0.34 * sv) + heading_fwd * (0.14 * sv))
-                .normalize();
-            let local_up = pelvis_iso.rotation * Vector::y();
-            let p_tq = local_up.cross(&vault_up) * 260.0 - pelvis_angvel * 24.0;
-            let torso_angvel = *self.rigid_body_set[torso_h].angvel();
-            let t_tq = torso_up_w.cross(&vault_up) * 220.0 - torso_angvel * 22.0;
-            self.rigid_body_set[pelvis_h].add_torque(p_tq, true);
-            self.rigid_body_set[torso_h].add_torque(t_tq, true);
         }
 
         // 4c. Parkour Safety Shoulder Roll Momentum Flow (wall-safe 360-deg diagonal roll -> upright sprint!)
@@ -2351,14 +2321,16 @@ impl ParkourWorld {
             }
         }
 
-        // 5. Foot push-off: the ground pushes back only while a foot is on it (see push_off.rs)
+        // 5. Foot push-off: the ground pushes back only while a foot is on it (see push_off.rs), and an
+        //    obstacle only while a hand is on it (see vault.rs)
         self.apply_push_force(dt);
+        self.push_with_hand(dt);
 
         // 5b. Airborne Wall-Kick (push off a vertical wall while airborne; limb inputs add Wall-Kick Flip!)
         if !telem.feet_grounded
             && !telem.hands_grounded
             && telem.wall_contact
-            && !telem.obstacle_vault_ready
+            && !telem.low_obstacle_ahead
             && wall_n.norm_squared() > 0.5
             && input.push_off
             && !self.prev_push_off
@@ -2523,6 +2495,10 @@ impl ParkourWorld {
                     self.rigid_body_set[hb_body].add_force(-f * 0.5, true);
                 } else {
                     self.rigid_body_set[ha_body].add_force(f, true);
+                    // (In a vault nothing but the hand pushes on the body as a whole.)
+                    if self.vault.is_airborne() {
+                        self.rigid_body_set[hb_body].add_force(-f, true);
+                    }
                 }
             }
         }
@@ -3013,7 +2989,7 @@ impl ParkourWorld {
         let mut closest_dist = f32::MAX;
         let mut closest_normal = [0.0_f32, 0.0, 0.0];
         let mut wall_contact = false;
-        let mut obstacle_vault_ready = false;
+        let mut low_obstacle_ahead = false;
         let mut obstacle_top_y = ground_y;
 
         // Check chest & mid-shin heights so both tall walls and waist-high crates are sensed accurately
@@ -3055,7 +3031,7 @@ impl ParkourWorld {
                         let top_y = top_near.max(top_far);
                         let rel_h = top_y - ground_y;
                         if rel_h >= 0.35 && rel_h <= 1.55 {
-                            obstacle_vault_ready = true;
+                            low_obstacle_ahead = true;
                             obstacle_top_y = obstacle_top_y.max(top_y);
                         }
                     }
@@ -3063,7 +3039,7 @@ impl ParkourWorld {
             }
         }
 
-        (wall_contact, closest_normal, obstacle_vault_ready, obstacle_top_y)
+        (wall_contact, closest_normal, low_obstacle_ahead, obstacle_top_y)
     }
 
     /// Per-leg physical floor contact `[left, right]`: true when that shin collider has an
@@ -3306,8 +3282,11 @@ impl ParkourWorld {
 
         let heading_fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
         let heading_right = vector![self.facing_yaw.cos(), 0.0, -self.facing_yaw.sin()];
-        let (wall_contact, wall_normal, obstacle_vault_ready, obstacle_top_y) =
+        let (wall_contact, wall_normal, low_obstacle_ahead, obstacle_top_y) =
             self.probe_walls_and_obstacles(p_pos, ground_y, heading_fwd, heading_right);
+        let ahead_speed = p_vel.dot(&heading_fwd).max(0.0);
+        let vault = if feet_grounded { self.vault_ahead(p_pos, ground_y, ahead_speed) } else { None };
+        let obstacle_top_y = vault.map_or(obstacle_top_y, |(top, ..)| top);
 
         let torso_pos = torso_rb.position().translation.vector;
         let head_pos = head_rb.position().translation.vector;
@@ -3348,7 +3327,8 @@ impl ParkourWorld {
             facing_yaw: self.facing_yaw,
             wall_contact,
             wall_normal,
-            obstacle_vault_ready,
+            obstacle_vault_ready: vault.is_some(),
+            low_obstacle_ahead,
             obstacle_top_y,
             landing_crouch: self.landing_crouch,
             swing_momentum: self.momentum.cork_readiness(),
@@ -3356,11 +3336,12 @@ impl ParkourWorld {
             roll_flip_rate,
             gait_phase: self.gait_phase,
             just_vaulted: self.step_vaulted,
+            just_cleared: self.step_cleared,
             just_rolled: self.step_rolled,
             just_wall_kicked: self.step_wall_kicked,
             just_landed_speed: self.step_landed_speed,
             on_ramp,
-            in_speed_vault: self.speed_vault_timer > 0.0,
+            in_speed_vault: self.speed_vault_timer > 0.0 || self.vault.is_active(),
             in_parkour_roll: self.parkour_roll_timer > 0.0,
             total_angular_momentum: [l_com.x, l_com.y, l_com.z],
             fall_phase: self.fall.phase,

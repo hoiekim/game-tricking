@@ -359,17 +359,14 @@ pub fn compute_coordinated_pose(
         - 0.34 * jprep
         + 0.16 * jlaunch
         + 0.20 * brake
-        - 0.24 * svault
         - 0.96 * proll
         + 0.016 * breath;
     // Expressive shoulder/hip counter-rotation during walk (~8 deg swagger) & sprint (~14 deg athletic drive)
     let sub_spine_y = -stride_sin * (0.14 * walk_f + 0.11 * sprint_f)
-        + 0.30 * svault
         - 0.30 * proll
         + 0.045 * idle_w; // Subtle relaxed athletic idle shoulder turn
     let sub_spine_z = stride_sin * (0.055 * walk_f + 0.030 * sprint_f)
         + bank_z
-        - 0.32 * svault
         - 0.26 * proll
         + 0.025 * idle_w;
 
@@ -523,16 +520,6 @@ pub fn compute_coordinated_pose(
         sub_r_sh_z = sub_r_sh_z * (1.0 - jlaunch) + 0.22 * jlaunch;
         sub_l_el_x = sub_l_el_x * (1.0 - jlaunch) + 0.34 * jlaunch;
         sub_r_el_x = sub_r_el_x * (1.0 - jlaunch) + 0.34 * jlaunch;
-    }
-
-    // Authentic Side-Sweep Speed Vault: left hand pushes down/back off obstacle, right arm flares out for balance!
-    if svault > 0.02 {
-        sub_l_sh_x = sub_l_sh_x * (1.0 - svault) + 1.05 * svault;
-        sub_l_sh_z = sub_l_sh_z * (1.0 - svault) - 0.28 * svault;
-        sub_l_el_x = sub_l_el_x * (1.0 - svault) + 0.16 * svault;
-        sub_r_sh_x = sub_r_sh_x * (1.0 - svault) + 0.72 * svault;
-        sub_r_sh_z = sub_r_sh_z * (1.0 - svault) + 0.85 * svault;
-        sub_r_el_x = sub_r_el_x * (1.0 - svault) + 0.42 * svault;
     }
 
     // Parkour Safety Shoulder Roll: protective tucked arms cleanly clear of chest (zero self-collision!)
@@ -752,16 +739,6 @@ pub fn compute_coordinated_pose(
         sub_r_hip_x = sub_r_hip_x * (1.0 - jlaunch) - 0.08 * jlaunch;
         sub_l_knee_x = sub_l_knee_x * (1.0 - jlaunch) - 0.10 * jlaunch;
         sub_r_knee_x = sub_r_knee_x * (1.0 - jlaunch) - 0.10 * jlaunch;
-    }
-
-    // Authentic Side-Sweep Speed Vault: compact tucked knees sweeping stylishly sideways over obstacle!
-    if svault > 0.02 {
-        sub_l_hip_x = sub_l_hip_x * (1.0 - svault) + 1.02 * svault;
-        sub_r_hip_x = sub_r_hip_x * (1.0 - svault) + 1.20 * svault;
-        sub_l_knee_x = sub_l_knee_x * (1.0 - svault) - 1.55 * svault;
-        sub_r_knee_x = sub_r_knee_x * (1.0 - svault) - 1.75 * svault;
-        sub_l_hip_z = sub_l_hip_z * (1.0 - svault) + 0.18 * svault;
-        sub_r_hip_z = sub_r_hip_z * (1.0 - svault) + 0.50 * svault;
     }
 
     // Parkour Safety Shoulder Roll: compact tight tucked ball (zero leg-to-leg clip!)
