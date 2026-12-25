@@ -54,7 +54,10 @@ fn run(name: &str) -> Outcome {
         o.stumbled |= t.fall_phase == FallPhase::Recovering;
         o.fell |= matches!(t.fall_phase, FallPhase::Bracing | FallPhase::Limp);
         o.depth = o.depth.max(w.visible_depth_in_obstacles());
-        o.rise = o.rise.max(t.pelvis_pos[1] - start);
+        // (Falling over a barrel, the hips go up while the trunk goes down.)
+        if !o.fell {
+            o.rise = o.rise.max(t.pelvis_pos[1] - start);
+        }
         o.past = o.past.max(gone);
         (o.end_up, o.end_speed) = (t.torso_up_dot, t.speed_horiz);
     }
@@ -184,16 +187,13 @@ fn nobody_rises_from_the_floor_without_getting_up() {
 fn a_neck_never_bends_too_far() {
     for case in ObstacleCase::all() {
         let mut w = case.start();
-        let mut long = 0.0;
         for _ in 0..(3.0 / DT) as usize {
             w.step(DT, case.input());
             if w.fall.phase == FallPhase::Limp {
                 let (neck, lim) = (w.measure_joint_angles().neck, &w.joint_limits);
                 let past = |v: f32, l: [f32; 2]| (l[0] - v).max(v - l[1]).to_degrees();
                 let past = past(neck[0], lim.neck_x).max(past(neck[2], lim.neck_z));
-                // The blow of landing on the head bends it farther for a moment.
-                long = if past > 10.0 { long + DT } else { 0.0 };
-                assert!(past < 25.0 && long < 0.06, "{}: the neck is {past:.0} degrees past its limit", case.name());
+                assert!(past < 16.0, "{}: the neck is {past:.0} degrees past its limit", case.name());
             }
         }
     }
@@ -406,4 +406,49 @@ fn a_corner_stops_it_and_the_end_of_a_wall_lets_go() {
     let t = w.compute_telemetry();
     assert!(along, "follows the container's side");
     assert!(t.pelvis_pos[0] > 4.4 && t.pelvis_pos[2] < -6.0, "and turns round its end: {:?}", t.pelvis_pos);
+}
+
+/// A run from standing at `at`, with a tiny difference `nudge` in the speed of the trunk.
+fn from_standing(at: [f32; 3], nudge: f32) -> ParkourWorld {
+    let mut w = ParkourWorld::new_at(Vector::from(at));
+    let trunk = w.part_handle(BodyPart::Torso);
+    let v = *w.rigid_body_set[trunk].linvel() + Vector::new(0.6, 0.2, 1.0) * 0.001 * nudge;
+    w.rigid_body_set[trunk].set_linvel(v, true);
+    w
+}
+
+#[test]
+fn tiny_differences_never_slow_a_speed_vault_down() {
+    for nudge in -5..=5 {
+        let mut w = from_standing([-5.5, 0.94, 1.4], nudge as f32);
+        let (mut slowest, mut vaulted) = (f32::MAX, false);
+        for i in 0..132 {
+            let ready = w.compute_telemetry().obstacle_vault_ready && w.vault_cooldown <= 0.0;
+            let arm_raise = if ready { -1.0 } else { 0.0 };
+            let input = LimbInput { move_dir: [0.0, 1.0], arm_raise, push_off: ready, ..Default::default() };
+            let t = w.step(1.0 / 60.0, input);
+            vaulted |= t.just_vaulted;
+            if i > 26 {
+                slowest = slowest.min(t.speed_horiz);
+            }
+        }
+        assert!(vaulted && slowest > 1.65, "nudged by {nudge}: down to {slowest:.2} m/s");
+    }
+}
+
+#[test]
+fn landing_a_big_jump_in_front_of_a_wall_is_no_crash() {
+    for nudge in -5..=5 {
+        let mut w = from_standing([-5.6, 0.94, -6.8], nudge as f32);
+        let mut jumped = false;
+        for i in 0..220 {
+            let t = w.compute_telemetry();
+            let push_off = !jumped && t.on_ramp && t.ground_y > 0.60;
+            jumped |= push_off;
+            let stick = if i < 145 { 1.0 } else { 0.0 };
+            w.step(1.0 / 60.0, LimbInput { move_dir: [0.0, stick], push_off, ..Default::default() });
+        }
+        let t = w.compute_telemetry();
+        assert!(jumped && t.torso_up_dot > 0.97, "nudged by {nudge}: ends leaning, up {:.2}", t.torso_up_dot);
+    }
 }

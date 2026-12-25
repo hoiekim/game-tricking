@@ -55,12 +55,23 @@ const KNEES_GIVE: f32 = 0.15;
 /// Still faster than this (m/s) after so long (s), the fight for balance is lost.
 const STAGGERS_FOR: f32 = 1.0;
 const STAGGERS_AT: f32 = 1.5;
+/// Tripped at a run, the fight for balance takes at least this long (s).
+const STILL_CAUGHT: f32 = 0.35;
+/// After this long (s) a body that is upright and slower than this (m/s) for a moment has its balance.
+const STEADY_AFTER: f32 = 0.4;
+const STEADY_AT: f32 = 0.6;
+/// And that limit comes down this fast (m/s^2).
+const STAGGERS_LESS: f32 = 1.25;
 const SQUAT: f32 = 0.52;
 /// Share of the weight that such a leg goes on carrying.
 const KEEPS_UP: f32 = 0.6;
 /// Balance and drive let go from this closing speed on, and entirely this much faster (m/s).
 const LETS_GO_FROM: f32 = 1.0;
 const LETS_GO_OVER: f32 = 0.8;
+/// Legs take this much speed out of a body that is stopping (m/s^2), and a trunk is this deep from
+/// the middle of the hips to its front (m).
+const LEGS_STOP: f32 = 9.0;
+const TRUNK_DEEP: f32 = 0.15;
 /// A hit that changes the body's speed by this much (m/s) costs balance.
 const KNOCK: f32 = 1.5;
 /// So does one this strong (m/s) that catches a leg below `SHIN_HEIGHT` (m) at a run.
@@ -77,6 +88,8 @@ const NEW_HIT_AFTER: f32 = 0.25;
 /// The visible body becomes the simulated one this long before it touches (s), and stays it for
 /// this long if nothing comes of it (s).
 const MEET_BEFORE: f32 = 0.045;
+/// Before a vault can start, only this long before (s).
+const MEET_AT_LEAST: f32 = 0.022;
 const MEET_FOR: f32 = 0.40;
 /// After losing balance to a hit the player's stick does nothing until it stands again, and
 /// this long after (s).
@@ -127,6 +140,10 @@ pub struct Collisions {
     pub let_go: f32,
     /// Seconds left in which the simulated body itself is shown, not the gait.
     pub physical: f32,
+    /// The stick is let go: the legs are taking the speed out of the body.
+    stopping: bool,
+    /// Only the hands have met the obstacle, of a body that is stopping.
+    eased: bool,
     /// Seconds left in which the body can't follow the player's stick.
     pub stunned: f32,
     /// Velocity over ground that the hit left the body with, which now fights for balance.
@@ -184,6 +201,8 @@ impl Default for Collisions {
             reach: 1.22,
             let_go: 0.0,
             physical: 0.0,
+            stopping: false,
+            eased: false,
             stunned: 0.0,
             knocked: V::zeros(),
             wary: false,
@@ -226,6 +245,7 @@ impl Collisions {
     /// walk into what knocked the body back, until the stick lets go of it or it is out of reach.
     pub(crate) fn steer(&mut self, stick: [f32; 2], telem: &PhysicsTelemetry) -> [f32; 2] {
         let size = stick[0].hypot(stick[1]);
+        self.stopping = size < 0.1;
         if let (true, Some(hit)) = (self.wary, self.hit) {
             let into = -(stick[0] * hit.normal[0] - stick[1] * hit.normal[2]);
             let [x, _, z] = telem.pelvis_pos;
@@ -361,6 +381,7 @@ impl ParkourWorld {
         let Some(last) = self.collisions.last_pose.replace(pose) else { return };
         let (now, was) = (pose.joints(), last.joints());
         let filter = Self::env_query_filter();
+        let vault_ready = self.compute_telemetry().obstacle_vault_ready;
         let touches = (0..now.len()).any(|i| {
             let way = (now[i] - was[i]) / dt;
             let (p, speed) = (now[i], way.length());
@@ -371,18 +392,23 @@ impl ParkourWorld {
             // Joints of the trunk and head lie this deep in the body.
             let skin = if i <= 5 || i == 9 { 0.13 } else { 0.06 };
             let ray = Ray::new(point![p.x, p.y, p.z], vector![way.x, way.y, way.z]);
-            self.query_pipeline
-                .cast_ray_and_get_normal(
-                    &self.rigid_body_set,
-                    &self.collider_set,
-                    &ray,
-                    speed * MEET_BEFORE + skin,
-                    true,
-                    filter,
-                )
-                .is_some_and(|(_, hit)| {
-                    hit.normal.y.abs() < 0.55 && -v.dot(&hit.normal) > 0.5 * LETS_GO_FROM
-                })
+            let hit = self.query_pipeline.cast_ray_and_get_normal(
+                &self.rigid_body_set,
+                &self.collider_set,
+                &ray,
+                speed * MEET_BEFORE + skin,
+                true,
+                filter,
+            );
+            let Some((_, hit)) = hit else { return false };
+            if hit.normal.y.abs() > 0.55 || -v.dot(&hit.normal) < 0.5 * LETS_GO_FROM {
+                return false;
+            }
+            // In front of something that can be vaulted, the run goes on until a vault can start.
+            let at = p + way * hit.time_of_impact;
+            let [x, z] = [at.x - hit.normal.x * 0.08, at.z - hit.normal.z * 0.08];
+            let too_early = !vault_ready && self.can_be_vaulted([x, z]);
+            !too_early || hit.time_of_impact < speed * MEET_AT_LEAST + skin
         });
         if !touches {
             return;
@@ -445,6 +471,13 @@ impl ParkourWorld {
             self.end_fall();
             self.fall.just_saved = true;
         }
+    }
+
+    /// What stands at `[x, z]` is low enough to vault over.
+    fn can_be_vaulted(&self, [x, z]: [f32; 2]) -> bool {
+        let floor = self.fall.floor;
+        let top = self.sample_surface_y(x, floor + 2.2, z, 2.3) - floor;
+        (0.35..1.55).contains(&top)
     }
 
     /// Puts the body of the run back where the body is now.
@@ -597,7 +630,16 @@ impl ParkourWorld {
             let n = flat(p);
             if n.norm() > 1e-3 {
                 let n = n.normalize();
-                let speed = -flat(before).dot(&n);
+                let mut speed = -flat(before).dot(&n);
+                let mut eased = false;
+                // Hands on the wall while the legs are already stopping the body: what counts is
+                // the speed that would be left when the trunk gets there.
+                let hands = arms.iter().flatten().any(|p| *p == part);
+                if hands && self.collisions.stopping && self.collisions.physical <= 0.0 && speed > 0.0 {
+                    let left = (self.gap_ahead(-n, &self.compute_telemetry()) - TRUNK_DEEP).max(0.0);
+                    speed = (speed * speed - 2.0 * LEGS_STOP * left).max(0.0).sqrt();
+                    eased = true;
+                }
                 let ray = Ray::new(point![com.x, self.fall.floor + TRIPS_BELOW, com.z], -n);
                 let filter = Self::env_query_filter();
                 let low = self.query_pipeline.cast_ray(&self.rigid_body_set, &self.collider_set, &ray, 1.1, true, filter).is_none();
@@ -606,11 +648,15 @@ impl ParkourWorld {
                     c.hit = Some(Hit { part, normal: [n.x, n.y, n.z], speed, height, low, change: 0.0 });
                     c.at = [com.x, com.z];
                     c.before = before;
+                    c.eased = eased;
                     c.time = 0.0;
                     c.reacted = false;
                 }
                 c.since_touch = 0.0;
                 if let Some(hit) = &mut c.hit {
+                    if c.eased && !c.reacted {
+                        hit.speed = hit.speed.max(speed);
+                    }
                     // The hands meet a wall first and the trunk right after: the harder blow counts.
                     if p.norm() / mass > 0.2 && c.time < HIT_TIME {
                         hit.normal = [n.x, n.y, n.z];
@@ -632,7 +678,9 @@ impl ParkourWorld {
         }
         let n = V::from(hit.normal);
         hit.change = hit.change.max((vel - c.before).dot(&n));
-        hit.speed = hit.speed.max(-flat(c.before).dot(&n));
+        if !c.eased {
+            hit.speed = hit.speed.max(-flat(c.before).dot(&n));
+        }
         c.let_go = c.let_go.max(((hit.speed - LETS_GO_FROM) / LETS_GO_OVER).clamp(0.0, 1.0));
         let hit = *hit;
         let time = c.time;
@@ -719,11 +767,28 @@ impl ParkourWorld {
         if self.collisions.stunned > 0.0 { REACHES_DOWN * (late / 0.3).clamp(0.0, 1.0) } else { 0.0 }
     }
 
-    /// Steps that haven't slowed the body down by now won't: it goes over.
-    pub(crate) fn staggers_on(&self, vel: V) -> bool {
+    /// A leg was caught at a run just now: nobody runs on from that in the same moment.
+    pub(crate) fn caught_at_a_run(&self, time: f32) -> bool {
         self.collisions.stunned > 0.0
-            && self.collisions.since_knock > STAGGERS_FOR
-            && flat(vel).norm() > STAGGERS_AT
+            && time < STILL_CAUGHT
+            && self.collisions.hit.is_some_and(|h| h.low && h.speed > TRIPS_FROM[0])
+    }
+
+    /// Knocked back a while ago, upright and slow, nobody goes on stepping to and fro.
+    pub(crate) fn stands_after_all(&self, time: f32, upright: bool, spin: f32, speed: f32) -> bool {
+        self.collisions.stunned > 0.0 && upright && time > STEADY_AFTER && spin < 1.5 && speed < STEADY_AT
+    }
+
+    /// Steps that haven't slowed the body down by now won't: it goes over. Nor does anyone stay up who
+    /// trips and then hits the thing with hips or chest.
+    pub(crate) fn staggers_on(&self, vel: V) -> bool {
+        let late = self.collisions.since_knock - STAGGERS_FOR;
+        let struck = || {
+            self.collisions.hit.is_some_and(|h| h.low && h.speed > TRIPS_FROM[1])
+                && [BodyPart::Pelvis, BodyPart::Torso].into_iter().any(|p| self.touches_upright(p))
+        };
+        self.collisions.stunned > 0.0
+            && (late > 0.0 && flat(vel).norm() > (STAGGERS_AT - STAGGERS_LESS * late).max(0.4) || struck())
     }
 
     /// Way up for the trunk, and how much lower the hips go (m), while stepping back from a bump.

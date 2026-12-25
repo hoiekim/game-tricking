@@ -140,11 +140,12 @@ What a player sees of the Cart-Full, the back, front and side flip and the butte
 3. `a_cart_full_comes_round_to_its_feet`: less than 35° from upright at touchdown.
 4. `a_butterfly_twist_stays_level`: the head at most 45° below level.
 
-### `tests/obstacle_tests.rs` (18 tests)
+### `tests/obstacle_tests.rs` (20 tests)
 Plays the runs of `src/obstacle_cases.rs` (14 courses at walk, jog and sprint).
 - A walk into something tall stops on its feet, a jog bumps back and is caught, a sprint costs balance and sometimes ends on the floor; low things trip; hands are up before the hit; a glancing hit staggers.
 - A trip tips the trunk over evenly and never speeds the body up.
 - Nothing is passed through or slid up, brushing past costs nothing, a vault made in time is no collision, and a run repeats exactly.
+- Tiny differences at the start change neither the speed of a vault nor a landing in front of a wall.
 - Up to a wall: within 30 degrees the feet stop and a palm lies on it (within 2 cm); at a slant the character turns along it without sliding; corners and ends.
 
 `cargo run --release --example obstacle_report` prints a table of all runs, and with a name (`rail-sprint`) one run step by step.

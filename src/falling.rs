@@ -84,6 +84,8 @@ const VAULT_CARRIES: f32 = 0.45;
 const ROLL_CARRIES: f32 = 0.75;
 /// A landing that keeps going forward faster than this (m/s) runs on.
 pub(crate) const RUNNING: f32 = 2.5;
+/// Stiffness and damping of a neck tensed for a blow.
+const STIFF_NECK: [f32; 2] = [900.0, 150.0];
 /// Nobody stands leaning farther than this (rad), however they got there.
 const UPRIGHT_ON_FEET: f32 = 0.85;
 /// Instability at which a landing that began stable is given up.
@@ -923,7 +925,7 @@ impl ParkourWorld {
             if err.norm() > 1e-3 {
                 // Thrown headlong by an obstacle, the neck has to hold the weight of the whole body.
                 let hold =
-                    if child == BodyPart::Head && self.collisions.since_hit < 5.0 { [60000.0, 700.0] } else { [3000.0, 120.0] };
+                    if child == BodyPart::Head && self.collisions.since_hit < 5.0 { [200000.0, 1500.0] } else { [3000.0, 120.0] };
                 self.set_rotation_motor(joint, err, hold);
             }
         }
@@ -971,9 +973,13 @@ impl ParkourWorld {
         };
         let axes = [JointAxis::AngX, JointAxis::AngY, JointAxis::AngZ];
         let tense = self.collisions.tense();
+        // Whoever is thrown to the floor by an obstacle tenses the neck, or the first knock of the
+        // head would whip it past its limit.
+        let thrown = self.collisions.since_hit < 5.0 && self.fall.phase == FallPhase::Limp;
+        let neck = if thrown { STIFF_NECK } else { tone.neck };
         let joints = [
             (self.rig.joints.spine, pose.spine, tone.trunk),
-            (self.rig.joints.neck, pose.neck, tone.neck),
+            (self.rig.joints.neck, pose.neck, neck),
             (self.rig.joints.l_hip, pose.hip[0], tone.legs),
             (self.rig.joints.r_hip, pose.hip[1], tone.legs),
         ];

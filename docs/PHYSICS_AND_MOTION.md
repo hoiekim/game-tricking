@@ -149,6 +149,10 @@ The solver's contacts decide what a hit does. The code adds what a person does a
 - **What's left**: when the hit is over, `react_to_knock` (`falling.rs`) judges the body as it moves then: it carries on, fights for balance or falls. A leg caught by something lower than the hips counts at once, so the hands go forward right away.
 - **Tripping**: with a leg caught, the floor carries the body from behind its center of mass and tips it over (`tipped_over_feet`), at no more than 4.5 rad/s. Trunk and legs tense again over 0.20 s. A knee on the floor is a fall, since only a get up rises from there.
 - **Stepping back**: knocked back, the body stays low and leans against the way it is thrown (`leans_into_knock`), like recorded people do. Still faster than 1.5 m/s after 1.0 s, it goes over (`staggers_on`).
+- **In front of something that can be vaulted** the run goes on until a vault can start: only a touch within 22 ms counts before that.
+- **Hands first**: a body that is already stopping (stick let go) and meets a wall with its hands is judged by the speed it would have left when the trunk gets there.
+- **Coming to rest**: 0.4 s after the hit, upright and slower than 0.6 m/s for a moment, the body has its balance (`stands_after_all`). A leg caught at a run takes at least 0.35 s to get going again, and hitting the thing with hips or chest after a trip is a fall.
+- **Neck**: thrown to the floor by an obstacle, the neck is tensed and held at its limits (at most 13 degrees past them for a single step, over 882 runs from slightly different starts).
 - **Never faster**: while fighting for balance after a hit, the legs can't push the body much beyond the speed that the hit left it (`no_faster_than_knocked`).
 - **Afterwards** the stick does nothing until the body stands again, and into the same obstacle it is no more than a walk.
 - **Moves made in time** (vault, wall kick, jump, roll) are none of this. A vault pressed after the body has taken over starts from the running body as it would have been.
