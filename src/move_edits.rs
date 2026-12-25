@@ -923,12 +923,13 @@ mod tests {
         assert!(up(&early) + 4 < up(&usual), "{} and {}", up(&early), up(&usual));
         let bent: String = (0..40).map(|i| format!("joint,stagger,l_elbow,{:.2},50\n", i as f32 * 0.05)).collect();
         let bent = into_obstacle("wall-jog", &bent, look).1;
-        let most = |s: &[(bool, FallPhase, f32)]| {
-            let v: Vec<f32> = s.iter().filter(|s| s.1 == FallPhase::Recovering).map(|s| s.2).collect();
-            v.iter().sum::<f32>() / v.len() as f32
-        };
-        // (Arms that catch the balance are soft, so they give in only part of the way.)
-        assert!(most(&bent) - most(&usual) > 0.1, "{} and {}", most(&bent), most(&usual));
+        // (At first the wall folds the arm. Once it is free, the soft arm goes part of the way.)
+        let stumbles = |s: &(bool, FallPhase, f32)| s.1 == FallPhase::Recovering;
+        let further: Vec<f32> =
+            usual.iter().zip(&bent).filter(|(a, b)| stumbles(a) && stumbles(b)).map(|(a, b)| b.2 - a.2).collect();
+        let free = &further[further.len() / 2..];
+        let by = free.iter().sum::<f32>() / free.len() as f32;
+        assert!(by > 0.15, "the free elbow bends {by} rad further");
     }
 
     #[test]

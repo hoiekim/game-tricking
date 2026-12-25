@@ -14,7 +14,7 @@ Then open http://127.0.0.1:7878. `Ctrl+C` in the terminal stops it, and `cargo m
 
 ## Picking a motion
 
-The list on the left has every scene of the [motion guard](MOTION_GUARD.md), in its groups, the walk, and three more ways of getting up. A dot marks motions with edits. "watch" marks the camera's scenes, which can be played and checked but not edited: their motion is edited under its own name.
+The list on the left has every scene of the [motion guard](MOTION_GUARD.md), in its groups, the walk, and three more ways of getting up. A dot marks motions with edits. "watch" marks the camera's scenes and the walk over a pallet, which can be played and checked but not edited: their motion is edited under its own name.
 
 | Motion | What you can edit |
 |---|---|

@@ -60,7 +60,6 @@ fn moves(s: &Scenario) -> Vec<Move> {
         "wall-walk" | "wall-slant-walk" => vec![Move::Meet, Move::AtWall],
         "wall-hit-jog" | "wall-hit-sprint" | "crate-hit-sprint" => vec![Move::Meet, Move::Stagger],
         "trip-pallets-jog" => vec![Move::Stagger, Move::Brace],
-        "trip-pallet-walk" => vec![Move::Land],
         _ if s.kind == Kind::GetUp => way_up(s),
         id => Move::from_name(id).into_iter().collect(),
     }
@@ -86,7 +85,7 @@ fn note(s: &Scenario) -> &'static str {
         _ if moves.contains(&Move::AtWall) => "The hands come up, and then one pose is held while the character stands at the wall. The hands lie on the wall: move them with the sliders.",
         _ if moves.contains(&Move::Meet) => "You set how the hands come up before the hit, and the back, head and arms while stumbling after it. The hit itself is up to physics, and the legs step where balance needs them.",
         _ if moves == [Move::Stagger, Move::Brace] => "You set the back, head and arms while stumbling, and where the body reaches in the fall. The hit and the tumble are up to physics.",
-        Kind::Obstacle => "The catch of the foot is up to physics. You set how the body comes down off the pallet, which it shares with every plain landing.",
+        Kind::Obstacle => "The steps are the walk's own, lifted over the pallet by the game: edit them under Walking straight ahead, and watch here what that does.",
         _ if moves.contains(&Move::Brace) => "You set how the body braces: where arms, legs and head reach before the impact, and how early. After it the muscles let go and physics does the rest. Every fall shares these edits.",
         _ if moves == [Move::Catch] => "You set the back, head and arms. The legs step where balance needs them.",
         Kind::Landing => "You set what the joints aim for while the body comes down and lands. Every plain landing shares these edits, also those of jumps and tricks.",
