@@ -7,7 +7,7 @@ use std::path::Path;
 use super::compare::{limit_words, words, Baseline, Outcome, Verdict};
 use super::list::Requirement;
 use super::measure;
-use super::starts::COUNT;
+use super::starts::Share;
 use super::video::verdict_color;
 
 /// One scene's result.
@@ -103,7 +103,8 @@ pub fn json(entries: &[Entry], commit: &str) -> String {
                         r.changed,
                         r.breaks,
                         r.starts.map_or("null".into(), |(now, then)| {
-                            format!("{{\"of\":{COUNT},\"now\":{now},\"approved\":{}}}", then.map_or("null".into(), |t| t.to_string()))
+                            let share = |s: Share| format!("{{\"n\":{},\"of\":{}}}", s.n, s.of);
+                            format!("{{\"now\":{},\"approved\":{}}}", share(now), then.map_or("null".into(), share))
                         })
                     )
                 })
@@ -190,7 +191,7 @@ pub fn html(entries: &[Entry], commit: &str) -> String {
             s += "</summary>";
         }
         let varies = e.outcome.rows.iter().any(|r| r.starts.is_some());
-        let often = if varies { format!("<th>Breaks it, or falls, in {COUNT} starts") } else { String::new() };
+        let often = if varies { "<th>Starts that break it, or fall" } else { "" };
         let _ = write!(s, "<table><tr><th>Number<th>Approved<th>Now<th>Limit{often}</tr>");
         for r in &e.outcome.rows {
             let class = if r.breaks { "breaks" } else if r.changed { "changed" } else { "" };

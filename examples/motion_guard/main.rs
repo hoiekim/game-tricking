@@ -189,6 +189,7 @@ fn store(o: &Options, approve: bool) -> Result<ExitCode, String> {
         let played = s.play(0.0, &o.edits);
         let values = measure::measure(s, &played);
         let mut b = Baseline::of_now(s, &played, &values);
+        b.starts = starts::Starts::play_to_keep(s, &o.edits);
         b.approved = approve;
         b.by = o.by.trim().into();
         b.date = date.clone();

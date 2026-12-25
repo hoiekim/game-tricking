@@ -14,6 +14,9 @@ use super::track::{Track, FPS, N};
 const EACH_SIDE: i32 = 20;
 const STEP: f32 = 0.25;
 pub const COUNT: usize = 2 * EACH_SIDE as usize + 1;
+/// How often a kept version breaks a limit is counted from this many starts for each of those: from
+/// 41 alone, 1 and 5 can be the same motion.
+const FINER: i32 = 10;
 /// Two starts whose joints are further apart than this on average (m) at any time make a scene one
 /// that varies, and so does a change between two groups that is larger than this one of motion.
 const SLACK: f32 = 0.025;
@@ -23,14 +26,13 @@ const EVERY: usize = 6;
 /// one that luck reaches at most `LUCKY` times.
 const SPLITS: usize = 500;
 const LUCKY: usize = 1;
-/// So many more starts than before have to break a limit before it counts.
-const MORE: f32 = 3.0;
 const MAGIC: &[u8; 4] = b"MGS1";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Starts {
     keys: Vec<String>,
-    /// What each start measured, in the order of `keys`.
+    /// What each start measured, in the order of `keys`. Kept versions have more of these than of
+    /// `spots`.
     values: Vec<Vec<f32>>,
     /// Where each start's joints were, look after look, to a millimetre.
     spots: Vec<Vec<[i32; 3]>>,
@@ -83,6 +85,18 @@ impl Starts {
         Self::played(scene, edits, (-EACH_SIDE..=EACH_SIDE).map(|i| i as f32 * STEP))
     }
 
+    /// The starts to keep: with the numbers of many more in between.
+    pub fn play_to_keep(scene: &Scenario, edits: &RunEdits) -> Option<Self> {
+        let mut out = Some(Self::play(scene, edits)).filter(Self::vary)?;
+        let end = EACH_SIDE * FINER;
+        let between: Vec<f32> =
+            (-end..=end).filter(|i| i % FINER != 0).map(|i| i as f32 * STEP / FINER as f32).collect();
+        out.values.extend(super::side_by_side(&between, super::cores(), |&n| {
+            measure(scene, &scene.play(n, edits)).iter().map(|v| v.1).collect::<Vec<f32>>()
+        }));
+        Some(out)
+    }
+
     /// All starts, if the first and the last one show that the scene varies.
     pub fn play_if_it_varies(scene: &Scenario, played: &Played) -> Option<Self> {
         let end = EACH_SIDE as f32 * STEP;
@@ -106,12 +120,12 @@ impl Starts {
     }
 
     /// In how many starts `key` is what `is` says; `None` if it wasn't measured.
-    pub fn count(&self, key: &str, is: impl Fn(f32) -> bool) -> Option<usize> {
+    pub fn count(&self, key: &str, is: impl Fn(f32) -> bool) -> Option<Share> {
         let k = self.keys.iter().position(|x| x == key)?;
-        Some(self.values.iter().filter(|v| is(v[k])).count())
+        Some(Share { n: self.values.iter().filter(|v| is(v[k])).count(), of: self.values.len() })
     }
 
-    pub fn breaking(&self, limit: &Limit) -> Option<usize> {
+    pub fn breaking(&self, limit: &Limit) -> Option<Share> {
         self.count(limit.key, |v| !limit.holds(v))
     }
 
@@ -161,7 +175,7 @@ impl Starts {
     pub fn to_bytes(&self) -> Vec<u8> {
         let looks = self.spots.first().map_or(0, Vec::len);
         let mut out = MAGIC.to_vec();
-        for n in [self.spots.len(), looks, self.keys.len()] {
+        for n in [self.spots.len(), looks, self.keys.len(), self.values.len()] {
             out.extend((n as u32).to_le_bytes());
         }
         out.extend(self.keys.iter().flat_map(|k| k.bytes().chain([b'\n'])));
@@ -183,12 +197,12 @@ impl Starts {
             rest = b;
             Ok(a)
         };
-        let mut sizes = [0usize; 3];
+        let mut sizes = [0usize; 4];
         for s in &mut sizes {
             *s = u32::from_le_bytes(take(4)?.try_into().unwrap()) as usize;
         }
-        let [starts, looks, keys] = sizes;
-        if starts > 1000 || looks > 1_000_000 || keys > 1000 {
+        let [starts, looks, keys, measured] = sizes;
+        if starts > 1000 || measured > 100_000 || looks > 1_000_000 || keys > 1000 {
             return Err(bad());
         }
         let mut names = Vec::new();
@@ -203,7 +217,7 @@ impl Starts {
             names.push(name);
         }
         let mut values = Vec::new();
-        for _ in 0..starts {
+        for _ in 0..measured {
             values.push(take(4 * keys)?.chunks(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect());
         }
         let mut spots: Vec<Vec<[i32; 3]>> = Vec::new();
@@ -221,11 +235,28 @@ impl Starts {
     }
 }
 
-/// Whether `now` of `COUNT` starts is so many more than `then` that it isn't luck. (Where about half
-/// of them do something anyway, that takes more than where none did.)
-pub fn clearly_more(now: usize, then: usize) -> bool {
-    let common = then.min(COUNT.saturating_sub(now)) as f32;
-    now as f32 - then as f32 >= MORE * common.sqrt().max(1.0)
+/// `n` of `of` starts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Share {
+    pub n: usize,
+    pub of: usize,
+}
+
+impl std::fmt::Display for Share {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} of {}", self.n, self.of)
+    }
+}
+
+/// Whether `now` is a larger share than `then` beyond luck: if both came from the same motion, so
+/// many would fall into `now` at most once in `SPLITS` times (Fisher's exact test).
+pub fn clearly_more(now: Share, then: Share) -> bool {
+    let (all, of) = (now.n + then.n, now.of + then.of);
+    let log = |n: usize| (1..=n).map(|i| (i as f64).ln()).sum::<f64>();
+    let ways = |n: usize, k: usize| log(n) - log(k) - log(n - k);
+    let chance = |k: usize| (ways(now.of, k) + ways(then.of, all - k) - ways(of, all)).exp();
+    let luck: f64 = (now.n..=all.min(now.of)).filter(|k| all - k <= then.of).map(chance).sum();
+    luck <= LUCKY as f64 / SPLITS as f64
 }
 
 #[cfg(test)]
@@ -262,8 +293,12 @@ mod tests {
     }
 
     #[test]
-    fn one_or_two_odd_starts_are_luck() {
-        assert!(!clearly_more(2, 0) && clearly_more(3, 0) && !clearly_more(3, 1) && clearly_more(8, 1));
-        assert!(!clearly_more(25, 20) && clearly_more(41, 20) && !clearly_more(0, 5));
+    fn a_few_odd_starts_are_luck_where_they_happened_before() {
+        let more = |n, then, of| clearly_more(Share { n, of: COUNT }, Share { n: then, of });
+        // Where it never happened, 3 are too many.
+        assert!(!more(2, 0, 401) && more(3, 0, 401));
+        // What happens in 30 of 401 is 1 of 41 on one computer and 5 of 41 on another.
+        assert!(!more(1, 30, 401) && !more(5, 30, 401) && more(12, 30, 401));
+        assert!(!more(41, 401, 401) && !more(0, 5, 401));
     }
 }

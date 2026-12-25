@@ -8,7 +8,7 @@ use game_tricking::motion_edits::RunEdits;
 use super::list::Requirement;
 use super::measure::{self, measure, Values};
 use super::scenario::{Kind, Played, Scenario};
-use super::starts::{clearly_more, Starts, COUNT};
+use super::starts::{clearly_more, Share, Starts};
 use super::track::{Track, FPS, N};
 
 /// How many slightly different starts show how much the scene varies by itself.
@@ -105,7 +105,7 @@ pub struct Row {
     pub limit: Option<String>,
     pub breaks: bool,
     /// In how many of the many starts it breaks the limit, or falls: now, and in the kept version.
-    pub starts: Option<(usize, Option<usize>)>,
+    pub starts: Option<(Share, Option<Share>)>,
 }
 
 pub struct Outcome {
@@ -200,7 +200,8 @@ pub fn folder(repo: &Path) -> PathBuf {
 }
 
 impl Baseline {
-    /// The scene as it is now, with how much it varies when its start is nudged.
+    /// The scene as it is now, with how much it varies when its start is nudged, but without the many
+    /// starts.
     pub fn of_now(scene: &Scenario, played: &Played, values: &Values) -> Self {
         let mut numbers: Vec<(String, f32, f32)> = values.iter().map(|v| (v.0.to_string(), v.1, 0.0)).collect();
         let (mut wobble, mut path_wobble) = (Vec::new(), 0.0f32);
@@ -220,7 +221,7 @@ impl Baseline {
             numbers,
             wobble,
             path_wobble,
-            starts: Some(Starts::play(scene, &played.edits)).filter(Starts::vary),
+            starts: None,
             approved: false,
             stand_in: false,
             by: String::new(),
@@ -234,7 +235,8 @@ impl Baseline {
     pub fn stand_in(scene: &Scenario, edits: &RunEdits) -> Self {
         let played = scene.play(0.0, edits);
         let values = measure(scene, &played);
-        Self { stand_in: true, ..Self::of_now(scene, &played, &values) }
+        let starts = Some(Starts::play(scene, edits)).filter(Starts::vary);
+        Self { stand_in: true, starts, ..Self::of_now(scene, &played, &values) }
     }
 
     pub fn load(dir: &Path, id: &str) -> Result<Option<Self>, String> {
@@ -403,9 +405,9 @@ pub fn judge(
         if let Some((n, then)) = often {
             let since = then.map_or(String::new(), |t| format!(", {t} before"));
             let what = match limit {
-                Some(l) if key == "fell" => format!("{} in {n} of {COUNT} starts", if l.max < 0.5 { "It falls" } else { "It doesn't fall" }),
-                Some(l) => format!("{name}: breaks its limit in {n} of {COUNT} starts (limit: {})", limit_words(key, &l.text())),
-                None => format!("It falls in {n} of {COUNT} starts"),
+                Some(l) if key == "fell" => format!("{} in {n} starts", if l.max < 0.5 { "It falls" } else { "It doesn't fall" }),
+                Some(l) => format!("{name}: breaks its limit in {n} starts (limit: {})", limit_words(key, &l.text())),
+                None => format!("It falls in {n} starts"),
             };
             let t = then.unwrap_or(n);
             if limit.is_some() && clearly_more(n, t) {
@@ -414,7 +416,7 @@ pub fn judge(
             } else if limit.is_none() && (clearly_more(n, t) || clearly_more(t, n)) {
                 other_ways = true;
                 later.push(format!("{what}{since}"));
-            } else if n > 0 && (limit.is_some() || base.is_none() && n < COUNT) && !(breaks && n == COUNT) {
+            } else if n.n > 0 && (limit.is_some() || base.is_none() && n.n < n.of) && !(breaks && n.n == n.of) {
                 // One odd start can be another machine's rounding, but should be known.
                 later.push(format!("{what}{since}"));
             }
@@ -460,7 +462,7 @@ pub fn judge(
     let apart = starts.zip(before.as_ref()).map(|(now, then)| now.apart(then)).filter(|a| a.changed);
     if let Some(a) = apart {
         let line = format!(
-            "From {COUNT} slightly different starts it moves differently: {:.1} cm apart at {:.1} s, beyond what varies by itself",
+            "From many slightly different starts it moves differently: {:.1} cm apart at {:.1} s, beyond what varies by itself",
             100.0 * a.by,
             a.at
         );

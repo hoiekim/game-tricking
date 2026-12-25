@@ -41,8 +41,10 @@ compared with the 41 starts kept in `motion_guard/baseline/SCENE.starts`:
 - **The motion:** `CHANGED` when the two groups are more than 2.5 cm further apart than the starts of
   one group are from each other, and when mixing the 82 plays and splitting them at random gets there at
   most once in 500 times. It finds a change in how a scene usually goes, even when the play in the video looks the same.
-- **The limits:** the report says in how many starts each one breaks. `BROKEN` from 3 more than in the
-  kept version, or more where it often breaks. One or two more are only mentioned, as rounding differs between computers.
+- **The limits:** the report says in how many starts each one breaks. The kept version counts that from
+  401 starts, as 1 of 41 and 5 of 41 can be the same motion on two computers. `BROKEN` when so many
+  would be luck at most once in 500 times: 3 of 41 where it never happened before, about 10 of 41 where it
+  happens in 7% of the starts. Fewer are only mentioned.
 - **Falls:** the report counts them where the scene measures them, and clearly more or fewer is `CHANGED`.
 
 Scenes that don't vary have no `.starts` file. When one begins to vary, the 41 starts are played and
@@ -59,6 +61,8 @@ that has the recording: its licence keeps it out of this repository.
 2. If a person says the new motion is right:
    `cargo motion-guard approve jog sprint --by NAME --note "why"`
 3. Commit the files in `motion_guard/baseline/` together with the change.
+
+Approving a scene that varies takes several seconds, for its 401 starts.
 
 `cargo motion-guard record SCENE` keeps the current motion to compare with, without calling it
 approved. The page says which scenes are approved, by whom and when, and which are only recorded.
