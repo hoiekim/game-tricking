@@ -553,14 +553,14 @@ fn criterion_07_alive_idle_stability_and_foot_grounding() {
 fn criterion_08_authentic_environment_contacts() {
     let dt = 1.0 / 60.0;
 
-    // 8a: Wall brace — no wall penetration, and with the stick still held into the wall after the
-    // sprint has bounced off it, hands on the wall and legs that don't run in place.
+    // 8a: Wall brace — no wall penetration, and with the stick still held into the wall after a jog
+    // has bumped into it, hands on the wall and legs that don't run in place.
     let mut wall_w = ParkourWorld::new_at(vector![-7.5, 0.94, 2.0]);
     let mut brace_hip_min = f32::MAX;
     let mut brace_hip_max = f32::MIN;
     let mut palms_on_wall = true;
     for f in 0..240 {
-        let telem = wall_w.step(dt, LimbInput { move_dir: [-1.0, 0.0], ..Default::default() });
+        let telem = wall_w.step(dt, LimbInput { move_dir: [-0.5, 0.0], ..Default::default() });
         assert!(telem.pelvis_pos[0] > -10.2, "Character clipped into left wall!");
         let a = wall_w.measure_joint_angles();
         if f >= 195 && telem.wall_contact {

@@ -1,8 +1,8 @@
 //! Walking over low steps.
 //!
-//! Someone who walks sees a pallet in the way and lifts the feet onto it; someone who runs doesn't
-//! get to and trips ([`crate::collisions`]). While a step up or down is close
-//! ([`ParkourWorld::mind_steps`]), the planner of the visible feet
+//! Someone who walks sees a pallet in the way and lifts the feet onto it, and a jogger does over a
+//! small one; someone who runs doesn't get to and trips ([`crate::collisions`]). While a step up or
+//! down is close ([`ParkourWorld::mind_steps`]), the planner of the visible feet
 //! ([`crate::foot_lock::FootLockSolver::update_over`]) lands each foot on top of the step or in front
 //! of it and swings it clear of the edge. The simulated legs swing lower than that, so their contact
 //! with the step doesn't count for as long.
@@ -12,8 +12,11 @@ use rapier3d::prelude::*;
 use crate::falling::FallPhase;
 use crate::physics::{BodyPart, LimbInput, ParkourWorld};
 
-/// Fastest walk (m/s) in which a step is seen in time.
+/// Fastest walk (m/s) in which a step is seen in time, and fastest jog that still lifts the feet
+/// over one that is no higher than this (m).
 const SEEN_BELOW: f32 = 1.9;
+const JOGS_BELOW: f32 = 3.0;
+const SMALL: f32 = 0.20;
 /// Highest step (m) that is taken like this, and the lowest that counts as one.
 const HIGHEST: f32 = 0.50;
 const LOWEST: f32 = 0.05;
@@ -71,7 +74,20 @@ impl ParkourWorld {
     /// What is at `at` is low enough to step onto.
     pub(crate) fn is_a_step(&self, at: Vector<Real>) -> bool {
         let floor = self.foot_lock_ground;
-        self.sample_surface_y(at.x, floor + 2.0, at.z, 3.0) < floor + HIGHEST
+        self.sample_surface_y(at.x, floor + 2.0, at.z, 3.0) < floor + self.highest_step()
+    }
+
+    /// Highest step that is taken at this speed (m), 0 for a run.
+    fn highest_step(&self) -> f32 {
+        let [vx, _, vz] = self.compute_telemetry().pelvis_vel;
+        let speed = vx.hypot(vz) / if self.is_stepping() { 1.3 } else { 1.0 };
+        if speed < SEEN_BELOW {
+            HIGHEST
+        } else if speed < JOGS_BELOW {
+            SMALL
+        } else {
+            0.0
+        }
     }
 
     /// Looks for a step close ahead or right behind that a walk goes over.
@@ -84,9 +100,9 @@ impl ParkourWorld {
             && !input.push_off
             && !self.in_deliberate_move()
             && self.foot_lock_grace > 0.0
-            && speed > 0.3
-            && speed < if self.is_stepping() { 1.3 * SEEN_BELOW } else { SEEN_BELOW };
-        if !walks {
+            && speed > 0.3;
+        let highest = self.highest_step();
+        if !walks || highest == 0.0 {
             self.steps = [None; 2];
             return;
         }
@@ -109,7 +125,13 @@ impl ParkourWorld {
             (1..=n).find_map(|i| {
                 let next = at(near + i as f32 * 0.05);
                 let (a, b) = (std::mem::replace(&mut last, next)?, next?);
-                (LOWEST..HIGHEST).contains(&(a.0 - b.0).abs()).then_some(if a.0 > b.0 { a.1 } else { b.1 })
+                if !(LOWEST..highest).contains(&(a.0 - b.0).abs()) {
+                    return None;
+                }
+                // A jogger doesn't take the ledge of something that goes on up or down close by.
+                let goes_on = highest == SMALL
+                    && (-8..=8).filter_map(|j| at(near + (i as i32 + j) as f32 * 0.05)).any(|c| (c.0 - a.0.min(b.0)).abs() > highest);
+                (!goes_on).then_some(if a.0 > b.0 { a.1 } else { b.1 })
             })
         });
     }
