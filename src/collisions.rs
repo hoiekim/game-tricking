@@ -35,6 +35,10 @@ const HANDS_FROM: f32 = 0.60;
 pub const STOPS_IN_A_STEP: f32 = 1.7;
 /// After a trip trunk and legs are back at full strength this much later (s).
 const TENSE_AFTER: f32 = 0.20;
+/// After a trip the body starts to right itself this much later (s), and does so fully after this
+/// much more (s).
+const RIGHTS_FROM: f32 = 0.15;
+const RIGHTS_OVER: f32 = 0.35;
 /// Tripping, the trunk this far over (cosine), or a knee on the floor, is a loss of balance whatever the hit did.
 const TIPPING: f32 = 0.70;
 /// Fastest that a caught leg tips the trunk over (rad/s).
@@ -50,8 +54,11 @@ const FASTER_BACK: f32 = 1.7;
 const PAST_STOP: f32 = 0.08;
 const REACHES_DOWN: f32 = 0.16;
 /// Lean (as a slope) and drop of the hips (m) while stepping back from a bump at speed.
-const LEANS_IN: f32 = 0.37;
-const KNEES_GIVE: f32 = 0.15;
+const LEANS_IN: f32 = 0.22;
+const KNEES_GIVE: f32 = 0.18;
+/// The knees stay bent until this long after the hit, and straighten over this long before (s).
+const STAYS_LOW: f32 = 0.80;
+const RISES_OVER: f32 = 0.5;
 /// Still faster than this (m/s) after so long (s), the fight for balance is lost.
 const STAGGERS_FOR: f32 = 1.0;
 const STAGGERS_AT: f32 = 1.5;
@@ -62,6 +69,9 @@ const STEADY_AFTER: f32 = 0.4;
 const STEADY_AT: f32 = 0.6;
 /// And that limit comes down this fast (m/s^2).
 const STAGGERS_LESS: f32 = 1.25;
+/// A trip at this speed that takes this much out of it (m/s) can't be caught.
+const SPRINTS: f32 = 5.0;
+const HELD_FAST: f32 = 1.5;
 const SQUAT: f32 = 0.52;
 /// Share of the weight that such a leg goes on carrying.
 const KEEPS_UP: f32 = 0.6;
@@ -186,6 +196,18 @@ impl Collisions {
         }
         let t = (self.since_knock / TENSE_AFTER).clamp(0.0, 1.0);
         0.05 + 0.95 * t * t * (3.0 - 2.0 * t)
+    }
+
+    /// How hard the body works to be upright again, `least` to 1: after a trip the trunk goes on over
+    /// for a moment first, or it would jerk back.
+    pub(crate) fn rights_itself(&self, least: f32) -> f32 {
+        let t = if self.tripped() { ((self.since_knock - RIGHTS_FROM) / RIGHTS_OVER).clamp(0.0, 1.0) } else { 1.0 };
+        least + (1.0 - least) * t
+    }
+
+    /// Something low cost the body its balance a moment ago.
+    pub(crate) fn tripped(&self) -> bool {
+        self.since_knock < 1.5 && self.hit.is_some_and(|h| h.low)
     }
 
     /// A leg is caught by something low right now.
@@ -404,8 +426,12 @@ impl ParkourWorld {
             if hit.normal.y.abs() > 0.55 || -v.dot(&hit.normal) < 0.5 * LETS_GO_FROM {
                 return false;
             }
-            // In front of something that can be vaulted, the run goes on until a vault can start.
             let at = p + way * hit.time_of_impact;
+            // A step that the walker sees is stepped onto.
+            if self.is_stepping() && self.is_a_step(vector![at.x, at.y, at.z] - hit.normal * 0.05) {
+                return false;
+            }
+            // In front of something that can be vaulted, the run goes on until a vault can start.
             let [x, z] = [at.x - hit.normal.x * 0.08, at.z - hit.normal.z * 0.08];
             let too_early = !vault_ready && self.can_be_vaulted([x, z]);
             !too_early || hit.time_of_impact < speed * MEET_AT_LEAST + skin
@@ -787,8 +813,10 @@ impl ParkourWorld {
             self.collisions.hit.is_some_and(|h| h.low && h.speed > TRIPS_FROM[1])
                 && [BodyPart::Pelvis, BodyPart::Torso].into_iter().any(|p| self.touches_upright(p))
         };
+        // A foot that was held fast at a sprint is too far behind to catch the body.
+        let held_fast = self.collisions.hit.is_some_and(|h| h.low && h.speed > SPRINTS && h.change > HELD_FAST);
         self.collisions.stunned > 0.0
-            && (late > 0.0 && flat(vel).norm() > (STAGGERS_AT - STAGGERS_LESS * late).max(0.4) || struck())
+            && (held_fast || late > 0.0 && flat(vel).norm() > (STAGGERS_AT - STAGGERS_LESS * late).max(0.4) || struck())
     }
 
     /// Way up for the trunk, and how much lower the hips go (m), while stepping back from a bump.
@@ -800,7 +828,8 @@ impl ParkourWorld {
             return (Vector::y(), 0.0);
         }
         let much = ((speed - 0.05) / 0.95).clamp(0.0, 1.0) * (c.since_knock / 0.15).min(1.0);
-        ((Vector::y() - flat(vel) / speed * (LEANS_IN * much)).normalize(), KNEES_GIVE * much)
+        let low = (c.since_knock / 0.08).min(1.0) * ((STAYS_LOW - c.since_knock) / RISES_OVER).clamp(0.0, 1.0);
+        ((Vector::y() - flat(vel) / speed * (LEANS_IN * much)).normalize(), KNEES_GIVE * much.max(low))
     }
 
     /// With a leg caught by something low, the floor holds the body up from behind and tips it over:

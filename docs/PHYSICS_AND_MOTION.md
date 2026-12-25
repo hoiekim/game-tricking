@@ -143,16 +143,17 @@ What still holds the body up otherwise: standing, walking and running use a bala
 
 The solver's contacts decide what a hit does. The code adds what a person does about one.
 
-- **Seeing it come**: with something taller than 0.60 m in the way, the hands come up 0.42 s ahead. Anything lower goes unnoticed, and trips.
+- **Seeing it come**: with something taller than 0.60 m in the way, the hands come up 0.42 s ahead. Anything lower goes unnoticed at a run, and trips.
+- **Steps** (`src/steps.rs`): someone who walks (below 1.9 m/s) sees a rise of up to 0.50 m and lifts the feet. The planner of the visible feet (`FootLockSolver::update_over`) puts each foot on top of the step or in front of it, never on its edge, swings it clear, and lets the hips follow the lower foot. The simulated legs swing lower, so for that long their contact with the step doesn't count.
 - **One body**: while running, the visible limbs follow the gait and not the simulated ones. Right before anything visible touches the obstacle (45 ms), the simulated body takes on the visible pose and motion and is what is shown, so what is seen to hit is what hits. The feet get toes for that time.
 - **Letting go**: drive and upright support fade with the closing speed (from 1.0 to 1.8 m/s) for as long as the hit lasts. Nothing pushes the body back but the contact, with some bounce from flesh and bent arms.
 - **What's left**: when the hit is over, `react_to_knock` (`falling.rs`) judges the body as it moves then: it carries on, fights for balance or falls. A leg caught by something lower than the hips counts at once, so the hands go forward right away.
-- **Tripping**: with a leg caught, the floor carries the body from behind its center of mass and tips it over (`tipped_over_feet`), at no more than 4.5 rad/s. Trunk and legs tense again over 0.20 s. A knee on the floor is a fall, since only a get up rises from there.
-- **Stepping back**: knocked back, the body stays low and leans against the way it is thrown (`leans_into_knock`), like recorded people do. Still faster than 1.5 m/s after 1.0 s, it goes over (`staggers_on`).
+- **Tripping**: with a leg caught, the floor carries the body from behind its center of mass and tips it over (`tipped_over_feet`), at no more than 4.5 rad/s. Trunk and legs tense again over 0.20 s, and the trunk is pulled upright only from 0.15 s on, over 0.35 s (`rights_itself`), so it doesn't jerk back. The hands reach for where the chest will be 0.45 s later and hold until chest or head lands (`Collisions::tripped`). A knee on the floor is a fall, since only a get up rises from there.
+- **Stepping back**: knocked back, the body stays low for 0.8 s, with about 47 degrees of bend in the straighter knee, and leans against the way it is thrown (`leans_into_knock`), like recorded people do. Still faster than 1.5 m/s after 1.0 s, it goes over (`staggers_on`).
 - **In front of something that can be vaulted** the run goes on until a vault can start: only a touch within 22 ms counts before that.
 - **Hands first**: a body that is already stopping (stick let go) and meets a wall with its hands is judged by the speed it would have left when the trunk gets there.
 - **Coming to rest**: 0.4 s after the hit, upright and slower than 0.6 m/s for a moment, the body has its balance (`stands_after_all`). A leg caught at a run takes at least 0.35 s to get going again, and hitting the thing with hips or chest after a trip is a fall.
-- **Neck**: thrown to the floor by an obstacle, the neck is tensed and held at its limits (at most 13 degrees past them for a single step, over 882 runs from slightly different starts).
+- **Neck**: thrown to the floor by an obstacle, the neck is tensed and held at its limits (at most 12 degrees past them for a single step, over 882 runs from slightly different starts).
 - **Never faster**: while fighting for balance after a hit, the legs can't push the body much beyond the speed that the hit left it (`no_faster_than_knocked`).
 - **Afterwards** the stick does nothing until the body stands again, and into the same obstacle it is no more than a walk.
 - **Moves made in time** (vault, wall kick, jump, roll) are none of this. A vault pressed after the body has taken over starts from the running body as it would have been.

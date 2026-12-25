@@ -21,6 +21,7 @@ pub mod physics;
 pub mod posture;
 pub mod push_off;
 pub mod shaders;
+pub mod steps;
 pub mod subconscious;
 pub mod touch_controls;
 pub mod tricks;

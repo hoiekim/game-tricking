@@ -455,8 +455,10 @@ pub struct ParkourWorld {
     /// Floor under the last planned step, from the hips (m).
     foot_lock_floor: f32,
     /// Height of the floor in the last step (m), and whether the body has left an edge since it stood.
-    foot_lock_ground: f32,
+    pub(crate) foot_lock_ground: f32,
     stepped_off: bool,
+    /// A step up or down that a walker sees and takes (`crate::steps`).
+    pub(crate) steps: [Option<ColliderHandle>; 2],
     /// Horizontal speed held over about a stride (m/s). Choosing between the mocap and the
     /// procedural gait by it (rather than by the speed of the moment, which rises and falls
     /// within every step) keeps the blend from flickering step to step.
@@ -625,6 +627,7 @@ impl ParkourWorld {
             foot_lock_floor: -0.94,
             foot_lock_ground: 0.0,
             stepped_off: false,
+            steps: [None; 2],
             gait_speed: 0.0,
             fall: crate::falling::FallState::default(),
             recovery: crate::balance::Recovery::default(),
@@ -830,6 +833,7 @@ impl ParkourWorld {
                 .friction(1.1)
                 .restitution(0.0)
                 .collision_groups(char_groups)
+                .active_hooks(ActiveHooks::FILTER_CONTACT_PAIRS)
                 .build();
             let ch = colliders.insert_with_parent(col, h, bodies);
             (h, ch)
@@ -1181,6 +1185,7 @@ impl ParkourWorld {
         let steps = ((clamped_dt / sub_dt).round() as usize).max(1);
         let actual_dt = clamped_dt / steps as f32;
         self.integration_parameters.dt = actual_dt;
+        self.mind_steps(&input);
         self.meet_obstacle(clamped_dt, &input);
 
         for _ in 0..steps {
@@ -1212,6 +1217,7 @@ impl ParkourWorld {
                 self.apply_fall_controls(actual_dt, &held);
             }
 
+            let hooks = self.step_hooks();
             self.physics_pipeline.step(
                 &self.gravity,
                 &self.integration_parameters,
@@ -1224,7 +1230,7 @@ impl ParkourWorld {
                 &mut self.multibody_joint_set,
                 &mut self.ccd_solver,
                 Some(&mut self.query_pipeline),
-                &(),
+                &hooks,
                 &(),
             );
             // Strictly enforce human anatomical joint ranges of motion top-down across all 10 joints
@@ -3176,7 +3182,7 @@ impl ParkourWorld {
             .rem_euclid(1.0),
             cycle_rate,
             velocity: [telem.pelvis_vel[0], 0.0, telem.pelvis_vel[2]],
-            ground_y: if at_obstacle { self.collisions.shown_floor(ground_y, dt) } else { ground_y },
+            ground_y: if at_obstacle && !self.is_stepping() { self.collisions.shown_floor(ground_y, dt) } else { ground_y },
             forward: [-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()],
             bank: self.visible_bank,
         };
@@ -3211,7 +3217,11 @@ impl ParkourWorld {
             leg(1, BodyPart::RightThigh, BodyPart::RightShin),
         ];
         self.foot_lock.edit = self.run_edits.at_speed(self.gait_speed);
-        self.foot_lock.update(dt, body, legs);
+        let mut planner = self.foot_lock;
+        let from = telem.pelvis_pos[1] - 0.25;
+        let floor = |[x, z]: [f32; 2]| self.sample_surface_y(x, from, z, 6.0);
+        planner.update_over(dt, body, legs, if self.is_stepping() { Some(&floor) } else { None });
+        self.foot_lock = planner;
     }
 
     /// How much the mocap reference drives the gait at this horizontal speed `[0, 1]`
@@ -3263,6 +3273,8 @@ impl ParkourWorld {
         let gy_lfoot = self.sample_surface_y(l_foot.x, cast_top, l_foot.z, 6.0);
         let gy_rfoot = self.sample_surface_y(r_foot.x, cast_top, r_foot.z, 6.0);
         let ground_y = gy_pelvis.max(gy_lfoot).max(gy_rfoot);
+        // Over a step the hips are carried by the visible feet.
+        let ground_y = self.foot_lock.hips_floor().filter(|_| self.is_stepping()).unwrap_or(ground_y);
 
         let gy_lhand = self.sample_surface_y(l_hand.x, l_hand.y + 0.35, l_hand.z, 2.0);
         let gy_rhand = self.sample_surface_y(r_hand.x, r_hand.y + 0.35, r_hand.z, 2.0);
@@ -3283,7 +3295,8 @@ impl ParkourWorld {
             && (has_floor_contact(BodyPart::LeftShin)
                 || has_floor_contact(BodyPart::RightShin)
                 || (l_foot.y - gy_lfoot) <= 0.22
-                || (r_foot.y - gy_rfoot) <= 0.22);
+                || (r_foot.y - gy_rfoot) <= 0.22
+                || self.stands_on_a_step());
 
         // Only count horizontal supporting surfaces for hands_grounded (not vertical brick wall brushes!)
         let hands_grounded = has_floor_contact(BodyPart::LeftForearm)

@@ -88,6 +88,8 @@ pub mod tuning {
     /// `STAND_HEIGHT` (m).
     pub const RIGHTING: [f32; 2] = [180.0, 17.7];
     pub const STAND_UP: [f32; 2] = [135.0, 18.4];
+    /// Trunk upright less than this (cosine) after a trip, the hands go for the floor.
+    pub const REACHES_BELOW: f32 = 0.90;
     pub const STAND_HEIGHT: f32 = 0.954;
     /// How hard the legs brake the speed over ground (1/s), and how far beyond the stopping point
     /// the soles press.
@@ -831,7 +833,8 @@ impl ParkourWorld {
                 let push = push.min((throw * (m.com.y - cop.y).max(0.3) / away.max(1e-3)).max(LEAST_PUSH * mass * g));
                 let inertia = 9.0;
                 let upright = m.up.cross(&toward);
-                let torque = upright * (inertia * RIGHTING[0]) - m.spin * (inertia * RIGHTING[1]);
+                let righting = inertia * RIGHTING[0] * self.collisions.rights_itself(0.0);
+                let torque = upright * righting - m.spin * (inertia * RIGHTING[1]);
                 let brake = (want_vel - flat(m.vel)) * (mass * BRAKE);
                 // Upright again, the legs brake the drift.
                 let tipping = (m.up.y.clamp(-1.0, 1.0).acos() / UPRIGHT_LEAN).max(m.spin.norm() / UPRIGHT_SPIN);
@@ -843,7 +846,7 @@ impl ParkourWorld {
                 self.recovery.peak_push = self.recovery.peak_push.max(force.y);
                 let mut missing = force - contact.0;
                 missing.y = missing.y.max(0.0);
-                let twist = flat(torque - contact.1);
+                let twist = flat(torque - contact.1) * self.collisions.rights_itself(0.7);
                 self.push_through_hips(missing, twist, m.com);
                 if let Some(last) = &mut self.recovery.last {
                     (last.2, last.3) = (missing, twist);
@@ -928,6 +931,13 @@ impl ParkourWorld {
             hip,
             knee,
         };
+        // Tripped and going over, they reach for where the chest is going to land instead.
+        let mut pose = pose;
+        if self.collisions.tripped() {
+            let over = smooth((REACHES_BELOW - m.up.y) / 0.25);
+            let reach = pose.lerp(&self.reaching_pose(), over);
+            (pose.shoulder, pose.elbow) = (reach.shoulder, reach.elbow);
+        }
         self.drive_joints(
             &pose,
             &Tone {
@@ -1028,7 +1038,7 @@ impl ParkourWorld {
         const FASTEST: f32 = 14.0;
         let now = [0, 1].map(|i| [hip[i][0], hip[i][2], knee[i]]);
         let last = self.recovery.leg_targets.replace(now).unwrap_or(now);
-        let tense = self.collisions.tense();
+        let tense = self.collisions.tense() * self.collisions.rights_itself(0.2);
         let (k, d) = (stiffness[0] * tense, stiffness[1] * tense.sqrt());
         let j = &self.rig.joints;
         for (i, (hj, kj)) in [(j.l_hip, j.l_knee), (j.r_hip, j.r_knee)].into_iter().enumerate() {

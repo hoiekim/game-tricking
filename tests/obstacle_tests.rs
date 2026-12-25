@@ -114,28 +114,51 @@ fn low_things_trip() {
 }
 
 #[test]
-fn most_walkers_get_over_a_pallet() {
+fn a_walker_lifts_the_feet_over_low_things() {
     // The foot is somewhere else in its stride from every distance.
-    let c = COURSES.iter().find(|c| c.name == "pallet").unwrap();
-    let input = LimbInput { move_dir: [c.dir[0] * 0.25, -c.dir[1] * 0.25], ..Default::default() };
-    let mut over = 0;
-    for i in 0..8 {
-        let back = 1.2 + 0.09 * i as f32;
-        let from = [c.at[0] - c.dir[0] * back, c.at[1] - c.dir[1] * back];
-        let mut w = ParkourWorld::with_running_start(from, input, 2.5);
-        let mut fell = false;
-        for _ in 0..(3.0 / DT) as usize {
-            fell |= matches!(w.step(DT, input).fall_phase, FallPhase::Bracing | FallPhase::Limp);
+    for name in ["pallet", "ramp_side", "pallets"] {
+        let c = COURSES.iter().find(|c| c.name == name).unwrap();
+        for (stick, i) in [0.2, 0.25, 0.3].into_iter().flat_map(|s| (0..8).map(move |i| (s, i))) {
+            let input = LimbInput { move_dir: [c.dir[0] * stick, -c.dir[1] * stick], ..Default::default() };
+            let back = 1.2 + 0.09 * i as f32;
+            let from = [c.at[0] - c.dir[0] * back, c.at[1] - c.dir[1] * back];
+            let mut w = ParkourWorld::with_running_start(from, input, 2.5);
+            let (mut stands_on_it, mut depth) = (false, 0.0_f32);
+            let mut past = -back;
+            while past < 1.3 {
+                let t = w.step(DT, input);
+                past += (t.pelvis_vel[0] * c.dir[0] + t.pelvis_vel[2] * c.dir[1]) * DT;
+                assert!(t.fall_phase == FallPhase::None, "{name}, stick {stick}, start {i}: {:?}", t.fall_phase);
+                stands_on_it |= w.foot_lock.solves.iter().flatten().any(|s| s.planted && s.contact[1] > 0.10);
+                depth = depth.max(w.visible_depth_in_obstacles());
+            }
+            assert!(w.collisions.hit.is_none(), "{name}, stick {stick}, start {i}: no leg catches on it");
+            assert!(stands_on_it, "{name}, stick {stick}, start {i}: a foot is put down on top of it");
+            assert!(depth < 0.10, "{name}, stick {stick}, start {i}: a visible foot is {depth:.2} m deep in it");
         }
-        over += !fell as usize;
     }
-    println!("{over} of 8 walk on");
-    assert!(over >= 6, "only {over} of 8 walk on over one pallet");
+}
+
+#[test]
+fn whoever_trips_reaches_ahead_until_the_chest_lands() {
+    for name in ["pallet-jog", "ramp_side-jog", "ramp_side-sprint", "pallets-jog", "pallets-sprint"] {
+        let case = ObstacleCase::find(name).unwrap();
+        let mut w = case.start();
+        while !matches!(w.step(DT, case.input()).fall_phase, FallPhase::Limp) {}
+        let up = w.compute_telemetry().torso_up_dot;
+        assert!(up < 0.5, "{name}: the arms don't let go while the trunk is still up: {up:.2}");
+        let j = w.rendered_bones().joints();
+        for (hand, arm) in [(RigBone::LeftHand, RigBone::LeftUpperArm), (RigBone::RightHand, RigBone::RightUpperArm)] {
+            let to = j[hand as usize] - j[arm as usize];
+            let ahead = to.x * case.course.dir[0] + to.z * case.course.dir[1];
+            assert!(ahead > -0.15, "{name}: {hand:?} is {:.2} m behind the shoulder", -ahead);
+        }
+    }
 }
 
 #[test]
 fn a_trip_tips_the_body_over_and_speeds_nothing_up() {
-    for name in ["pallet-jog", "ramp_side-jog", "pallet-sprint", "ramp_side-sprint"] {
+    for name in ["pallet-jog", "ramp_side-jog", "pallet-sprint", "ramp_side-sprint", "pallets-jog"] {
         let case = ObstacleCase::find(name).unwrap();
         let mut w = case.start();
         let body = |w: &ParkourWorld| {
@@ -150,13 +173,13 @@ fn a_trip_tips_the_body_over_and_speeds_nothing_up() {
         let (mut came_in, mut fastest, mut snap) = (0.0_f32, 0.0_f32, 0.0_f32);
         let mut since = 0.0;
         while since < 0.7 {
-            w.step(DT, case.input());
+            let t = w.step(DT, case.input());
             if w.collisions.hit.is_none() {
                 came_in = came_in.max(body(&w));
                 continue;
             }
             since += DT;
-            if w.fall.phase == FallPhase::Limp {
+            if w.fall.phase == FallPhase::Limp || w.fall.phase == FallPhase::Bracing && t.hands_grounded {
                 break; // Whatever happens on the floor is another matter.
             }
             fastest = fastest.max(body(&w));

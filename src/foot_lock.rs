@@ -52,6 +52,48 @@ fn smoothstep(u: f32) -> f32 {
 /// bones take the solved directions.
 pub const RENDERED_LEG_SHARE: f32 = 0.9;
 
+/// How quickly the hips follow the feet up or down a step (1/s).
+const HIPS_FOLLOW: f32 = 11.0;
+/// The foot reaches this far behind and ahead of the point that is planned (m).
+const FOOT_BACK: f32 = 0.07;
+const FOOT_AHEAD: f32 = 0.24;
+/// A swinging foot clears the edge of a step by this much (m), and starts to rise this far from it (m).
+const CLEARS: f32 = 0.03;
+const RISES_FROM: f32 = 0.22;
+/// Put down in front of a step, a foot has this much room to swing up (m).
+const ROOM: f32 = 0.06;
+/// A foot this far behind the hip leaves the floor (m).
+const STRETCHED: f32 = 0.47;
+
+/// Highest floor under a foot at `at` that points along `fwd`, with what is near it counting less
+/// the farther it is.
+fn floor_under_foot(at: V3, fwd: V3, low: f32, floor: &dyn Fn([f32; 2]) -> f32) -> f32 {
+    let mut most = low;
+    for i in -9..=16 {
+        let a = i as f32 * 0.03;
+        let off = (a - FOOT_AHEAD).max(-FOOT_BACK - a).max(0.0);
+        let h = floor([at[0] + fwd[0] * a, at[2] + fwd[2] * a]);
+        most = most.max(low + (h - low) * (1.0 - smoothstep(off / RISES_FROM)));
+    }
+    most
+}
+
+/// How far to move a landing at `at` so that the whole foot has even floor under it (m), staying
+/// near `last`.
+fn off_the_edge(at: V3, fwd: V3, last: f32, floor: &dyn Fn([f32; 2]) -> f32) -> f32 {
+    let even = |shift: f32| {
+        let h = |a: f32| floor([at[0] + fwd[0] * (shift + a), at[2] + fwd[2] * (shift + a)]);
+        let n = 8;
+        let step = (FOOT_BACK + FOOT_AHEAD + ROOM) / n as f32;
+        (0..n).all(|i| (h(i as f32 * step - FOOT_BACK) - h((i + 1) as f32 * step - FOOT_BACK)).abs() < 0.03)
+    };
+    (-12..=12)
+        .map(|i| i as f32 * 0.02)
+        .filter(|s| even(*s))
+        .min_by(|a, b| (a.abs() + (a - last).abs()).total_cmp(&(b.abs() + (b - last).abs())))
+        .unwrap_or(0.0)
+}
+
 /// Fastest the planned landing spot of a swinging foot may move over the ground (m/s).
 pub const LAND_SHIFT_SPEED: f32 = 4.0;
 
@@ -213,6 +255,15 @@ struct FootPlan {
     /// when the predicted spot jumps, as in a sharp turn or a change of pace).
     land: Option<V3>,
     liftoff: V3,
+    /// Height of the floor that the foot last stood on, and the one it lands on (m).
+    floor: f32,
+    lands_on: f32,
+    /// How low a swinging foot already reaches for that floor (m).
+    reaches: f32,
+    /// Point of its cycle at which the foot left the floor before its time.
+    left_early: Option<f32>,
+    /// How far the landing is moved to keep the foot off the edge of a step (m).
+    shift: f32,
     valid: bool,
 }
 
@@ -242,6 +293,8 @@ pub struct FootLockSolver {
     /// Slowly followed height of the simulated hips while running, which the visible hips bob
     /// about (the simulated body's own bounces are not shown).
     base_y: Option<f32>,
+    /// Floor that the visible hips are above while a step is close, and how fast it moves (m, m/s).
+    hips_floor: Option<[f32; 2]>,
     /// Gait cycle phase of the visible legs on the last update (0 = left foot landing).
     pub cycle_phase: f32,
     /// Horizontal speed on the last update (m/s).
@@ -272,6 +325,7 @@ impl Default for FootLockSolver {
             residual_drop: 0.0,
             residual_drop_vel: 0.0,
             base_y: None,
+            hips_floor: None,
             cycle_phase: 0.0,
             speed: 0.0,
             leg_len: 0.85,
@@ -292,6 +346,11 @@ impl FootLockSolver {
         };
     }
 
+    /// Floor that the hips are above while a step is close.
+    pub fn hips_floor(&self) -> Option<f32> {
+        self.hips_floor.map(|f| f[0])
+    }
+
     /// Where the visible run is in its gait cycle, while the planner drives the legs.
     pub fn run_moment(&self) -> Option<RunMoment> {
         self.moment.filter(|m| m.weight > 0.0)
@@ -299,6 +358,29 @@ impl FootLockSolver {
 
     /// Advances the plan by `dt` and solves both legs.
     pub fn update(&mut self, dt: f32, body: BodyInput, legs: [LegInput; 2]) -> [LegSolve; 2] {
+        self.update_over(dt, body, legs, None)
+    }
+
+    /// The same with a step up or down close ahead: `floor` tells its height at `[x, z]`. Each foot
+    /// then lands on top of the step or in front of it, never on its edge, swings high enough to
+    /// clear it, and the hips follow the feet.
+    pub fn update_over(
+        &mut self,
+        dt: f32,
+        mut body: BodyInput,
+        legs: [LegInput; 2],
+        floor: Option<&dyn Fn([f32; 2]) -> f32>,
+    ) -> [LegSolve; 2] {
+        self.hips_floor = floor.map(|_| self.hips_floor.unwrap_or([body.ground_y, 0.0]));
+        if let Some([height, rate]) = &mut self.hips_floor {
+            // The hips are carried by the lower foot: up once the back foot has pushed off, down as
+            // the front one reaches for the floor.
+            let aim = self.feet.iter().filter(|f| f.valid).map(|f| if f.planted { f.floor } else { f.reaches });
+            let aim = aim.reduce(f32::min).unwrap_or(*height);
+            *rate += (HIPS_FOLLOW * HIPS_FOLLOW * (aim - *height) - 2.0 * HIPS_FOLLOW * *rate) * dt;
+            *height += *rate * dt;
+            body.ground_y = *height;
+        }
         let target_w = if body.running { 1.0 } else { 0.0 };
         let step = dt / self.blend_time.max(1e-3);
         self.weight = if target_w > self.weight {
@@ -398,15 +480,28 @@ impl FootLockSolver {
                 f.valid = true;
                 f.planted = false;
                 f.liftoff = sub(leg.ankle, [leg.hip[0], leg.ankle[1], leg.hip[2]]);
+                f.floor = body.ground_y;
+                f.lands_on = body.ground_y;
+                f.reaches = body.ground_y;
             }
-            let in_stance = p < duty;
+            // A foot that was put down short of a step leaves the floor when the leg is stretched.
+            let behind = dot(sub(leg.hip, f.plant), body.forward);
+            let stretched = floor.is_some() && f.planted && p > 0.5 * duty && behind > STRETCHED;
+            if stretched {
+                f.left_early = Some(p.min(duty));
+            } else if p < 0.5 * duty || floor.is_none() {
+                f.left_early = None;
+            }
+            let in_stance = p < duty && f.left_early.is_none();
             if in_stance {
                 if !f.planted {
                     f.planted = true;
                     f.plant = match f.last_swing.take() {
-                        Some(p) => [p[0], body.ground_y, p[2]],
+                        Some(p) => [p[0], if floor.is_some() { f.lands_on } else { body.ground_y }, p[2]],
                         None => add(hip_ground, half_stance),
                     };
+                    f.floor = f.plant[1];
+                    f.lands_on = f.floor;
                     f.fwd = body.forward;
                 }
                 // The body turns over the planted foot; past `max_twist` the foot pivots on
@@ -433,16 +528,28 @@ impl FootLockSolver {
                         _ => (f.plant, leg.hip),
                     };
                     // Kept relative to the hip, which carries on forward.
-                    f.liftoff = sub(from, [hip_then[0], body.ground_y, hip_then[2]]);
+                    if floor.is_none() {
+                        f.floor = body.ground_y;
+                    }
+                    f.liftoff = sub(from, [hip_then[0], f.floor, hip_then[2]]);
                     f.land = None;
+                    f.shift = 0.0;
                 }
-                let s = ((p - duty) / (1.0 - duty)).clamp(0.0, 1.0);
+                let from = f.left_early.unwrap_or(duty).min(duty);
+                let s = ((p - from) / (1.0 - from)).clamp(0.0, 1.0);
                 let time_to_land = (1.0 - p) / rate;
                 let mut land = add(add(hip_ground, scale(v, time_to_land)), half_stance);
                 land[1] = body.ground_y;
                 // Where the profile itself would land (the landing spot can differ in a turn or a
                 // change of pace, and moves no faster than LAND_SHIFT_SPEED).
                 let profile_land = sub(land, scale(fwd_h, edited_ahead));
+                if let Some(floor) = floor {
+                    // (Once it is nearly there the foot goes where it was going.)
+                    if s < 0.8 {
+                        f.shift = off_the_edge(land, body.forward, f.shift, floor);
+                    }
+                    land = add(land, scale(body.forward, f.shift));
+                }
                 if let Some(prev) = f.land {
                     let d = sub(land, prev);
                     let n = len(d);
@@ -450,6 +557,17 @@ impl FootLockSolver {
                     if n > most {
                         land = add(prev, scale(d, most / n));
                     }
+                }
+                if let Some(floor) = floor {
+                    f.lands_on = floor([land[0] + 0.08 * body.forward[0], land[2] + 0.08 * body.forward[2]]);
+                    land[1] = f.lands_on;
+                    // (On the way up it carries nothing any more.)
+                    let down = if f.lands_on < f.floor { smoothstep((s - 0.2) / 0.55) } else { 1.0 };
+                    f.reaches = f.floor + (f.lands_on - f.floor) * down;
+                } else {
+                    f.floor = body.ground_y;
+                    f.lands_on = body.ground_y;
+                    f.reaches = body.ground_y;
                 }
                 f.land = Some(land);
                 // The swing leg takes the profile's thigh angle and knee bend at this phase,
@@ -465,10 +583,22 @@ impl FootLockSolver {
                 let mut pos = add(add(hip_vis, scale(fwd_h, fw)), [0.0, -down, 0.0]);
                 // Ease out of the toe-off pose and into the planned landing.
                 let start = smoothstep(s / 0.15);
-                pos = lerp(add(f.liftoff, [leg.hip[0], body.ground_y, leg.hip[2]]), pos, start);
+                let under = f.floor + (f.lands_on - f.floor) * smoothstep(s / 0.6);
+                pos[1] += under - body.ground_y;
+                pos = lerp(add(f.liftoff, [leg.hip[0], f.floor, leg.hip[2]]), pos, start);
                 let end = smoothstep((s - 0.5) / 0.5);
-                pos = add(pos, scale(sub(land, profile_land), end));
-                pos[1] = pos[1].max(body.ground_y);
+                let mut moved = sub(land, profile_land);
+                if floor.is_some() {
+                    moved[1] = 0.0;
+                }
+                pos = add(pos, scale(moved, end));
+                pos[1] = pos[1].max(under.min(f.lands_on));
+                if let Some(floor) = floor {
+                    let low = f.floor.min(f.lands_on);
+                    let edge = floor_under_foot(pos, body.forward, low, floor);
+                    let clear = edge + CLEARS * ((edge - low) / 0.1).min(1.0) * smoothstep((1.0 - s) / 0.2);
+                    pos[1] += (clear - pos[1]).max(0.0) * smoothstep(s / 0.2);
+                }
                 if s > 0.97 {
                     pos = lerp(pos, land, (s - 0.97) / 0.03);
                 }
