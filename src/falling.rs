@@ -375,7 +375,7 @@ const GOES_OVER_FROM: f32 = 0.30;
 /// Arms against the wall, height of the shove over its reach, and arms reaching for the floor.
 const SHOVE: [f32; 2] = [1840.0, 40.0];
 const SHOVES_UP: f32 = 0.51;
-const REACH: [f32; 2] = [560.0, 49.0];
+const REACH: [f32; 2] = [150.0, 49.0];
 /// Bounce of the body in the contact with what it hits. The floor and the walls have none, and a
 /// contact uses the average.
 const STRUCK_BOUNCE: f32 = 0.54;
@@ -1099,12 +1099,14 @@ impl ParkourWorld {
         let relaxed = JointPose::symmetric(-0.12, -0.05, 0.25, 0.45, 0.45, 0.25, 0.14, -0.40);
         let pose = self.fall.start_pose.lerp(&relaxed, smoothstep(t / 0.5));
         let mix = |rest: f32, tense: f32, f: f32| rest + (tense - rest) * f;
+        // An arm that the body lands on would jerk without some drag in its joints.
+        let drag = if self.collisions.thrown { 20.0 } else { 1.0 };
         self.drive_joints(
             &pose,
             &Tone {
                 trunk: [mix(26.0, 700.0, body), mix(7.0, 55.0, body)],
                 neck: [mix(60.0, 700.0, body), mix(11.0, 52.0, body)],
-                arms: [mix(1.0, 900.0, arms), mix(1.0, 60.0, arms)],
+                arms: [mix(1.0, 900.0, arms), mix(drag, 60.0, arms)],
                 legs: [mix(1.0, 500.0, body), mix(1.0, 46.0, body)],
             },
         );
