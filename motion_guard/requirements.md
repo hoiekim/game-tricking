@@ -241,16 +241,16 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Asked:** Dec 24, 2026: "the physics should executed causing the character to collide, pushed off, or trip into falling or stumbling."
 
 ### wall-hit-sprint: Sprinting into a wall
-- **Wanted:** A hard hit: the body folds against the wall, comes back off it and fights for balance or goes down.
-- **Look for:** Sticking to the wall, sliding up it, standing upright at once.
-- **Limits:** `balance_time >= 0.1`, `end_speed <= 0.5`, `into_obstacle <= 15`
-- **Asked:** Dec 24, 2026, as above.
+- **Wanted:** The wall throws the body back. It goes over backward, the hands reach for the floor behind it, and it lies there.
+- **Look for:** Standing up again or fighting for balance, sticking to the wall or folding up at its foot, being pushed without a contact, a head that lands first.
+- **Limits:** `fell = 1`, `head_back >= 20`, `end_speed <= 0.5`, `into_obstacle <= 15`, `into_floor <= 8`
+- **Asked:** Dec 24, 2026: a sprint into an obstacle bounces back and ends in a fall.
 
 ### crate-hit-sprint: Sprinting into the crate
-- **Wanted:** The hips stop at the crate, the chest goes on over it, and the body is thrown back.
-- **Look for:** Gliding up onto the crate without a vault, legs through it.
-- **Limits:** `balance_time >= 0.1`, `end_speed <= 0.5`, `into_obstacle <= 15`
-- **Asked:** Dec 24, 2026, as above.
+- **Wanted:** The hips stop at the crate, the chest goes on for a moment, and the body is thrown back and falls over backward.
+- **Look for:** Gliding up onto the crate, legs through it, staying on the feet.
+- **Limits:** `fell = 1`, `head_back >= 20`, `end_speed <= 0.5`, `into_obstacle <= 15`, `into_floor <= 8`
+- **Asked:** Dec 24, 2026: a sprint into an obstacle bounces back and ends in a fall.
 
 ### trip-pallets-jog: Tripping over a stack of pallets
 - **Wanted:** A leg catches on the stack, the body goes over it with the hands thrown forward, and lies there.

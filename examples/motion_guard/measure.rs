@@ -77,6 +77,8 @@ pub const NUMBERS: &[Number] = &[
     n("limb_gap", "Limbs' closest gap (negative: inside)", "cm", 1, 1.0),
     n("into_obstacle", "Deepest inside the obstacle", "cm", 1, 1.5),
     n("sideways", "Goes sideways to where it faces", "°", 1, 2.0),
+    n("thrown_back", "Hips come back from the obstacle", "cm", 1, 3.0),
+    n("head_back", "Head lands this far behind the hips", "cm", 1, 3.0),
     n("end_speed", "Speed at the end", "m/s", 2, 0.05),
     n("into_floor", "Skin below the floor", "cm", 1, 0.7),
     n("worst_jolt", "Sharpest jolt of a joint", "m/s", 1, 1.0),
@@ -259,6 +261,12 @@ pub fn measure(scene: &Scenario, played: &Played) -> Values {
                 (way.length() > 0.35).then(|| way.angle_between(ahead(live[i].facing)).to_degrees())
             });
             put("sideways", mean(&off.collect::<Vec<_>>()));
+            // Along the way it came: on the back, the head points away from the obstacle.
+            let [x, _, z] = live[0].telemetry.pelvis_vel;
+            let way = Vec3::new(x, 0.0, z).normalize_or_zero();
+            let along = |i: usize| hips(&joints[i]).dot(way);
+            put("thrown_back", 100.0 * (top((0..count).map(along)) - along(last)));
+            put("head_back", 100.0 * (hips(&joints[last]) - joints[last][HEAD]).dot(way));
             put("end_speed", live[last].telemetry.speed_horiz);
             put("end_tilt", tilt(&joints[last]));
         }
