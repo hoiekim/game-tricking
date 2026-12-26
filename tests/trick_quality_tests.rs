@@ -218,3 +218,80 @@ fn hand_plant_while_rolling_or_bending_moves_in_direction_without_foot_slide() {
     }
 }
 
+/// Real parkour Wall-Kick Flip:
+/// - Jump at the wall with hands clear (NO wall palm flip).
+/// - Plant the kicking foot onto the vertical wall (`x = -10.2`) closer than either hand.
+/// - Push off the wall with the foot and flip backward away from the wall (`pitch_back`),
+///   landing cleanly on both feet and registering `WallKickFlip`.
+#[test]
+fn wall_kick_flip_uses_foot_not_hands_and_flips_backward() {
+    use game_tricking::falling::FallPhase;
+    use game_tricking::tricks::{RecognizedTrick, TrickDetector};
+    use rapier3d::prelude::vector;
+
+    let mut world = ParkourWorld::new_at(vector![-8.2, 0.94, 2.0]);
+    let mut detector = TrickDetector::new(80.0);
+    let wall_x = -10.2_f32;
+    let mut kicked = false;
+    let mut kick_t = -1.0_f32;
+    let mut min_foot_gap = f32::INFINITY;
+    let mut min_hand_gap = f32::INFINITY;
+    let mut braced_going_up_frames = 0usize;
+    let mut fell = false;
+
+    for i in 0..190 {
+        let t = i as f32 * DT;
+        let pre = world.compute_telemetry();
+        let input = if t < 0.28 {
+            LimbInput { move_dir: [-1.0, 0.0], ..Default::default() }
+        } else if t < 0.40 {
+            LimbInput { move_dir: [-1.0, 0.0], push_off: true, ..Default::default() }
+        } else if !kicked && !pre.feet_grounded && pre.wall_contact {
+            kicked = true;
+            kick_t = t;
+            LimbInput { torso_pitch: -1.0, push_off: true, ..Default::default() }
+        } else if kicked && !pre.feet_grounded && pre.pelvis_vel[1] > -2.0 {
+            LimbInput { torso_pitch: -1.0, arm_tuck: true, ..Default::default() }
+        } else {
+            LimbInput::default()
+        };
+        let telem = world.step(DT, input);
+        detector.update(DT, DT, &telem, &input);
+
+        if telem.fall_phase == FallPhase::Bracing && telem.pelvis_vel[1] > 0.0 {
+            braced_going_up_frames += 1;
+        }
+        if telem.fall_phase == FallPhase::Limp {
+            fell = true;
+        }
+        // Track foot vs hand clearance to wall during the airborne approach & kick window
+        if !telem.feet_grounded && t >= 0.45 && (kick_t < 0.0 || t <= kick_t + 0.18) {
+            let f_gap = (telem.right_foot_pos[0] - wall_x).min(telem.left_foot_pos[0] - wall_x);
+            let h_gap = (telem.right_hand_pos[0] - wall_x).min(telem.left_hand_pos[0] - wall_x);
+            min_foot_gap = min_foot_gap.min(f_gap);
+            min_hand_gap = min_hand_gap.min(h_gap);
+        }
+    }
+
+    let tricks: Vec<_> = detector.completed_history.iter().map(|c| c.trick.clone()).collect();
+    println!(
+        "[wall-kick-flip] kick_t={kick_t:.2}s min_foot_gap={min_foot_gap:.2}m min_hand_gap={min_hand_gap:.2}m braced_up={braced_going_up_frames} fell={fell} tricks={tricks:?}"
+    );
+    assert!(kicked, "Must trigger airborne wall-kick");
+    assert!(!fell, "Wall-kick flip must stick the landing without falling");
+    assert_eq!(braced_going_up_frames, 0, "Must never enter Bracing while moving upward");
+    assert!(
+        min_foot_gap < 0.22,
+        "Planting foot must reach the vertical wall (min_foot_gap={min_foot_gap:.2}m)"
+    );
+    assert!(
+        min_foot_gap + 0.12 < min_hand_gap,
+        "Wall-kick must use the foot, NOT hands (min_foot_gap={min_foot_gap:.2}m vs min_hand_gap={min_hand_gap:.2}m)"
+    );
+    assert!(
+        tricks.contains(&RecognizedTrick::WallKickFlip),
+        "Must recognize WallKickFlip (got {tricks:?})"
+    );
+}
+
+

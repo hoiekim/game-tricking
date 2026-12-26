@@ -584,6 +584,8 @@ impl ParkourWorld {
     pub(crate) fn in_deliberate_move(&self) -> bool {
         self.vault.is_active()
             || self.parkour_roll_timer > 0.0
+            || self.wall_kick_plant_timer > 0.0
+            || self.wall_kick_extend_timer > 0.0
             || self.takeoff_drive.remaining > 0.0
             || self.push.phase != PushPhase::Idle
             || self.push.launched

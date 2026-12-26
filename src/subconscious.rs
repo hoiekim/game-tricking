@@ -265,6 +265,10 @@ pub struct PoseContext {
     pub cartwheel_phase: f32,
     /// Cartwheel wheeling side (`+1.0` = left hand first, `-1.0` = right hand first).
     pub cartwheel_roll_sign: f32,
+    /// Wall-kick foot-plant & push-off phase: `0.0` = inactive, `0.01..1.0` = airborne approach /
+    /// foot planted squarely on the wall (hands clear of wall), `-1.0..-0.01` = explosive leg
+    /// extension pushing off the wall with opposite knee drive and double-uppercut arm throw.
+    pub wall_kick_phase: f32,
 }
 
 impl Default for PoseContext {
@@ -301,6 +305,7 @@ impl Default for PoseContext {
             side_flip_set: (0.0, 0.0),
             cartwheel_phase: 0.0,
             cartwheel_roll_sign: 1.0,
+            wall_kick_phase: 0.0,
         }
     }
 }
@@ -653,7 +658,10 @@ pub fn compute_coordinated_pose(
     }
 
     // Wall bracing: reach both hands clearly forward at chest height outside torso (zero chest clip!)
-    if brace > 0.05 {
+    let wk_ph = ctx.wall_kick_phase;
+    let wk_plant = if wk_ph > 0.02 { wk_ph.clamp(0.0, 1.0) } else { 0.0 };
+    let wk_push = if wk_ph < -0.02 { (-wk_ph).clamp(0.0, 1.0) } else { 0.0 };
+    if brace > 0.05 && wk_plant < 0.05 && wk_push < 0.05 {
         sub_l_sh_x = sub_l_sh_x * (1.0 - brace) + ctx.brace_reach * brace;
         sub_r_sh_x = sub_r_sh_x * (1.0 - brace) + ctx.brace_reach * brace;
         sub_l_sh_y *= 1.0 - brace;
@@ -662,6 +670,30 @@ pub fn compute_coordinated_pose(
         sub_r_sh_z = sub_r_sh_z * (1.0 - brace) + 0.22 * brace;
         sub_l_el_x = sub_l_el_x * (1.0 - brace) + ctx.brace_elbow * brace;
         sub_r_el_x = sub_r_el_x * (1.0 - brace) + ctx.brace_elbow * brace;
+    }
+
+    // Wall-kick arm mechanics: keep hands completely OFF the wall (this is a foot wall-kick, NOT
+    // a wall palm flip!). Hold arms back alongside the hips during approach/foot-plant so both
+    // hands stay well clear of the wall, then pull elbows compactly upward on leg push-off!
+    if wk_plant > 0.02 {
+        let arm_w = (wk_plant * 2.2).clamp(0.0, 1.0);
+        sub_l_sh_x = sub_l_sh_x * (1.0 - arm_w) + (-0.62) * arm_w;
+        sub_r_sh_x = sub_r_sh_x * (1.0 - arm_w) + (-0.62) * arm_w;
+        sub_l_sh_y *= 1.0 - arm_w;
+        sub_r_sh_y *= 1.0 - arm_w;
+        sub_l_sh_z = sub_l_sh_z * (1.0 - arm_w) - 0.14 * arm_w;
+        sub_r_sh_z = sub_r_sh_z * (1.0 - arm_w) + 0.14 * arm_w;
+        sub_l_el_x = sub_l_el_x * (1.0 - arm_w) + 0.38 * arm_w;
+        sub_r_el_x = sub_r_el_x * (1.0 - arm_w) + 0.38 * arm_w;
+    } else if wk_push > 0.02 {
+        sub_l_sh_x = sub_l_sh_x * (1.0 - wk_push) + (-0.32) * wk_push;
+        sub_r_sh_x = sub_r_sh_x * (1.0 - wk_push) + (-0.32) * wk_push;
+        sub_l_sh_y *= 1.0 - wk_push;
+        sub_r_sh_y *= 1.0 - wk_push;
+        sub_l_sh_z = sub_l_sh_z * (1.0 - wk_push) - 0.20 * wk_push;
+        sub_r_sh_z = sub_r_sh_z * (1.0 - wk_push) + 0.20 * wk_push;
+        sub_l_el_x = sub_l_el_x * (1.0 - wk_push) + 1.15 * wk_push;
+        sub_r_el_x = sub_r_el_x * (1.0 - wk_push) + 1.15 * wk_push;
     }
 
     let arm_demand = if proll > 0.15 || svault > 0.15 {
@@ -881,6 +913,36 @@ pub fn compute_coordinated_pose(
             [sub_l_hip_x, sub_l_knee_x] = l;
             [sub_r_hip_x, sub_r_knee_x] = r;
         }
+    }
+
+    // Wall-kick foot plant & leg push-off:
+    // - Approach (wk_plant ~ 0.45): moderate knee lift (avoids mid-air forward pelvis pitch recoil).
+    // - Plant (wk_plant = 1.0): extend right foot squarely onto the vertical wall at hip height!
+    // - Push-off (wk_push > 0): straighten right leg off the wall while driving left knee upward!
+    if !telem.feet_grounded && wk_plant > 0.02 {
+        let plant_full = ((wk_plant - 0.50) / 0.50).clamp(0.0, 1.0);
+        let approach = (wk_plant / 0.50).clamp(0.0, 1.0);
+        let r_hip_t = 1.08 * (1.0 - plant_full) + 1.58 * plant_full;
+        let r_knee_t = -0.78 * (1.0 - plant_full) + (-0.30) * plant_full;
+        let l_hip_t = 0.20 * (1.0 - plant_full) + 0.72 * plant_full;
+        let l_knee_t = -0.68 * (1.0 - plant_full) + (-1.35) * plant_full;
+        sub_r_hip_x = sub_r_hip_x * (1.0 - approach) + r_hip_t * approach;
+        sub_r_hip_y *= 1.0 - approach;
+        sub_r_hip_z = sub_r_hip_z * (1.0 - approach) + 0.04 * approach;
+        sub_r_knee_x = sub_r_knee_x * (1.0 - approach) + r_knee_t * approach;
+        sub_l_hip_x = sub_l_hip_x * (1.0 - approach) + l_hip_t * approach;
+        sub_l_hip_y *= 1.0 - approach;
+        sub_l_hip_z = sub_l_hip_z * (1.0 - approach) + (-0.06) * approach;
+        sub_l_knee_x = sub_l_knee_x * (1.0 - approach) + l_knee_t * approach;
+    } else if !telem.feet_grounded && wk_push > 0.02 {
+        sub_r_hip_x = sub_r_hip_x * (1.0 - wk_push) + 1.25 * wk_push;
+        sub_r_hip_y *= 1.0 - wk_push;
+        sub_r_hip_z = sub_r_hip_z * (1.0 - wk_push) + 0.04 * wk_push;
+        sub_r_knee_x = sub_r_knee_x * (1.0 - wk_push) + (-0.05) * wk_push;
+        sub_l_hip_x = sub_l_hip_x * (1.0 - wk_push) + 1.85 * wk_push;
+        sub_l_hip_y *= 1.0 - wk_push;
+        sub_l_hip_z = sub_l_hip_z * (1.0 - wk_push) + (-0.08) * wk_push;
+        sub_l_knee_x = sub_l_knee_x * (1.0 - wk_push) + (-1.95) * wk_push;
     }
 
     let l_leg_demand = if proll > 0.15 || svault > 0.15 {

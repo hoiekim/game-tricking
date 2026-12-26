@@ -719,6 +719,8 @@ impl ParkourWorld {
             || self.cartwheel_snapdown_timer > 0.0
             || self.cartwheel_punch_timer > 0.0
             || (self.cartwheel_rebound_timer > 0.0 && self.cartwheel_rebound_queued)
+            || self.wall_kick_plant_timer > 0.0
+            || self.wall_kick_extend_timer > 0.0
             || self.parkour_roll_timer > 0.0
             || self.speed_vault_timer > 0.0
             || self.takeoff_drive.remaining > 0.0

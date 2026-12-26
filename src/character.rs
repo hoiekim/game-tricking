@@ -630,8 +630,8 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
     } else if hand_plant_pose {
         // Extend palms cleanly flat onto concrete/vault crate (~66 deg wrist extension)
         (-1.12, -1.12)
-    } else if telem.wall_contact {
-        // Brace palms flat against brick wall (~54 deg extension)
+    } else if telem.wall_contact && telem.feet_grounded {
+        // Brace palms flat against brick wall (~54 deg extension) when standing/bracing
         (-0.92, -0.92)
     } else if !telem.feet_grounded {
         // Sleek aerodynamic athletic hands in mid-air tricks
@@ -1098,10 +1098,10 @@ pub fn update_motion_trails(
     }
     assets.prev_hands_grounded = telem.hands_grounded;
 
-    // 6. Spawn golden kinetic sparks on airborne wall-kick!
+    // 6. Spawn golden kinetic sparks at the kicking foot on airborne wall-kick!
     if telem.just_wall_kicked {
         let wn = Vec3::from_array(telem.wall_normal);
-        let origin = Vec3::from_array(telem.pelvis_pos) - wn * 0.25;
+        let origin = Vec3::from_array(telem.right_foot_pos);
         for i in 0..10 {
             let fi = i as f32;
             let spread = Vec3::new(

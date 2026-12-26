@@ -394,6 +394,18 @@ pub struct ParkourWorld {
     pub hand_push_cooldown: f32,
     pub foot_push_cooldown: f32,
     pub wall_kick_cooldown: f32,
+    /// Brief foot-plant contact phase against a vertical wall before leg push-off
+    pub wall_kick_plant_timer: f32,
+    /// Explosive leg-extension & knee-drive phase pushing off the wall into a wall-kick flip
+    pub wall_kick_extend_timer: f32,
+    /// Saved outward wall normal `[nx, 0, nz]` for the active wall-kick sequence
+    pub wall_kick_normal: [f32; 3],
+    /// Saved wall-tangent velocity for the active wall-kick sequence
+    pub wall_kick_vel_tangent: [f32; 3],
+    /// Saved `[torso_pitch, torso_roll, head_turn]` at wall-kick trigger
+    pub wall_kick_input: [f32; 3],
+    /// Smooth airborne wall-approach foot-plant readiness `[0..1]`
+    pub wall_kick_foot_prep: f32,
     pub vault_cooldown: f32,
     /// Brief coyote grace timer (~0.22s) after hands touch ground so hand-plant snaps connect crisply
     pub recent_hand_plant_timer: f32,
@@ -628,6 +640,12 @@ impl ParkourWorld {
             hand_push_cooldown: 0.0,
             foot_push_cooldown: 0.0,
             wall_kick_cooldown: 0.0,
+            wall_kick_plant_timer: 0.0,
+            wall_kick_extend_timer: 0.0,
+            wall_kick_normal: [0.0, 0.0, 1.0],
+            wall_kick_vel_tangent: [0.0, 0.0, 0.0],
+            wall_kick_input: [0.0, 0.0, 0.0],
+            wall_kick_foot_prep: 0.0,
             vault_cooldown: 0.0,
             recent_hand_plant_timer: 0.0,
             cartwheel_active: false,
@@ -1584,7 +1602,37 @@ impl ParkourWorld {
             0.0
         };
         let wall_blocked = telem.wall_contact && moving_into_wall > 0.35;
-        let wall_brace = if matches!(self.walls.does, crate::walls::AtWall::Along(_)) {
+        let in_wall_kick_seq = self.wall_kick_plant_timer > 0.0 || self.wall_kick_extend_timer > 0.0;
+        let jump_toward_wall = self.push.phase != crate::push_off::PushPhase::Idle
+            || self.push.launched
+            || (!telem.feet_grounded && self.fall.air_time > 0.13);
+        let wall_ahead_dist = if !telem.hands_grounded
+            && !telem.low_obstacle_ahead
+            && !telem.obstacle_vault_ready
+            && !self.vault.is_active()
+            && !self.fall.vaulted
+            && self.fall.phase == crate::falling::FallPhase::None
+            && !input.arm_tuck
+            && self.wall_kick_cooldown <= 0.0
+            && jump_toward_wall
+        {
+            self.wall_ahead_for_kick(pelvis_iso.translation.vector, heading_fwd, telem.ground_y)
+        } else {
+            None
+        };
+        let wants_wall_foot_prep = wall_ahead_dist.is_some();
+        let prep_target = if self.wall_kick_plant_timer > 0.0 || wants_wall_foot_prep {
+            1.0
+        } else {
+            0.0
+        };
+        self.wall_kick_foot_prep += (prep_target - self.wall_kick_foot_prep) * (dt * 36.0).clamp(0.0, 1.0);
+        if self.wall_kick_extend_timer > 0.0 || (telem.feet_grounded && self.push.phase == crate::push_off::PushPhase::Idle) {
+            self.wall_kick_foot_prep = 0.0;
+        }
+        let suppress_hand_brace =
+            in_wall_kick_seq || self.wall_kick_foot_prep > 0.05 || self.wall_kick_cooldown > 0.20;
+        let wall_brace = if suppress_hand_brace || matches!(self.walls.does, crate::walls::AtWall::Along(_)) {
             0.0
         } else if telem.wall_contact && !telem.low_obstacle_ahead {
             (0.45 + 0.55 * moving_into_wall).clamp(0.0, 1.0)
@@ -1592,7 +1640,11 @@ impl ParkourWorld {
             0.0
         };
         // Something tall is coming up fast: the hands are up before the body gets there.
-        let wall_brace = wall_brace.max(self.collisions.brace).max(self.walls.catching);
+        let wall_brace = if suppress_hand_brace {
+            0.0
+        } else {
+            wall_brace.max(self.collisions.brace).max(self.walls.catching)
+        };
 
         // Smoothly ramp run_blend (0 = calm idle, 0.45 = jog/walk, 1.0 = full sprint).
         let effective_run_mag = if wall_blocked {
@@ -1765,8 +1817,17 @@ impl ParkourWorld {
         } else {
             0.0
         };
+        let wall_kick_phase = if self.wall_kick_extend_timer > 0.0 {
+            -(self.wall_kick_extend_timer / 0.065).clamp(0.25, 1.0)
+        } else if self.wall_kick_plant_timer > 0.0 {
+            1.0
+        } else if self.wall_kick_foot_prep > 0.02 {
+            (self.wall_kick_foot_prep * 0.45).clamp(0.0, 0.45)
+        } else {
+            0.0
+        };
         let mut pose_input = input;
-        if in_cartwheel_takeoff {
+        if in_cartwheel_takeoff || in_wall_kick_seq {
             pose_input.arm_tuck = false;
             pose_input.kick_left = false;
             pose_input.kick_right = false;
@@ -1805,6 +1866,7 @@ impl ParkourWorld {
             side_flip_set: self.push.side_flip_set(),
             cartwheel_phase,
             cartwheel_roll_sign: self.cartwheel_roll_sign,
+            wall_kick_phase,
         };
 
         // Compute Subconscious + Conscious blended joint targets (all clamped to AnatomicalJointLimits)
@@ -1823,6 +1885,8 @@ impl ParkourWorld {
         let in_trick_pose = input.arm_tuck
             || jump_prep > 0.05
             || jump_launch > 0.05
+            || in_wall_kick_seq
+            || self.wall_kick_foot_prep > 0.1
             || (input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35));
         let pose = if let Some(prev) = self.prev_pose {
             let slew = |old: f32, target: f32, max_rate: f32| -> f32 {
@@ -1839,7 +1903,13 @@ impl ParkourWorld {
             let arm_rate = if in_trick_pose { 24.0 } else { 16.0 };
             let opening_flip = !telem.feet_grounded && !input.arm_tuck && self.has_real_airborne_spin();
             let spine_rate = if opening_flip { 22.0 } else { 14.0 };
-            let leg_rate = if opening_flip { 26.0 } else { 19.0 };
+            let leg_rate = if in_wall_kick_seq || (!telem.feet_grounded && self.wall_kick_foot_prep > 0.1) {
+                34.0
+            } else if opening_flip {
+                26.0
+            } else {
+                19.0
+            };
             crate::subconscious::CoordinatedPoseTargets {
                 spine: slew3(prev.spine, raw_pose.spine, spine_rate),
                 neck: slew3(prev.neck, raw_pose.neck, 16.0),
@@ -1980,9 +2050,13 @@ impl ParkourWorld {
             j.data.set_motor_position(JointAxis::AngZ, t[2], neck_stiff, neck_damp);
         }
 
+        let wall_kick_arms = in_wall_kick_seq || self.wall_kick_foot_prep > 0.10;
         let (sh_stiff, sh_damp, el_stiff, el_damp) = if input.arm_tuck || self.parkour_roll_timer > 0.0 {
             // Snappy athletic wrap so both arms hold tight across chest against spin/roll inertia!
             (7200.0, 130.0, 6400.0, 120.0)
+        } else if wall_kick_arms {
+            // Firm arms held back clear of the vertical wall during foot plant & push-off
+            (4600.0, 114.0, 3400.0, 98.0)
         } else if jump_prep > 0.05
             || jump_launch > 0.05
             || self.speed_vault_timer > 0.0
@@ -1995,7 +2069,9 @@ impl ParkourWorld {
         };
 
         // Familiar motion stiffens the arm motors (both arms share one conscious yield).
-        let (sh_stiff, sh_damp, el_stiff, el_damp) = {
+        let (sh_stiff, sh_damp, el_stiff, el_damp) = if wall_kick_arms {
+            (sh_stiff, sh_damp, el_stiff, el_damp)
+        } else {
             let g = gain(auth.arms[0].min(auth.arms[1]));
             (sh_stiff * g, sh_damp * g.sqrt(), el_stiff * g, el_damp * g.sqrt())
         };
@@ -2068,6 +2144,7 @@ impl ParkourWorld {
 
         self.reach_with_hand();
 
+        let wall_kick_legs = in_wall_kick_seq || self.wall_kick_foot_prep > 0.10;
         let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) =
             if self.parkour_roll_timer > 0.0 {
                 // Strong compact ball tuck during Parkour Safety Roll (prevents centrifugal leg flop!)
@@ -2075,6 +2152,9 @@ impl ParkourWorld {
             } else if input.arm_tuck && !telem.feet_grounded && !telem.hands_grounded {
                 // Firm leg tuck during airborne Corkscrew / Full wrap so legs stay sleekly together against spin!
                 (5200.0, 122.0, 4800.0, 4400.0, 110.0)
+            } else if wall_kick_legs {
+                // Crisp foot-on-wall plant and explosive leg push-off against the brick face!
+                (5200.0, 122.0, 3400.0, 4600.0, 114.0)
             } else if self.speed_vault_timer > 0.0 {
                 // Crisp tucked sideways Speed Vault knee clearance
                 let (hips, knees) = (crate::vault::HIPS_HOLD, crate::vault::KNEES_HOLD);
@@ -2091,15 +2171,19 @@ impl ParkourWorld {
 
         // Leg motors stiffen too, under the same walking/jogging-speed fade (stiffer legs at a
         // run or sprint bounce the supported body off the floor).
-        let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) = {
+        let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) = if wall_kick_legs {
+            (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp)
+        } else {
             // About to hit something, the legs only swing on.
             let g = gain(auth.legs[0].min(auth.legs[1])) * (1.0 - 0.9 * physical);
             (hip_stiff * g, hip_damp * g.sqrt(), hip_z_stiff * g, knee_stiff * g, knee_damp * g.sqrt())
         };
+        let hip_y_stiff = if wall_kick_legs { 4200.0 } else { 1400.0 };
+        let hip_y_damp = if wall_kick_legs { 108.0 } else { 78.0 };
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.l_hip) {
             let t = sph_targets(pose.l_hip);
             j.data.set_motor_position(JointAxis::AngX, t[0], hip_stiff, hip_damp);
-            j.data.set_motor_position(JointAxis::AngY, t[1], 1400.0, 78.0);
+            j.data.set_motor_position(JointAxis::AngY, t[1], hip_y_stiff, hip_y_damp);
             j.data.set_motor_position(JointAxis::AngZ, t[2], hip_z_stiff, hip_damp);
         }
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.l_knee) {
@@ -2108,7 +2192,7 @@ impl ParkourWorld {
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.r_hip) {
             let t = sph_targets(pose.r_hip);
             j.data.set_motor_position(JointAxis::AngX, t[0], hip_stiff, hip_damp);
-            j.data.set_motor_position(JointAxis::AngY, t[1], 1400.0, 78.0);
+            j.data.set_motor_position(JointAxis::AngY, t[1], hip_y_stiff, hip_y_damp);
             j.data.set_motor_position(JointAxis::AngZ, t[2], hip_z_stiff, hip_damp);
         }
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.r_knee) {
@@ -2733,7 +2817,11 @@ impl ParkourWorld {
         self.apply_push_force(dt);
         self.push_with_hand(dt);
 
-        // 5b. Airborne Wall-Kick (push off a vertical wall while airborne; limb inputs add Wall-Kick Flip!)
+        // 5b. Airborne Wall-Kick (plant lead foot squarely onto the vertical wall, hands clear,
+        //     then explosively extend the planted leg off the wall while driving the opposite knee up!)
+        if self.wall_kick_extend_timer > 0.0 {
+            self.wall_kick_extend_timer = (self.wall_kick_extend_timer - dt).max(0.0);
+        }
         if !telem.feet_grounded
             && !telem.hands_grounded
             && telem.wall_contact
@@ -2742,31 +2830,120 @@ impl ParkourWorld {
             && input.push_off
             && !self.prev_push_off
             && self.wall_kick_cooldown <= 0.0
+            && self.wall_kick_plant_timer <= 0.0
         {
             let tangent = pelvis_linvel - wall_n * pelvis_linvel.dot(&wall_n);
             self.move_clock.begin(Move::WallKick);
-            let effort = self.push_effort();
-            let target_v = wall_n * (4.4 * effort) + tangent * 0.45 + Vector::y() * (5.6 * effort);
-            let wall_right = wall_n.cross(&Vector::y());
-            let wall_ang = if input.torso_pitch.abs() > 0.2
-                || input.torso_roll.abs() > 0.2
-                || input.head_turn.abs() > 0.2
-            {
-                wall_right * (-input.torso_pitch * 4.15)
-                    + Vector::y() * (-input.head_turn * 6.4)
-                    + (-wall_n) * (-input.torso_roll * 6.4)
-            } else {
-                Vector::zeros()
-            };
-            self.takeoff_drive = TakeoffDrive {
-                remaining: 0.09,
-                target_vel: [target_v.x, target_v.y, target_v.z],
-                target_angvel: [wall_ang.x, wall_ang.y, wall_ang.z],
-                drive_angvel: wall_ang.norm() > 0.2,
-            };
-            self.facing_yaw = (-wall_n.x).atan2(-wall_n.z);
+            self.wall_kick_normal = [wall_n.x, 0.0, wall_n.z];
+            self.wall_kick_vel_tangent = [tangent.x, 0.0, tangent.z];
+            self.wall_kick_input = [input.torso_pitch, input.torso_roll, input.head_turn];
+            self.wall_kick_plant_timer = 0.090;
+            self.wall_kick_foot_prep = 1.0;
+            // Face the wall squarely as the planting foot contacts the brick face!
+            self.facing_yaw = wall_n.x.atan2(wall_n.z);
             self.step_wall_kicked = true;
-            self.wall_kick_cooldown = 0.50;
+            self.wall_kick_cooldown = 0.55;
+        }
+        if self.wall_kick_plant_timer > 0.0 {
+            self.wall_kick_plant_timer = (self.wall_kick_plant_timer - dt).max(0.0);
+            let wn = vector![
+                self.wall_kick_normal[0],
+                0.0,
+                self.wall_kick_normal[2]
+            ];
+            let wn = if wn.norm_squared() > 0.5 { wn.normalize() } else { wall_n };
+            // Capture any fresh flip input pressed during the brief foot-plant contact window.
+            if input.torso_pitch.abs() > self.wall_kick_input[0].abs() {
+                self.wall_kick_input[0] = input.torso_pitch;
+            }
+            if input.torso_roll.abs() > self.wall_kick_input[1].abs() {
+                self.wall_kick_input[1] = input.torso_roll;
+            }
+            if input.head_turn.abs() > self.wall_kick_input[2].abs() {
+                self.wall_kick_input[2] = input.head_turn;
+            }
+            // Keep body cleanly facing the wall at foot-plant distance while shoe grips the brick
+            // and upward step momentum carries the athlete up the wall (zero hand-palm contact!).
+            self.facing_yaw = wn.x.atan2(wn.z);
+            let into_speed = -pelvis_linvel.dot(&wn);
+            if into_speed > 0.1 {
+                let arrest = wn * (into_speed * 560.0).min(1150.0);
+                self.rigid_body_set[pelvis_h].add_force(arrest * 0.65, true);
+                self.rigid_body_set[torso_h].add_force(arrest * 0.35, true);
+            }
+            // Sustain vertical climb, pitch slightly BACK away from the wall so the raised foot
+            // (not chest or hands) presses squarely onto the brick face, and smoothly square the
+            // whole body to face the wall (-wn) without whipping arms forward!
+            let climb_f = ((1.8 - pelvis_linvel.y).max(0.0) * 520.0).min(950.0);
+            self.rigid_body_set[pelvis_h].add_force(vector![0.0, climb_f * 0.6, 0.0], true);
+            self.rigid_body_set[torso_h].add_force(vector![0.0, climb_f * 0.4, 0.0], true);
+            let wall_fwd = -wn;
+            let plant_up = (Vector::y() + wn * 0.28).normalize();
+            let p_up = pelvis_iso.rotation * Vector::y();
+            let p_fwd = pelvis_iso.rotation * (-Vector::z());
+            let p_fxz = vector![p_fwd.x, 0.0, p_fwd.z];
+            let p_ye = if p_fxz.norm_squared() > 1e-4 {
+                let u = p_fxz.normalize();
+                u.cross(&wall_fwd).y.atan2(u.dot(&wall_fwd))
+            } else {
+                0.0
+            };
+            let w_align = (p_up.cross(&plant_up) * 10.5
+                + vector![0.0, (p_ye * 14.0).clamp(-10.5, 10.5), 0.0])
+            .cap_magnitude(12.0);
+            let alpha = (dt * 24.0).clamp(0.0, 0.35);
+            let p_pos = pelvis_iso.translation.vector;
+            let p_vel = *self.rigid_body_set[pelvis_h].linvel();
+            for &part in &BodyPart::ALL {
+                let h = self.part_handle(part);
+                let rb = &mut self.rigid_body_set[h];
+                let r = rb.position().translation.vector - p_pos;
+                let w = *rb.angvel();
+                let next_w = w + (w_align - w) * alpha;
+                rb.set_angvel(next_w, true);
+                let v = *rb.linvel();
+                let target_rot_v = p_vel + next_w.cross(&r);
+                let cur_rot_v = p_vel + w.cross(&r);
+                rb.set_linvel(v + (target_rot_v - cur_rot_v) * 0.65, true);
+            }
+
+            // Plant finished -> EXPLOSIVE FOOT PUSH-OFF THE WALL!
+            if self.wall_kick_plant_timer <= 0.0 {
+                let effort = self.push_effort();
+                let tangent = vector![
+                    self.wall_kick_vel_tangent[0],
+                    0.0,
+                    self.wall_kick_vel_tangent[2]
+                ];
+                let [wk_pitch, wk_roll, wk_turn] = self.wall_kick_input;
+                let is_flip = wk_pitch.abs() > 0.2 || wk_roll.abs() > 0.2 || wk_turn.abs() > 0.2;
+                let (away_speed, up_speed) = if is_flip { (1.35, 5.55) } else { (4.35, 5.65) };
+                let target_v = wn * (away_speed * effort) + tangent * 0.45 + Vector::y() * (up_speed * effort);
+                // Facing the wall (-wn), body-right is (-wn) x Y so negative torso_pitch (arch back)
+                // flips BACKWARD away from the wall (head arching into open space, feet kicking over top)!
+                let body_right = (-wn).cross(&Vector::y());
+                let wall_ang = if is_flip {
+                    body_right * (-wk_pitch * 5.35)
+                        + Vector::y() * (-wk_turn * 6.4)
+                        + (-wn) * (-wk_roll * 6.4)
+                } else {
+                    Vector::zeros()
+                };
+                self.takeoff_drive = TakeoffDrive {
+                    remaining: 0.085,
+                    target_vel: [target_v.x, target_v.y, target_v.z],
+                    target_angvel: [wall_ang.x, wall_ang.y, wall_ang.z],
+                    drive_angvel: wall_ang.norm() > 0.2,
+                };
+                self.wall_kick_extend_timer = 0.065;
+                self.trick_flight = is_flip;
+                // Keep facing the wall through a wall backflip/frontflip (no twist), or face away on plain bounce.
+                self.facing_yaw = if is_flip && wk_turn.abs() < 0.2 {
+                    wn.x.atan2(wn.z)
+                } else {
+                    (-wn.x).atan2(-wn.z)
+                };
+            }
         }
 
         // 5c. Execute smooth ground/hand push-off drive across the contact window (no 1-frame velocity snaps!)
@@ -3447,6 +3624,48 @@ impl ParkourWorld {
         }
 
         (wall_contact, closest_normal, low_obstacle_ahead, obstacle_top_y)
+    }
+
+    /// Returns `(distance, outward_normal)` when a tall vertical wall is within 1.15 m ahead
+    /// along `heading_fwd`, so an airborne jumper raises their planting foot toward the wall
+    /// (and keeps hands off the wall) instead of palm-bracing it.
+    fn wall_ahead_for_kick(
+        &self,
+        pelvis_pos: Vector<Real>,
+        heading_fwd: Vector<Real>,
+        ground_y: f32,
+    ) -> Option<(f32, Vector<Real>)> {
+        let dir = vector![heading_fwd.x, 0.0, heading_fwd.z];
+        let dir = if dir.norm_squared() > 1e-4 { dir.normalize() } else { return None };
+        let filter = Self::env_query_filter();
+        let ray = Ray::new(point![pelvis_pos.x, pelvis_pos.y + 0.05, pelvis_pos.z], dir);
+        let (_, hit) = self.query_pipeline.cast_ray_and_get_normal(
+            &self.rigid_body_set,
+            &self.collider_set,
+            &ray,
+            1.65,
+            true,
+            filter,
+        )?;
+        if hit.normal.y.abs() >= 0.35 || hit.normal.dot(&dir) > -0.50 {
+            return None;
+        }
+        // Confirm this is genuinely a tall vertical wall (>= 1.95 m high), never a thin vault
+        // rail, plinth, or crate whose top can be missed by a single downward probe.
+        let high_ray = Ray::new(point![pelvis_pos.x, ground_y + 1.95, pelvis_pos.z], dir);
+        let (_, high_hit) = self.query_pipeline.cast_ray_and_get_normal(
+            &self.rigid_body_set,
+            &self.collider_set,
+            &high_ray,
+            hit.time_of_impact + 0.15,
+            true,
+            filter,
+        )?;
+        if high_hit.normal.y.abs() >= 0.35 || high_hit.normal.dot(&dir) > -0.50 {
+            return None;
+        }
+        let n = vector![hit.normal.x, 0.0, hit.normal.z];
+        (n.norm_squared() > 1e-4).then(|| (hit.time_of_impact, n.normalize()))
     }
 
     /// Per-leg physical floor contact `[left, right]`: true when that shin collider has an
