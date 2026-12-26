@@ -499,14 +499,201 @@ impl ParkourWorld {
     pub fn rendered_bones(&self) -> BonePose {
         let mut pose = self.bones_without_hands();
         self.hands_on_wall(&mut pose);
+        self.hands_on_ground(&mut pose);
         pose
+    }
+
+    /// Latches each rendered hand at its floor contact spot during a cartwheel / hand-plant and
+    /// holds it stationary with a flat downward palm until that hand genuinely lifts off again.
+    pub(crate) fn update_ground_hands(&mut self, dt: f32, input: &LimbInput) {
+        const GROUND_PALM_H: f32 = 0.036;
+        const MAX_DROP: f32 = 0.12;
+        let telem = self.compute_telemetry();
+        let wants_plant =
+            input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35);
+        let in_plant = self.fall.phase == FallPhase::None
+            && !self.vault.is_active()
+            && self.parkour_roll_timer <= 0.0
+            && !telem.wall_contact
+            && (self.cartwheel_active || self.cartwheel_snapdown_timer > 0.0 || wants_plant);
+        if !in_plant && self.ground_hands.iter().all(Option::is_none) {
+            self.ground_hand_drop = (self.ground_hand_drop - dt * 4.5).max(0.0);
+            self.ground_hand_released = [false; 2];
+            return;
+        }
+        // Reset per-hand release lock once the body returns upright so continuous cartwheels re-latch cleanly.
+        if telem.torso_up_dot > 0.35 && !telem.hands_grounded {
+            self.ground_hand_released = [false; 2];
+        }
+        // Compute un-dropped base joints first so pelvis drop is derived cleanly from raw reach.
+        let prev_drop = self.ground_hand_drop;
+        self.ground_hand_drop = 0.0;
+        let raw_base = self.bones_without_hands();
+        let raw_joints = raw_base.joints();
+        let pushing_off = self.takeoff_drive.remaining > 0.0 && self.takeoff_drive.target_vel[1] > 1.0;
+        let upright_lunge = telem.feet_grounded && telem.torso_up_dot > 0.35;
+        let fallback_dir = Vec3::from_array(self.cartwheel_travel_dir);
+        let snap_rising = self.cartwheel_snapdown_timer > 0.0 && telem.torso_up_dot > -0.25;
+        let can_latch = in_plant
+            && !pushing_off
+            && !upright_lunge
+            && !snap_rising
+            && (self.cartwheel_snapdown_timer <= 0.0 || self.cartwheel_snapdown_timer > 0.25)
+            && !(self.cartwheel_inverted && telem.torso_up_dot > 0.05);
+
+        // Compute how much the rendered pelvis must seat down so the glTF arm (0.46 m) matches
+        // the physics arm's floor contact while a hand is bearing weight on the ground.
+        let mut target_drop = 0.0_f32;
+        if !pushing_off && !snap_rising && telem.torso_up_dot < 0.25 {
+            for (k, (root, mid, end)) in [(6usize, 7usize, 8usize), (10, 11, 12)].into_iter().enumerate() {
+                let s = raw_joints[root];
+                let w = raw_joints[end];
+                let reach = (raw_joints[mid] - s).length() + (w - raw_joints[mid]).length();
+                let floor = self.sample_surface_y(w.x, w.y + 0.35, w.z, 2.0);
+                let phys_pos = if k == 0 { telem.left_hand_pos } else { telem.right_hand_pos };
+                let phys_clear = phys_pos[1] - floor;
+                let locked = self.ground_hands[k].is_some_and(|h| !h.lifting);
+                let near_contact =
+                    can_latch && !self.ground_hand_released[k] && (phys_clear <= 0.18 || w.y - floor <= 0.22);
+                if locked || near_contact {
+                    let target_xz = self.ground_hands[k]
+                        .map(|h| Vec3::new(h.at[0], floor + GROUND_PALM_H, h.at[2]))
+                        .unwrap_or(Vec3::new(w.x, floor + GROUND_PALM_H, w.z));
+                    let horiz = (target_xz.x - s.x).hypot(target_xz.z - s.z);
+                    let max_vert = ((reach * 0.98).powi(2) - horiz.min(reach * 0.95).powi(2)).max(0.0).sqrt();
+                    let need = (s.y - (floor + GROUND_PALM_H) - max_vert).clamp(0.0, MAX_DROP);
+                    let ramp = if locked || phys_clear <= 0.13 {
+                        1.0
+                    } else {
+                        ((0.22 - phys_clear.min(w.y - floor)) / 0.09).clamp(0.0, 1.0)
+                    };
+                    target_drop = target_drop.max(need * ramp);
+                }
+            }
+        }
+        let drop_rate = if target_drop > prev_drop { 4.2 } else { 4.5 };
+        self.ground_hand_drop = prev_drop + (target_drop - prev_drop).clamp(-drop_rate * dt, drop_rate * dt);
+
+        // Shift raw joints by the updated drop to evaluate reach and latch spots accurately.
+        let drop_vec = Vec3::Y * self.ground_hand_drop;
+        for (k, (root, mid, end)) in [(6usize, 7usize, 8usize), (10, 11, 12)].into_iter().enumerate() {
+            let s = raw_joints[root] - drop_vec;
+            let e = raw_joints[mid] - drop_vec;
+            let w = raw_joints[end] - drop_vec;
+            let reach = (e - s).length() + (w - e).length();
+            let floor = self.sample_surface_y(w.x, w.y + 0.35, w.z, 2.0);
+            let phys_pos = if k == 0 { telem.left_hand_pos } else { telem.right_hand_pos };
+            let phys_clear = phys_pos[1] - floor;
+            let vis_clear = w.y - floor;
+
+            match &mut self.ground_hands[k] {
+                None => {
+                    if can_latch
+                        && !self.ground_hand_released[k]
+                        && (vis_clear <= 0.14 || phys_clear <= 0.12)
+                    {
+                        let mut at = Vec3::new(w.x, floor + GROUND_PALM_H, w.z);
+                        if self.cartwheel_from_bend {
+                            // Align bending-cartwheel hands straight front-and-back along the center
+                            // travel line: lead hand close in front on center, trailing hand ~1 foot
+                            // (~0.30 m) straight forward from it.
+                            let tdir = Vec3::new(fallback_dir.x, 0.0, fallback_dir.z).normalize_or_zero();
+                            if tdir.length_squared() > 0.5 {
+                                let side = Vec3::new(-tdir.z, 0.0, tdir.x);
+                                let other = self.ground_hands[1 - k];
+                                let ref_xz = other
+                                    .map(|oh| Vec3::new(oh.at[0], 0.0, oh.at[2]))
+                                    .unwrap_or(Vec3::new(raw_joints[0].x, 0.0, raw_joints[0].z));
+                                let rel = Vec3::new(at.x, 0.0, at.z) - ref_xz;
+                                let mut along = rel.dot(tdir);
+                                if other.is_some() {
+                                    // Place trailing hand at least ~1 foot (0.30 m) straight forward of lead hand
+                                    along = along.max(0.30);
+                                }
+                                let lat = rel.dot(side).clamp(-0.03, 0.03);
+                                let centered = ref_xz + tdir * along + side * lat;
+                                at.x = centered.x;
+                                at.z = centered.z;
+                            }
+                        }
+                        if (at - s).length() <= reach + 0.05 {
+                            let fingers = crate::character::ground_hand_fingers(
+                                k,
+                                raw_base.rot[mid],
+                                raw_base.rot[2],
+                                fallback_dir,
+                            );
+                            self.ground_hands[k] = Some(crate::physics::GroundHand {
+                                at: at.to_array(),
+                                fingers: fingers.to_array(),
+                                weight: 1.0,
+                                lifting: false,
+                            });
+                        }
+                    }
+                }
+                Some(h) => {
+                    let at = Vec3::from_array(h.at);
+                    let dist = (at - s).length();
+                    let phys_lifted = phys_clear > 0.145 && self.cartwheel_hand_anchor[k].is_none();
+                    let should_lift = !in_plant
+                        || pushing_off
+                        || snap_rising
+                        || phys_lifted
+                        || dist > reach + 0.035
+                        || (self.cartwheel_inverted && telem.torso_up_dot > 0.10 && vis_clear > 0.13);
+                    if should_lift {
+                        h.lifting = true;
+                        self.ground_hand_released[k] = true;
+                    }
+                    if h.lifting {
+                        h.weight -= dt / 0.045;
+                        if h.weight <= 0.0 {
+                            self.ground_hands[k] = None;
+                        }
+                    } else {
+                        h.weight = 1.0;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Applies 2-bone arm IK and flat downward palm orientation for each locked ground hand.
+    fn hands_on_ground(&self, pose: &mut BonePose) {
+        if self.ground_hands.iter().all(Option::is_none) {
+            return;
+        }
+        let j = pose.joints();
+        for (k, (root, mid, end)) in [(6usize, 7usize, 8usize), (10, 11, 12)].into_iter().enumerate() {
+            let Some(h) = self.ground_hands[k] else { continue };
+            let u = smootherstep(h.weight);
+            let mut there = *pose;
+            // Lift vertically off the anchored spot before blending laterally back to raw pose
+            // so the hand clears the floor cleanly with zero horizontal takeoff slide.
+            let peel_up = if h.lifting { (1.0 - u) * 0.34 } else { 0.0 };
+            let u_blend = if h.lifting { (u * 1.8).min(1.0) } else { u };
+            let at = Vec3::from_array(h.at) + Vec3::Y * peel_up;
+            let fingers = Vec3::from_array(h.fingers);
+            // Anatomical elbow hint slightly behind the forearm's flexor side so arms never hyperextend backward
+            let hint = j[mid] + (pose.rot[mid] * Vec3::Z) * 0.08;
+            there.reach(root, mid, end, hint, at);
+            let flat_hand = crate::character::palm_orientation(k, Vec3::NEG_Y, fingers);
+            there.rot[mid] = crate::character::pronate_forearm(there.rot[mid], flat_hand, 0.90);
+            there.rot[end] = flat_hand;
+            for b in [root, mid, end] {
+                pose.rot[b] = pose.rot[b].slerp(there.rot[b], u_blend).normalize();
+            }
+        }
     }
 
     /// `rendered_bones` before the hands are put on a wall.
     pub(crate) fn bones_without_hands(&self) -> BonePose {
         let rot = bone_rotations(self);
         let p = Vec3::from_array(self.part_pose(BodyPart::Pelvis).translation);
-        let pelvis = p + rot[0] * Vec3::new(0.0, -0.02, 0.0) - Vec3::Y * self.foot_lock.pelvis_drop;
+        let pelvis = p
+            + rot[0] * Vec3::new(0.0, -0.02, 0.0)
+            - Vec3::Y * (self.foot_lock.pelvis_drop + self.ground_hand_drop);
         let mut pose = BonePose { pelvis, rot };
         if let Some(moment) = self.foot_lock.run_moment() {
             crate::motion_edits::apply_to_pose(&self.foot_lock.edit, moment, &mut pose);

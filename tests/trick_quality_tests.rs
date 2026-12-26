@@ -409,5 +409,284 @@ fn push_arm_raise_keeps_elbows_outside_shoulders() {
     }
 }
 
+/// Rolling (J/L) or bending (I) while planting (O) — from standing or a run — must perform a clean
+/// Cartwheel with palms facing the ground and stationary hands until takeoff.
+#[test]
+fn rolling_or_bending_while_planting_performs_clean_cartwheel_with_grounded_palms() {
+    type Case = (&'static str, Box<dyn Fn(f32) -> LimbInput>);
+    let cases: Vec<Case> = vec![
+        (
+            "stand_roll_right_plant",
+            Box::new(|t| {
+                if t < 0.80 {
+                    LimbInput { torso_roll: 1.0, arm_raise: -1.0, ..Default::default() }
+                } else {
+                    LimbInput::default()
+                }
+            }),
+        ),
+        (
+            "stand_roll_left_plant",
+            Box::new(|t| {
+                if t < 0.80 {
+                    LimbInput { torso_roll: -1.0, arm_raise: -1.0, ..Default::default() }
+                } else {
+                    LimbInput::default()
+                }
+            }),
+        ),
+        (
+            "stand_bend_fwd_plant",
+            Box::new(|t| {
+                if t < 0.85 {
+                    LimbInput { torso_pitch: 1.0, arm_raise: -1.0, ..Default::default() }
+                } else {
+                    LimbInput::default()
+                }
+            }),
+        ),
+        (
+            "run_roll_left_plant",
+            Box::new(|t| {
+                if t < 0.40 {
+                    run()
+                } else if t < 1.05 {
+                    LimbInput { move_dir: [0.0, 1.0], torso_roll: -1.0, arm_raise: -1.0, ..Default::default() }
+                } else {
+                    LimbInput::default()
+                }
+            }),
+        ),
+        (
+            "run_bend_fwd_plant",
+            Box::new(|t| {
+                if t < 0.40 {
+                    run()
+                } else if t < 1.05 {
+                    LimbInput { move_dir: [0.0, 1.0], torso_pitch: 1.0, arm_raise: -1.0, ..Default::default() }
+                } else {
+                    LimbInput::default()
+                }
+            }),
+        ),
+    ];
+
+    for (name, input_fn) in cases {
+        let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+        let mut d = TrickDetector::new(55.0);
+        let mut vis_anchor: [Option<Vec3>; 2] = [None; 2];
+        let mut phys_anchor: [Option<[f32; 2]>; 2] = [None; 2];
+        let mut max_vis_slide = 0.0_f32;
+        let mut max_phys_slide = 0.0_f32;
+        let mut min_palm_down = 1.0_f32;
+        let mut planted_samples = 0usize;
+        let mut deepest = 0.0_f32;
+        let mut fell = false;
+
+        for i in 0..170 {
+            let t = i as f32 * DT;
+            let inp = input_fn(t);
+            let now = w.step(DT, inp);
+            d.update(DT, DT, &now, &inp);
+            fell |= now.fall_phase.is_down();
+
+            let pose = w.rendered_bones();
+            deepest = deepest.max(-pose.lowest_skin());
+            let joints = pose.joints();
+            let phys_hands = [now.left_hand_pos, now.right_hand_pos];
+
+            for (k, hand_bone) in [8usize, 12usize].into_iter().enumerate() {
+                let p = joints[hand_bone];
+                let palm_local = if k == 0 { Vec3::X } else { Vec3::NEG_X };
+                let palm_world = pose.rot[hand_bone] * palm_local;
+                if p.y < 0.095 {
+                    planted_samples += 1;
+                    min_palm_down = min_palm_down.min(palm_world.dot(Vec3::NEG_Y));
+                    if let Some(a) = vis_anchor[k] {
+                        max_vis_slide = max_vis_slide.max((p.x - a.x).hypot(p.z - a.z));
+                    } else {
+                        vis_anchor[k] = Some(p);
+                    }
+                } else {
+                    vis_anchor[k] = None;
+                }
+
+                let ph = phys_hands[k];
+                if ph[1] - now.ground_y < 0.095 {
+                    if let Some(a) = phys_anchor[k] {
+                        max_phys_slide = max_phys_slide.max((ph[0] - a[0]).hypot(ph[2] - a[1]));
+                    } else {
+                        phys_anchor[k] = Some([ph[0], ph[2]]);
+                    }
+                } else {
+                    phys_anchor[k] = None;
+                }
+            }
+        }
+
+        let end_up = w.compute_telemetry().torso_up_dot;
+        let tricks: Vec<_> = d.completed_history.iter().map(|c| c.trick.clone()).collect();
+        println!(
+            "[cartwheel-plant] {name}: samples={planted_samples}, palm_down={min_palm_down:+.2}, vis_slide={:.1}cm, phys_slide={:.1}cm, deep={:.1}cm, end_up={end_up:+.2}, tricks={tricks:?}",
+            max_vis_slide * 100.0,
+            max_phys_slide * 100.0,
+            deepest * 100.0,
+        );
+        assert!(!fell && end_up > 0.85, "{name}: must finish upright without falling (fell={fell}, end_up={end_up:.2})");
+        assert!(
+            tricks.contains(&RecognizedTrick::Cartwheel),
+            "{name}: must perform a recognized Cartwheel (got {tricks:?})"
+        );
+        assert!(planted_samples >= 4, "{name}: hands must visibly plant on the ground");
+        assert!(
+            min_palm_down >= 0.90,
+            "{name}: planted palm must face the ground (min palm·(-Y) = {min_palm_down:+.2})"
+        );
+        assert!(
+            max_vis_slide < 0.07,
+            "{name}: rendered planted hands slid {:.1} cm (expected < 7 cm)",
+            max_vis_slide * 100.0
+        );
+        assert!(
+            max_phys_slide < 0.16,
+            "{name}: physics planted hands slid {:.1} cm (expected < 16 cm)",
+            max_phys_slide * 100.0
+        );
+        assert!(
+            deepest < 0.065,
+            "{name}: skin sank {:.1} cm below the floor",
+            deepest * 100.0
+        );
+    }
+}
+
+/// Bending cartwheels (`I + O`) and Cart-Full from bending must place hands straight front-and-back
+/// along the center travel line (left hand close in front in the center, right hand ~1 foot straight
+/// forward from it) with flat downward, non-sliding palms.
+#[test]
+fn bending_cartwheel_places_hands_front_and_back_with_flat_stationary_palms() {
+    // 1. Standing & running forward-bend cartwheels: left hand plants first close to center,
+    //    right hand plants ~1 foot straight forward along -Z (inline front-and-back, <= 22 deg from travel).
+    let bend_cases: [(&str, Box<dyn Fn(f32) -> LimbInput>); 2] = [
+        (
+            "stand_bend_fwd",
+            Box::new(|t| {
+                if t < 0.85 {
+                    LimbInput { torso_pitch: 1.0, arm_raise: -1.0, ..Default::default() }
+                } else {
+                    LimbInput::default()
+                }
+            }),
+        ),
+        (
+            "run_bend_fwd",
+            Box::new(|t| {
+                if t < 0.40 {
+                    run()
+                } else if t < 1.05 {
+                    LimbInput { move_dir: [0.0, 1.0], torso_pitch: 1.0, arm_raise: -1.0, ..Default::default() }
+                } else {
+                    LimbInput::default()
+                }
+            }),
+        ),
+    ];
+    for (name, input_fn) in bend_cases {
+        let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+        let mut first_plant: [Option<(f32, Vec3)>; 2] = [None; 2];
+        for i in 0..130 {
+            let t = i as f32 * DT;
+            w.step(DT, input_fn(t));
+            let joints = w.rendered_bones().joints();
+            for (k, hand_bone) in [8usize, 12usize].into_iter().enumerate() {
+                if first_plant[k].is_none() && joints[hand_bone].y < 0.095 {
+                    first_plant[k] = Some((t, joints[hand_bone]));
+                }
+            }
+        }
+        let (tl, l) = first_plant[0].unwrap_or_else(|| panic!("{name}: left hand must plant"));
+        let (tr, r) = first_plant[1].unwrap_or_else(|| panic!("{name}: right hand must plant"));
+        let dx = (r.x - l.x).abs();
+        let fwd_sep = l.z - r.z; // travel is along -Z, so right hand is further negative in Z
+        let hand_line = Vec3::new(r.x - l.x, 0.0, r.z - l.z).normalize();
+        let angle_deg = hand_line.dot(Vec3::NEG_Z).abs().clamp(0.0, 1.0).acos().to_degrees();
+        println!(
+            "[bend-inline] {name}: tL={tl:.2}s L=({:+.2},{:+.2}), tR={tr:.2}s R=({:+.2},{:+.2}) | dx={dx:.2}m fwd={fwd_sep:.2}m ang={angle_deg:.1} deg",
+            l.x, l.z, r.x, r.z
+        );
+        assert!(tl <= tr + 0.02, "{name}: left hand must plant first before right hand (tL={tl:.2}, tR={tr:.2})");
+        assert!(l.x.abs() < 0.22, "{name}: left hand should plant close to center line (L.x={:+.2}m)", l.x);
+        assert!(
+            (0.22..=0.50).contains(&fwd_sep),
+            "{name}: right hand should plant ~1 foot straight forward of left hand (fwd={fwd_sep:.2}m)"
+        );
+        assert!(
+            dx < 0.14 && angle_deg <= 22.0,
+            "{name}: hands must be inline front-and-back, not side-by-side (dx={dx:.2}m, angle={angle_deg:.1} deg)"
+        );
+    }
+
+    // 2. Sequential Cart-Full from forward bending (W -> I+O -> 2+Space -> Q+Shift):
+    //    lead left hand plants close to center with flat downward palm and zero slide.
+    {
+        let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+        let mut d = TrickDetector::new(80.0);
+        let mut vis_anchor: [Option<Vec3>; 2] = [None; 2];
+        let mut max_vis_slide = 0.0_f32;
+        let mut min_palm_down = 1.0_f32;
+        let mut lead_plant: Option<Vec3> = None;
+
+        for i in 0..210 {
+            let t = i as f32 * DT;
+            let inp = if t < 0.57 {
+                run()
+            } else if t < 0.877 {
+                LimbInput { torso_pitch: 1.0, arm_raise: -1.0, ..Default::default() }
+            } else if t < 1.097 {
+                LimbInput { kick_right: true, push_off: true, ..Default::default() }
+            } else if t < 1.517 {
+                LimbInput { head_turn: -1.0, arm_tuck: true, ..Default::default() }
+            } else {
+                LimbInput::default()
+            };
+            let now = w.step(DT, inp);
+            d.update(DT, DT, &now, &inp);
+            let pose = w.rendered_bones();
+            let joints = pose.joints();
+            for (k, hand_bone) in [8usize, 12usize].into_iter().enumerate() {
+                let p = joints[hand_bone];
+                if p.y < 0.095 {
+                    let palm_local = if k == 0 { Vec3::X } else { Vec3::NEG_X };
+                    let palm_world = pose.rot[hand_bone] * palm_local;
+                    min_palm_down = min_palm_down.min(palm_world.dot(Vec3::NEG_Y));
+                    if lead_plant.is_none() && k == 0 {
+                        lead_plant = Some(p);
+                    }
+                    if let Some(a) = vis_anchor[k] {
+                        max_vis_slide = max_vis_slide.max((p.x - a.x).hypot(p.z - a.z));
+                    } else {
+                        vis_anchor[k] = Some(p);
+                    }
+                } else {
+                    vis_anchor[k] = None;
+                }
+            }
+        }
+
+        let tricks: Vec<_> = d.completed_history.iter().map(|c| c.trick.clone()).collect();
+        let end_up = w.compute_telemetry().torso_up_dot;
+        let lp = lead_plant.expect("lead left hand must plant in Cart-Full from bending");
+        println!(
+            "[bend-cartfull] tricks={tricks:?}, end_up={end_up:+.2}, palm_down={min_palm_down:+.2}, vis_slide={:.1}cm, lead_L=({:+.2},{:+.2})",
+            max_vis_slide * 100.0, lp.x, lp.z
+        );
+        assert!(tricks.contains(&RecognizedTrick::CartFull), "must recognize CartFull (got {tricks:?})");
+        assert!(end_up > 0.85, "must stick upright landing (end_up={end_up:.2})");
+        assert!(min_palm_down >= 0.90, "planted palm must face the ground ({min_palm_down:+.2})");
+        assert!(max_vis_slide < 0.05, "planted hand must not slide ({:.1} cm)", max_vis_slide * 100.0);
+        assert!(lp.x.abs() < 0.16, "lead left hand must plant near the center line (L.x={:+.2}m)", lp.x);
+    }
+}
+
 
 

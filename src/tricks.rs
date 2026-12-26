@@ -466,7 +466,9 @@ impl TrickDetector {
             && (level || self.flip_deg < 200.0)
         {
             Some(RecognizedTrick::ButterflyTwist)
-        } else if self.had_hand_plant && self.flip_deg >= 140.0 {
+        } else if self.had_hand_plant
+            && (self.flip_deg >= 140.0 || (self.min_torso_up_dot < -0.70 && self.flip_deg >= 115.0))
+        {
             Some(RecognizedTrick::Cartwheel)
         } else if inverted && self.flip_deg >= 210.0 {
             if self.roll_deg > self.pitch_back_deg.max(self.pitch_fwd_deg) * 1.15 {

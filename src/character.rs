@@ -458,6 +458,55 @@ pub fn bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
 /// Share of the lumbar forward bend the visible pelvis takes while running.
 const PELVIS_LEAN_SHARE: f32 = 0.6;
 
+/// World orientation of a hand bone (`side`: 0 = left, 1 = right) whose palm faces `palm_normal`
+/// and whose fingers point along `fingers` (projected perpendicular to `palm_normal`).
+/// Matches the character rig bind pose where local `+X` (left) / `-X` (right) is the palm normal
+/// and local `-Y` is the wrist-to-fingertip axis.
+pub(crate) fn palm_orientation(side: usize, palm_normal: Vec3, fingers: Vec3) -> Quat {
+    let palm = palm_normal.normalize_or(Vec3::NEG_Y);
+    let y = -fingers.reject_from_normalized(palm).normalize_or(palm.any_orthonormal_vector());
+    let x = palm * if side == 0 { 1.0 } else { -1.0 };
+    Quat::from_mat3(&Mat3::from_cols(x, y, x.cross(y))).normalize()
+}
+
+/// Twists a forearm bone about its own elbow-to-wrist axis so its thumb/pinky plane aligns
+/// smoothly with `q_hand` (natural human forearm pronation/supination without wrist twist).
+pub(crate) fn pronate_forearm(q_farm: Quat, q_hand: Quat, share: f32) -> Quat {
+    if share <= 1e-4 {
+        return q_farm;
+    }
+    let axis = (q_farm * Vec3::NEG_Y).normalize_or(Vec3::NEG_Y);
+    let z_cur = (q_farm * Vec3::Z).reject_from_normalized(axis);
+    let z_des = (q_hand * Vec3::Z).reject_from_normalized(axis);
+    if z_cur.length_squared() < 1e-4 || z_des.length_squared() < 1e-4 {
+        return q_farm;
+    }
+    let z_cur = z_cur.normalize();
+    let z_des = z_des.normalize();
+    let twist = z_cur
+        .cross(z_des)
+        .dot(axis)
+        .atan2(z_cur.dot(z_des))
+        .clamp(-1.85, 1.85);
+    (Quat::from_axis_angle(axis, twist * share.clamp(0.0, 1.0)) * q_farm).normalize()
+}
+
+/// Natural horizontal finger direction on the ground for a planting hand (`side`: 0 = left, 1 = right).
+pub(crate) fn ground_hand_fingers(side: usize, q_farm: Quat, q_torso: Quat, fallback_dir: Vec3) -> Vec3 {
+    let f = q_farm * Vec3::NEG_Z;
+    let mut horiz = Vec3::new(f.x, 0.0, f.z);
+    if horiz.length_squared() < 0.04 {
+        let tb = q_torso * Vec3::Z;
+        horiz = Vec3::new(tb.x, 0.0, tb.z);
+    }
+    let base = horiz.try_normalize().unwrap_or_else(|| {
+        Vec3::new(fallback_dir.x, 0.0, fallback_dir.z).normalize_or(Vec3::NEG_Z)
+    });
+    // Subtle natural outward finger splay (~14 deg away from midline)
+    let splay = if side == 0 { 0.24_f32 } else { -0.24_f32 };
+    (Quat::from_rotation_y(splay) * base).normalize()
+}
+
 fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
     let telem = world.compute_telemetry();
 
@@ -477,7 +526,18 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
     // from its simulated orientation toward its pose target relative to its (already blended)
     // parent, so the subconscious places the limbs instead of physics swinging them.
     let auth = world.posture_authority;
-    let (q_torso, q_head, q_luarm, q_lfarm, q_ruarm, q_rfarm, mut q_lthigh, mut q_lshin, mut q_rthigh, mut q_rshin) =
+    let (
+        q_torso,
+        q_head,
+        q_luarm,
+        mut q_lfarm,
+        q_ruarm,
+        mut q_rfarm,
+        mut q_lthigh,
+        mut q_lshin,
+        mut q_rthigh,
+        mut q_rshin,
+    ) =
         match world.prev_pose {
             Some(pose) => {
                 let jq = |e: [f32; 3]| {
@@ -628,8 +688,7 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
         // Palms out toward the ground
         (-0.95, -0.95)
     } else if hand_plant_pose {
-        // Extend palms cleanly flat onto concrete/vault crate (~66 deg wrist extension)
-        (-1.12, -1.12)
+        (0.0, 0.0)
     } else if telem.wall_contact && telem.feet_grounded {
         // Brace palms flat against brick wall (~54 deg extension) when standing/bracing
         (-0.92, -0.92)
@@ -642,8 +701,36 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
         let rw = gp.cos() * (0.14 * walk_f + 0.10 * sprint_f);
         (lw + 0.06, rw + 0.06)
     };
-    let q_lhand_phys = (q_lfarm * Quat::from_rotation_x(l_wrist_x)).normalize();
-    let q_rhand_phys = (q_rfarm * Quat::from_rotation_x(r_wrist_x)).normalize();
+    let mut q_lhand_phys = (q_lfarm * Quat::from_rotation_x(l_wrist_x)).normalize();
+    let mut q_rhand_phys = (q_rfarm * Quat::from_rotation_x(r_wrist_x)).normalize();
+
+    let planting_ground = telem.fall_phase == FallPhase::None
+        && !telem.wall_contact
+        && (hand_plant_pose
+            || world.cartwheel_active
+            || (world.cartwheel_snapdown_timer > 0.0 && telem.torso_up_dot < 0.0)
+            || telem.in_speed_vault);
+    if planting_ground {
+        let fallback = Vec3::from_array(world.cartwheel_travel_dir);
+        for (side, pos, farm, hand) in [
+            (0usize, telem.left_hand_pos, &mut q_lfarm, &mut q_lhand_phys),
+            (1usize, telem.right_hand_pos, &mut q_rfarm, &mut q_rhand_phys),
+        ] {
+            let gy = world.sample_surface_y(pos[0], pos[1] + 0.35, pos[2], 2.0);
+            let hy = pos[1] - gy;
+            let plant_w = if hand_plant_pose && hy <= 0.22 {
+                1.0
+            } else {
+                ((0.38 - hy) / 0.22).clamp(0.0, 1.0)
+            };
+            if plant_w > 0.01 {
+                let fingers = ground_hand_fingers(side, *farm, q_torso, fallback);
+                let flat_hand = palm_orientation(side, Vec3::NEG_Y, fingers);
+                *farm = pronate_forearm(*farm, flat_hand, plant_w * 0.85);
+                *hand = hand.slerp(flat_hand, plant_w).normalize();
+            }
+        }
+    }
 
     // -------------------------------------------------------------------------
     // 4. ANKLES, FEET & TOES (3-Phase Heel-Strike/Toe-Off Gait + Pointed Mid-Air Trick Feet!)
