@@ -294,4 +294,120 @@ fn wall_kick_flip_uses_foot_not_hands_and_flips_backward() {
     );
 }
 
+/// During Cart-Full's cartwheel hand-plant, forward pelvis speed must stay synced with wheel
+/// rotation (`v ≈ ω * L`) so planted hands stay anchored on the ground without sliding backward.
+#[test]
+fn cartwheel_hands_stay_planted_without_sliding() {
+    let mut anchored: [Option<[f32; 2]>; 2] = [None, None];
+    let mut max_hand_slide = 0.0f32;
+    let mut hand_frames = 0usize;
+
+    let mut min_hy = f32::MAX;
+    let named = play(cart_full, |t, _w, now| {
+        if !(0.42..=0.95).contains(&t) {
+            return;
+        }
+        let hands = [now.left_hand_pos, now.right_hand_pos];
+        for h in 0..2 {
+            let hy = hands[h][1] - now.ground_y;
+            min_hy = min_hy.min(hy);
+            if now.hands_grounded && hy <= 0.16 {
+                hand_frames += 1;
+                let p = [hands[h][0], hands[h][2]];
+                if let Some(a) = anchored[h] {
+                    let d = ((p[0] - a[0]).powi(2) + (p[1] - a[1]).powi(2)).sqrt();
+                    max_hand_slide = max_hand_slide.max(d);
+                } else {
+                    anchored[h] = Some(p);
+                }
+            } else {
+                anchored[h] = None;
+            }
+        }
+    });
+    println!(
+        "[cartwheel-hands] hand_frames={hand_frames}, min_hand_y={:.2}m, max_hand_slide={:.1} cm, named={named:?}",
+        min_hy,
+        max_hand_slide * 100.0
+    );
+    assert!(hand_frames >= 3 && min_hy <= 0.10, "Cartwheel must plant hands on the ground");
+    assert!(
+        max_hand_slide < 0.16,
+        "Cartwheel hands slid {:.1} cm on the ground (expected < 16 cm)",
+        max_hand_slide * 100.0
+    );
+    assert_eq!(named, [RecognizedTrick::CartFull]);
+}
+
+/// During any jump push arm-raise, elbows must stay in front of the shoulders or slightly outside
+/// the torso (never pinched together in the center of the body).
+#[test]
+fn push_arm_raise_keeps_elbows_outside_shoulders() {
+    let cases: [(&str, fn(f32) -> LimbInput, f32, f32); 3] = [
+        ("standing jump", |t| {
+            if t < 0.16 {
+                LimbInput { push_off: true, ..Default::default() }
+            } else {
+                LimbInput::default()
+            }
+        }, 0.16, 0.72),
+        ("running jump", |t| {
+            if t < 0.38 {
+                run()
+            } else if t < 0.54 {
+                LimbInput { move_dir: [0.0, 1.0], push_off: true, ..Default::default() }
+            } else {
+                run()
+            }
+        }, 0.45, 0.90),
+        ("arms-up backflip push", |t| {
+            if t < 0.65 {
+                LimbInput { arm_raise: 1.0, torso_pitch: -1.0, push_off: t < 0.16, ..Default::default() }
+            } else {
+                LimbInput::default()
+            }
+        }, 0.10, 0.70),
+    ];
+
+    for (name, keys, t_from, t_to) in cases {
+        let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+        let mut worst_l_x = f32::NEG_INFINITY; // left elbow local X (should stay <= -0.17)
+        let mut worst_r_x = f32::INFINITY; // right elbow local X (should stay >= +0.17)
+        let mut min_elbow_gap = f32::INFINITY;
+        let mut samples = 0usize;
+
+        for i in 0..80 {
+            let t = i as f32 * DT;
+            let _now = w.step(DT, keys(t));
+            if !(t_from..=t_to).contains(&t) {
+                continue;
+            }
+            let t_iso = *w.rigid_body_set[w.part_handle(BodyPart::Torso)].position();
+            let l_uarm = *w.rigid_body_set[w.part_handle(BodyPart::LeftUpperArm)].position();
+            let r_uarm = *w.rigid_body_set[w.part_handle(BodyPart::RightUpperArm)].position();
+            let l_el_w = l_uarm.transform_point(&point![0.0, -0.14, 0.0]);
+            let r_el_w = r_uarm.transform_point(&point![0.0, -0.14, 0.0]);
+            let l_el_local = t_iso.inverse_transform_point(&l_el_w);
+            let r_el_local = t_iso.inverse_transform_point(&r_el_w);
+            // Inspect frames where arms are actually swinging forward/overhead (elbow above mid-torso or in front)
+            if l_el_local.z > -0.10 && r_el_local.z > -0.10 && l_el_local.y < 0.05 && r_el_local.y < 0.05 {
+                continue;
+            }
+            samples += 1;
+            worst_l_x = worst_l_x.max(l_el_local.x);
+            worst_r_x = worst_r_x.min(r_el_local.x);
+            min_elbow_gap = min_elbow_gap.min(r_el_local.x - l_el_local.x);
+        }
+        println!(
+            "[push-elbows] {name}: samples={samples}, worst_l_x={worst_l_x:+.3}m, worst_r_x={worst_r_x:+.3}m, min_gap={min_elbow_gap:.3}m"
+        );
+        assert!(samples >= 3, "{name}: expected upward arm raise samples");
+        assert!(
+            worst_l_x <= -0.18 && worst_r_x >= 0.18 && min_elbow_gap >= 0.38,
+            "{name}: elbows pinched inward toward center (l_x={worst_l_x:+.3}m, r_x={worst_r_x:+.3}m, gap={min_elbow_gap:.3}m)"
+        );
+    }
+}
+
+
 

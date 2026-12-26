@@ -568,6 +568,13 @@ pub fn compute_coordinated_pose(
         sub_r_el_x = sub_r_el_x * (1.0 - bal) + 0.72 * bal;
     }
 
+    // Continuous outward shoulder (y, z) angles keeping elbows in front of the shoulders or
+    // slightly outside the torso at every elevation `rx` (0 = hanging, π/2 = forward, π = overhead):
+    // `side = -1.0` for left arm (-X outward), `+1.0` for right arm (+X outward).
+    let outward_yz = |rx: f32, splay: f32, side: f32| -> (f32, f32) {
+        (-side * splay * rx.sin(), side * splay * rx.cos())
+    };
+
     // Counter-movement Jump Preparation: swing BOTH arms crisply BACK behind hips to load momentum!
     if jprep > 0.01 {
         sub_l_sh_x = sub_l_sh_x * (1.0 - jprep) - 0.84 * jprep;
@@ -580,14 +587,18 @@ pub fn compute_coordinated_pose(
         sub_r_el_x = sub_r_el_x * (1.0 - jprep) + 0.45 * jprep;
     }
 
-    // Explosive Jump Launch: whip BOTH arms forward and UP overhead right through toe-off!
+    // Explosive Jump Launch: whip BOTH arms forward and UP overhead right through toe-off,
+    // keeping elbows cleanly in front of / slightly outside the shoulders (never pinched inward)!
     if jlaunch > 0.01 {
-        sub_l_sh_x = sub_l_sh_x * (1.0 - jlaunch) + 2.06 * jlaunch;
-        sub_r_sh_x = sub_r_sh_x * (1.0 - jlaunch) + 2.06 * jlaunch;
-        sub_l_sh_y *= 1.0 - jlaunch;
-        sub_r_sh_y *= 1.0 - jlaunch;
-        sub_l_sh_z = sub_l_sh_z * (1.0 - jlaunch) - 0.22 * jlaunch;
-        sub_r_sh_z = sub_r_sh_z * (1.0 - jlaunch) + 0.22 * jlaunch;
+        let launch_x = 2.06;
+        let (ly, lz) = outward_yz(launch_x, 0.24, -1.0);
+        let (ry, rz) = outward_yz(launch_x, 0.24, 1.0);
+        sub_l_sh_x = sub_l_sh_x * (1.0 - jlaunch) + launch_x * jlaunch;
+        sub_r_sh_x = sub_r_sh_x * (1.0 - jlaunch) + launch_x * jlaunch;
+        sub_l_sh_y = sub_l_sh_y * (1.0 - jlaunch) + ly * jlaunch;
+        sub_r_sh_y = sub_r_sh_y * (1.0 - jlaunch) + ry * jlaunch;
+        sub_l_sh_z = sub_l_sh_z * (1.0 - jlaunch) + lz * jlaunch;
+        sub_r_sh_z = sub_r_sh_z * (1.0 - jlaunch) + rz * jlaunch;
         sub_l_el_x = sub_l_el_x * (1.0 - jlaunch) + 0.34 * jlaunch;
         sub_r_el_x = sub_r_el_x * (1.0 - jlaunch) + 0.34 * jlaunch;
     }
@@ -637,12 +648,14 @@ pub fn compute_coordinated_pose(
         if vy > 0.4 {
             let rise = ((vy - 0.4) / 3.2).clamp(0.0, 1.0);
             let sh_x = 1.25 + 0.65 * rise;
+            let (ly, lz) = outward_yz(sh_x, 0.26, -1.0);
+            let (ry, rz) = outward_yz(sh_x, 0.26, 1.0);
             sub_l_sh_x = sh_x;
             sub_r_sh_x = sh_x;
-            sub_l_sh_y = 0.0;
-            sub_r_sh_y = 0.0;
-            sub_l_sh_z = -0.26;
-            sub_r_sh_z = 0.26;
+            sub_l_sh_y = ly;
+            sub_r_sh_y = ry;
+            sub_l_sh_z = lz;
+            sub_r_sh_z = rz;
             sub_l_el_x = 0.48 - 0.10 * rise;
             sub_r_el_x = 0.48 - 0.10 * rise;
         } else {
@@ -738,28 +751,37 @@ pub fn compute_coordinated_pose(
             (0.08, 0.04, -0.42, 2.06, 0.08, -0.04, 0.42, 2.06)
         }
     } else if cart_snap > 0.05 {
-        // Snap-down onto both feet: flex elbows off the floor cleanly, then drive arms up on the two-foot punch!
-        if telem.feet_grounded {
-            (2.10, 0.0, -0.24, 0.25, 2.10, 0.0, 0.24, 0.25)
-        } else {
-            (1.80, 0.0, -0.28, 0.95, 1.80, 0.0, 0.28, 0.95)
-        }
+        // Snap-down onto both feet: pull arms crisply off the floor while inverted, then drive
+        // arms up on the two-foot punch with elbows cleanly outside the shoulders!
+        let (rx, el) = if telem.feet_grounded { (2.10, 0.25) } else { (0.95, 1.15) };
+        let (ly, lz) = outward_yz(rx, 0.26, -1.0);
+        let (ry, rz) = outward_yz(rx, 0.26, 1.0);
+        (rx, ly, lz, el, rx, ry, rz, el)
     } else if in_cartwheel_plant {
         // Sequential straight-arm hand-plant: lead hand reaches down slightly ahead of trailing hand
         // during the lunge entry, then both lock straight overhead over the concrete in handstand.
         let invert_w = ((cart_ph - 0.15) / 0.35).clamp(0.0, 1.0);
-        let lead_x = 2.66 + 0.08 * invert_w;
-        let trail_x = 2.34 + 0.40 * invert_w;
+        let lead_x = 2.80 + 0.08 * invert_w;
+        let trail_x = 2.68 + 0.20 * invert_w;
         if ctx.cartwheel_roll_sign >= 0.0 {
-            (lead_x, 0.0, 0.22, 0.08, trail_x, 0.0, -0.22, 0.10)
+            (lead_x, 0.0, 0.18, 0.06, trail_x, 0.0, -0.18, 0.08)
         } else {
-            (trail_x, 0.0, 0.22, 0.10, lead_x, 0.0, -0.22, 0.08)
+            (trail_x, 0.0, 0.18, 0.08, lead_x, 0.0, -0.18, 0.06)
         }
     } else if input.arm_raise > 0.1 {
         let lift = input.arm_raise * 2.48;
-        // Continuous outward splay at every angle from hanging (cos>0) through overhead (cos<0): ZERO head collision!
-        let outward_z = -0.26 * lift.cos();
-        (lift, 0.0, outward_z, 0.18, lift, 0.0, -outward_z, 0.18)
+        if input.kick_left || input.kick_right || input.head_turn.abs() > 0.25 {
+            // Asymmetric kick/twist launch (e.g. Corkscrew): preserve tight rotational inertia
+            // while keeping continuous outward Z clearance at every angle.
+            let outward_z = -0.26 * lift.cos();
+            (lift, 0.0, outward_z, 0.18, lift, 0.0, -outward_z, 0.18)
+        } else {
+            // Continuous outward splay at every angle from hanging through forward to overhead:
+            // elbows stay in front of / slightly outside the shoulders (zero inward pinching!).
+            let (ly, lz) = outward_yz(lift, 0.28, -1.0);
+            let (ry, rz) = outward_yz(lift, 0.28, 1.0);
+            (lift, ly, lz, 0.18, lift, ry, rz, 0.18)
+        }
     } else if input.arm_raise < -0.1 {
         (1.48, 0.0, -0.26, 0.16, 1.48, 0.0, 0.26, 0.16)
     } else {
