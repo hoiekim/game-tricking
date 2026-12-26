@@ -13,6 +13,7 @@ pub mod gait_profile;
 pub mod get_up;
 pub mod hud;
 pub mod inversion_camera;
+pub mod keyboard_controls;
 pub mod mocap_reference;
 pub mod motion_edits;
 pub mod obstacle_cases;

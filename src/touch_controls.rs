@@ -18,18 +18,6 @@ pub enum LimbAction {
     PushOff,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QuickAction {
-    DemoCorkscrew,
-    DemoCartFull,
-    ExpDown,
-    ExpUp,
-    Reset,
-    ToggleInversionCam,
-    ToggleHelp,
-    TogglePad,
-}
-
 #[derive(Component)]
 pub struct TouchControlsRoot;
 
@@ -45,9 +33,6 @@ pub struct TouchJoystickKnob;
 #[derive(Component)]
 pub struct TouchLimbButton(pub LimbAction);
 
-#[derive(Component)]
-pub struct TouchQuickButton(pub QuickAction);
-
 /// Big GET UP button. Shown only while the character is down and can get up, with or without the
 /// touch pad, so it doubles as the prompt for keyboard players.
 #[derive(Component)]
@@ -57,7 +42,6 @@ pub struct GetUpButton;
 pub struct TouchControlState {
     pub visible: bool,
     pub limb_input: LimbInput,
-    pub pending_action: Option<QuickAction>,
     pub stick_touch_id: Option<u64>,
     pub stick_mouse_active: bool,
     /// Set by the simulation: the character is down and get up works now.
@@ -74,7 +58,6 @@ impl Default for TouchControlState {
             // Show touch controls automatically on web/mobile builds; toggleable with [T] on desktop
             visible: cfg!(target_arch = "wasm32"),
             limb_input: LimbInput::default(),
-            pending_action: None,
             stick_touch_id: None,
             stick_mouse_active: false,
             can_get_up: false,
@@ -194,58 +177,6 @@ pub fn spawn_touch_controls(mut commands: Commands) {
         ))
         .with_children(|root| {
             spawn_get_up_button(root);
-
-            // Compact quick-action bar tucked cleanly below the top-left Rank pill
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: Val::Px(80.0),
-                    left: Val::Px(16.0),
-                    column_gap: Val::Px(5.0),
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                pad_vis,
-                TouchPadContainer,
-            ))
-            .with_children(|bar| {
-                let quick_buttons: [(&str, QuickAction, Color); 8] = [
-                    ("CORK", QuickAction::DemoCorkscrew, border_ochre),
-                    ("CART-FULL", QuickAction::DemoCartFull, border_coral),
-                    ("EXP-", QuickAction::ExpDown, border_ochre),
-                    ("EXP+", QuickAction::ExpUp, border_ochre),
-                    ("INV CAM", QuickAction::ToggleInversionCam, Color::srgba(0.32, 0.90, 0.98, 0.92)),
-                    ("RESET", QuickAction::Reset, border_coral),
-                    ("?", QuickAction::ToggleHelp, Color::srgba(0.32, 0.90, 0.98, 0.90)),
-                    ("PAD", QuickAction::TogglePad, Color::srgba(0.55, 0.72, 0.78, 0.85)),
-                ];
-                for (label, action, bcol) in quick_buttons {
-                    bar.spawn((
-                        Node {
-                            padding: UiRect::axes(Val::Px(7.0), Val::Px(4.0)),
-                            border: UiRect::all(Val::Px(1.5)),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.68)),
-                        BorderColor(bcol),
-                        BorderRadius::all(Val::Px(5.0)),
-                        TouchQuickButton(action),
-                    ))
-                    .with_children(|btn| {
-                        btn.spawn((
-                            Text::new(label),
-                            TextFont {
-                                font_size: 10.5,
-                                ..default()
-                            },
-                            TextColor(text_light),
-                        ));
-                    });
-                }
-            });
 
             // Bottom-left virtual thumbstick (sleek translucent analog joystick)
             root.spawn((
@@ -445,8 +376,8 @@ fn point_in_node(pos: Vec2, gtf: &GlobalTransform, computed: &ComputedNode) -> b
     (pos.x - center.x).abs() <= half.x && (pos.y - center.y).abs() <= half.y
 }
 
-/// Multi-touch + mouse hit-testing system for the virtual movement joystick, limb control buttons,
-/// and quick demo bar. Supports holding multiple limb buttons + joystick simultaneously on mobile.
+/// Multi-touch + mouse hit-testing system for the virtual movement joystick and limb control buttons.
+/// Supports holding multiple limb buttons + joystick simultaneously on mobile.
 pub fn update_touch_controls_system(
     keys: Res<ButtonInput<KeyCode>>,
     touches: Res<Touches>,
@@ -463,19 +394,13 @@ pub fn update_touch_controls_system(
         &GlobalTransform,
         &ComputedNode,
         &mut BackgroundColor,
-    ), Without<TouchQuickButton>>,
-    mut quick_btns: Query<(
-        &TouchQuickButton,
-        &GlobalTransform,
-        &ComputedNode,
-        &mut BackgroundColor,
-    ), Without<TouchLimbButton>>,
+    )>,
 ) {
-    // Allow toggling touch overlay with [T] on desktop, or automatically reveal on first touch!
+    // Allow toggling touch overlay with [T] on desktop, or automatically reveal on first gameplay touch!
     if keys.just_pressed(KeyCode::KeyT) {
         state.visible = !state.visible;
     }
-    if touches.any_just_pressed() && !state.visible {
+    if touches.any_just_pressed() && !state.visible && !hud_state.pointer_over_ui {
         state.visible = true;
     }
 
@@ -497,11 +422,14 @@ pub fn update_touch_controls_system(
     }
 
     state.limb_input = LimbInput::default();
-    state.pending_action = None;
 
-    if !state.visible {
+    if !state.visible || hud_state.show_config_modal {
         state.stick_touch_id = None;
         state.stick_mouse_active = false;
+        if let Ok(mut knob_node) = joystick_knob_q.get_single_mut() {
+            knob_node.left = Val::Px(0.0);
+            knob_node.top = Val::Px(0.0);
+        }
         return;
     }
 
@@ -604,36 +532,6 @@ pub fn update_touch_controls_system(
             *bg = BackgroundColor(bg_active);
         } else {
             *bg = BackgroundColor(bg_idle);
-        }
-    }
-
-    // 3. Quick-Action Top Bar (Corkscrew, Cart-Full, EXP +/-, INV CAM, Reset, Toggle Pad)
-    let bg_toggle_on = Color::srgba(0.14, 0.52, 0.64, 0.90);
-    for (btn, gtf, computed, mut bg) in &mut quick_btns {
-        let mut hit_now = false;
-        let mut held = false;
-        for &(_, pos, just_pressed) in &active_points {
-            if point_in_node(pos, gtf, computed) {
-                held = true;
-                if just_pressed {
-                    hit_now = true;
-                }
-            }
-        }
-        let is_on = btn.0 == QuickAction::ToggleInversionCam && hud_state.follow_inversion;
-        *bg = BackgroundColor(if held {
-            bg_active
-        } else if is_on {
-            bg_toggle_on
-        } else {
-            bg_idle
-        });
-        if hit_now {
-            if btn.0 == QuickAction::TogglePad {
-                state.visible = !state.visible;
-            } else {
-                state.pending_action = Some(btn.0);
-            }
         }
     }
 }

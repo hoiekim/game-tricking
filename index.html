@@ -146,22 +146,6 @@
       transform: scale(0.97);
     }
 
-    #sound-toggle {
-      position: fixed;
-      top: 80px;
-      right: 16px;
-      z-index: 15;
-      padding: 4px 9px;
-      border: 1.5px solid rgba(246, 186, 54, 0.55);
-      border-radius: 5px;
-      background: rgba(14, 18, 25, 0.70);
-      color: #f4efe6;
-      font-size: 10.5px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      cursor: pointer;
-    }
-
     @keyframes spin {
       to {
         transform: rotate(360deg);
@@ -179,8 +163,6 @@
     </div>
     <button id="play-btn" type="button">ENTER WAREHOUSE</button>
   </div>
-
-  <button id="sound-toggle" type="button" title="Toggle Procedural Sound [M]">SFX: ON</button>
 
   <div id="game-container">
     <canvas id="game-canvas"></canvas>
@@ -218,19 +200,17 @@
         return ctx;
       }
 
-      function updateBtn() {
-        const btn = document.getElementById("sound-toggle");
-        if (btn) btn.textContent = muted ? "SFX: OFF" : "SFX: ON";
-      }
-
       return {
         unlock() {
           ensureCtx();
-          updateBtn();
+        },
+        setMuted(value) {
+          muted = !!value;
+          if (!muted) ensureCtx();
         },
         toggleMute() {
           muted = !muted;
-          updateBtn();
+          if (!muted) ensureCtx();
         },
         footstep(intensity = 0.6) {
           const c = ensureCtx();
@@ -356,11 +336,6 @@
       };
     })();
     window.__parkourAudio = ParkourAudio;
-
-    document.getElementById("sound-toggle").addEventListener("click", (e) => {
-      e.stopPropagation();
-      ParkourAudio.toggleMute();
-    });
 
     // Smooth title screen transition once WASM is live
     let readyShown = false;

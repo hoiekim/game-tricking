@@ -1,4 +1,11 @@
-use bevy::prelude::*;
+use bevy::{
+    ecs::system::SystemParam,
+    prelude::*,
+    render::{
+        render_asset::RenderAssetUsages,
+        render_resource::{Extent3d, TextureDimension, TextureFormat},
+    },
+};
 
 use crate::{
     falling::FallPhase,
@@ -6,15 +13,44 @@ use crate::{
     tricks::{StyleGrade, TrickDetector, TrickPhase},
 };
 
+/// Actions triggered by buttons inside the Config modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigAction {
+    ToggleSfx,
+    ToggleInversionCam,
+    ToggleTouchPad,
+    ToggleTelemetry,
+    CycleCameraPreset,
+    ToggleHelp,
+    DemoCorkscrew,
+    DemoCartFull,
+    ExpDown,
+    ExpUp,
+    Reset,
+    CloseModal,
+}
+
 /// Toggleable UI state for the clean Pilot-Launch HUD.
 #[derive(Resource, Default)]
 pub struct HudState {
-    /// Shows the graphic-novel Trickbook & Controls reference drawer (`[H]` or `?` button).
+    /// Shows the graphic-novel Trickbook & Controls reference drawer (`[H]` or Config -> Trickbook).
     pub show_trickbook: bool,
     /// Shows the compact engineering physics telemetry readout (`[F3]`). Hidden by default for clean visuals.
     pub show_debug_telemetry: bool,
-    /// Whether the head-orbit camera rolls/inverts upside-down with the character's head (`[V]` / `INV CAM`).
+    /// Whether the head-orbit camera rolls/inverts upside-down with the character's head (`[V]` / Config).
     pub follow_inversion: bool,
+    /// Shows the Config modal opened by clicking the top-left cog icon button.
+    pub show_config_modal: bool,
+    /// Whether procedural Web Audio SFX is muted (`[M]` / Config -> SFX).
+    pub sfx_muted: bool,
+    /// Active camera preset index (`0..3`) mirrored for display inside the Config modal.
+    pub camera_preset: usize,
+    /// Active touch-pad visibility mirrored for display inside the Config modal.
+    pub touch_pad_visible: bool,
+    /// Single-frame action queued by clicking a button inside the Config modal.
+    pub pending_config_action: Option<ConfigAction>,
+    /// True while the Config modal is open or the pointer hovers the cog button (blocks camera drag).
+    pub pointer_over_ui: bool,
 }
 
 #[derive(Component)]
@@ -69,15 +105,78 @@ pub struct SlowMoBorder;
 #[derive(Component)]
 pub struct DesktopControlsLegend;
 
-/// Clickable HUD toggle button for the head-inversion-following camera (`[V]`).
+/// Always-visible cog icon button in the top-left corner that opens the Config modal.
 #[derive(Component)]
-pub struct InversionCamToggleBtn;
+pub struct ConfigToggleBtn;
 
 #[derive(Component)]
-pub struct InversionCamText;
+pub struct ConfigToggleIcon;
 
-pub fn spawn_hud(mut commands: Commands) {
+/// Full-screen translucent scrim that centers and hosts the Config modal.
+#[derive(Component)]
+pub struct ConfigModalBackdrop;
+
+/// Inner card of the Config modal (taps outside this card close the modal).
+#[derive(Component)]
+pub struct ConfigModalCard;
+
+/// Interactive button inside the Config modal.
+#[derive(Component)]
+pub struct ConfigActionButton(pub ConfigAction);
+
+/// Dynamic text label inside a Config modal button.
+#[derive(Component)]
+pub struct ConfigActionLabel(pub ConfigAction);
+
+/// Generates a crisp 64×64 anti-aliased white SDF cog/gear icon texture (tinted via `ImageNode::color`).
+fn make_cog_icon_image() -> Image {
+    const SIZE: usize = 64;
+    let mut data = vec![0u8; SIZE * SIZE * 4];
+    let aa = 2.2 / SIZE as f32;
+    let teeth = 8.0_f32;
+    let r_root = 0.56_f32;
+    let r_tip = 0.84_f32;
+    let r_hole = 0.27_f32;
+
+    for py in 0..SIZE {
+        let y = ((py as f32 + 0.5) / SIZE as f32) * 2.0 - 1.0;
+        for px in 0..SIZE {
+            let x = ((px as f32 + 0.5) / SIZE as f32) * 2.0 - 1.0;
+            let r = (x * x + y * y).sqrt();
+            let a = y.atan2(x);
+            // Smooth flat-topped trapezoid teeth around the circumference
+            let tooth = ((teeth * a).cos() * 2.3 + 0.15).clamp(-1.0, 1.0) * 0.5 + 0.5;
+            let r_outer = r_root + (r_tip - r_root) * tooth;
+
+            let outer_cov = ((r_outer - r) / aa + 0.5).clamp(0.0, 1.0);
+            let hole_cov = ((r - r_hole) / aa + 0.5).clamp(0.0, 1.0);
+            let alpha = (outer_cov * hole_cov * 255.0).round() as u8;
+
+            let idx = (py * SIZE + px) * 4;
+            data[idx] = 255;
+            data[idx + 1] = 255;
+            data[idx + 2] = 255;
+            data[idx + 3] = alpha;
+        }
+    }
+
+    Image::new(
+        Extent3d {
+            width: SIZE as u32,
+            height: SIZE as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+pub fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands.insert_resource(HudState::default());
+
+    let cog_handle = images.add(make_cog_icon_image());
 
     let glass_dark = Color::srgba(0.06, 0.08, 0.11, 0.46);
     let glass_deep = Color::srgba(0.05, 0.07, 0.10, 0.72);
@@ -85,6 +184,8 @@ pub fn spawn_hud(mut commands: Commands) {
     let coral = Color::srgb(0.94, 0.34, 0.22);
     let cream = Color::srgb(0.96, 0.94, 0.89);
     let muted = Color::srgb(0.74, 0.77, 0.80);
+    let cyan = Color::srgba(0.32, 0.90, 0.98, 0.88);
+    let btn_idle_bg = Color::srgba(0.09, 0.12, 0.16, 0.85);
 
     // 1. Dynamic warm golden-amber slow-motion focus frame (invisible during normal motion)
     commands.spawn((
@@ -164,14 +265,46 @@ pub fn spawn_hud(mut commands: Commands) {
             ));
         });
 
-    // 3. Top-Right Compact Score & Live Combo Multiplier Pill
+    // 2b. Top-Left Cog Icon Button (opens the Config modal for settings, SFX & dev buttons)
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(16.0),
+                top: Val::Px(78.0),
+                width: Val::Px(34.0),
+                height: Val::Px(34.0),
+                border: UiRect::all(Val::Px(1.5)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(glass_dark),
+            BorderColor(Color::srgba(0.96, 0.72, 0.22, 0.72)),
+            BorderRadius::all(Val::Px(6.0)),
+            ZIndex(20),
+            ConfigToggleBtn,
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                Node {
+                    width: Val::Px(20.0),
+                    height: Val::Px(20.0),
+                    ..default()
+                },
+                ImageNode::new(cog_handle).with_color(cream),
+                ConfigToggleIcon,
+            ));
+        });
+
+    // 3. Top-Right Compact Trick Status & Score Pill (sized to match top-left character stat pill)
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(16.0),
                 top: Val::Px(14.0),
-                width: Val::Px(192.0),
+                width: Val::Px(176.0),
                 padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
                 border: UiRect::right(Val::Px(4.0)),
                 flex_direction: FlexDirection::Column,
@@ -187,43 +320,34 @@ pub fn spawn_hud(mut commands: Commands) {
             p.spawn((
                 Text::new("0 PTS"),
                 TextFont {
-                    font_size: 16.0,
+                    font_size: 12.5,
                     ..default()
                 },
                 TextColor(cream),
                 ScoreText,
             ));
 
-            // Combo multiplier pill + live flow window bar (hidden when combo == 0)
+            // Combo timer bar + multiplier label (collapsed via Display::None when combo == 0)
             p.spawn((
                 Node {
+                    display: Display::None,
                     width: Val::Percent(100.0),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::FlexEnd,
-                    row_gap: Val::Px(3.0),
+                    row_gap: Val::Px(4.0),
                     ..default()
                 },
-                Visibility::Hidden,
                 ComboBadge,
             ))
             .with_children(|cb| {
                 cb.spawn((
-                    Text::new("x2 COMBO | +2800"),
-                    TextFont {
-                        font_size: 12.0,
-                        ..default()
-                    },
-                    TextColor(ochre),
-                    ComboText,
-                ));
-                cb.spawn((
                     Node {
                         width: Val::Percent(100.0),
-                        height: Val::Px(4.0),
+                        height: Val::Px(5.0),
                         ..default()
                     },
                     BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14)),
-                    BorderRadius::all(Val::Px(2.0)),
+                    BorderRadius::all(Val::Px(3.0)),
                 ))
                 .with_children(|track| {
                     track.spawn((
@@ -233,36 +357,18 @@ pub fn spawn_hud(mut commands: Commands) {
                             ..default()
                         },
                         BackgroundColor(coral),
-                        BorderRadius::all(Val::Px(2.0)),
+                        BorderRadius::all(Val::Px(3.0)),
                         ComboTimerFill,
                     ));
                 });
-            });
-            // Clickable Inversion-Following Camera toggle (also bound to [V] and touch INV CAM)
-            p.spawn((
-                Button,
-                Node {
-                    margin: UiRect::top(Val::Px(3.0)),
-                    padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
-                    border: UiRect::all(Val::Px(1.5)),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.72)),
-                BorderColor(Color::srgba(0.45, 0.65, 0.72, 0.75)),
-                BorderRadius::all(Val::Px(5.0)),
-                InversionCamToggleBtn,
-            ))
-            .with_children(|btn| {
-                btn.spawn((
-                    Text::new("INV CAM: OFF [V]"),
+                cb.spawn((
+                    Text::new("x2 COMBO | +2800"),
                     TextFont {
-                        font_size: 10.0,
+                        font_size: 11.0,
                         ..default()
                     },
-                    TextColor(muted),
-                    InversionCamText,
+                    TextColor(ochre),
+                    ComboText,
                 ));
             });
         });
@@ -335,7 +441,7 @@ pub fn spawn_hud(mut commands: Commands) {
         .with_children(|p| {
             p.spawn((
                 Text::new(
-                    "[WASD] Cam-Move | [Q/E] Head-Pan | [Space] Jump | [V] Inv Cam | [C] Preset | [H] Help",
+                    "[WASD] Walk (2x Jog / 3x Sprint) | [Q/E] Head-Pan | [Space] Jump | [H] Help",
                 ),
                 TextFont {
                     font_size: 11.0,
@@ -346,7 +452,7 @@ pub fn spawn_hud(mut commands: Commands) {
             ));
         });
 
-    // 6. Collapsible Graphic-Novel Trickbook & Limb Controls Drawer (Toggle with [H] or ? button)
+    // 6. Collapsible Graphic-Novel Trickbook & Limb Controls Drawer (Toggle with [H] or Config modal)
     commands
         .spawn((
             Node {
@@ -370,7 +476,7 @@ pub fn spawn_hud(mut commands: Commands) {
         ))
         .with_children(|p| {
             p.spawn((
-                Text::new("TRICKBOOK // PURE PHYSICS BODY CONTROLS  ([H] or [?] to close)"),
+                Text::new("TRICKBOOK // PURE PHYSICS BODY CONTROLS  ([H] or [Esc] to close)"),
                 TextFont {
                     font_size: 13.0,
                     ..default()
@@ -391,11 +497,11 @@ pub fn spawn_hud(mut commands: Commands) {
             p.spawn((
                 Text::new(
                     "BODY CONTROLS:\n\
-                     [W/A/S/D] Camera-Relative Move   [Space] Push Off (Jump / Vault / Wall-Kick)\n\
+                     [W/A/S/D] Walk (Release+Tap same key -> Jog -> Sprint; hold + switch key keeps speed)\n\
+                     [Space] Push Off (Jump / Vault / Wall-Kick)   [G] Get Up (after a fall)\n\
                      [Q / E] Turn Head (+Cam Pan)     [I / K] Torso Bend / Arch   [J / L] Torso Roll\n\
                      [U / O] Arms Up / Plant          [Shift] Tuck & Wrap         [1 / 2] Kick L / R Leg\n\
-                     [G] Get Up (after a fall)\n\
-                     [Mouse Drag] Head-Orbit Cam      [V] Inversion Cam Toggle    [C] Preset  [F3] Telemetry",
+                     [Mouse Drag] Head-Orbit Cam      [V] Inv Cam  [C] Preset  [M] SFX  [F3] Telemetry",
                 ),
                 TextFont {
                     font_size: 10.5,
@@ -451,9 +557,336 @@ pub fn spawn_hud(mut commands: Commands) {
                 DebugTelemetryText,
             ));
         });
+
+    // 8. Config Modal (opened by clicking the top-left cog icon button)
+    commands
+        .spawn((
+            Node {
+                display: Display::None,
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                top: Val::Px(0.0),
+                bottom: Val::Px(0.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.02, 0.03, 0.05, 0.56)),
+            ZIndex(30),
+            ConfigModalBackdrop,
+        ))
+        .with_children(|backdrop| {
+            backdrop
+                .spawn((
+                    Node {
+                        width: Val::Px(368.0),
+                        padding: UiRect::all(Val::Px(14.0)),
+                        border: UiRect::all(Val::Px(2.0)),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(10.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.05, 0.07, 0.10, 0.96)),
+                    BorderColor(ochre),
+                    BorderRadius::all(Val::Px(10.0)),
+                    ConfigModalCard,
+                ))
+                .with_children(|card| {
+                    // Header row: CONFIG title + close button
+                    card.spawn(Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    })
+                    .with_children(|hdr| {
+                        hdr.spawn((
+                            Text::new("CONFIG"),
+                            TextFont {
+                                font_size: 14.0,
+                                ..default()
+                            },
+                            TextColor(ochre),
+                        ));
+                        hdr.spawn((
+                            Node {
+                                width: Val::Px(28.0),
+                                height: Val::Px(26.0),
+                                border: UiRect::all(Val::Px(1.5)),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
+                            BackgroundColor(btn_idle_bg),
+                            BorderColor(coral),
+                            BorderRadius::all(Val::Px(5.0)),
+                            ConfigActionButton(ConfigAction::CloseModal),
+                        ))
+                        .with_children(|btn| {
+                            btn.spawn((
+                                Text::new("X"),
+                                TextFont {
+                                    font_size: 11.5,
+                                    ..default()
+                                },
+                                TextColor(cream),
+                                ConfigActionLabel(ConfigAction::CloseModal),
+                            ));
+                        });
+                    });
+
+                    // Section 1: Settings (SFX, INV CAM, Touch Pad, Telemetry, Camera Preset, Trickbook)
+                    card.spawn((
+                        Text::new("SETTINGS"),
+                        TextFont {
+                            font_size: 10.5,
+                            ..default()
+                        },
+                        TextColor(muted),
+                    ));
+
+                    let settings_rows: [[(&str, ConfigAction, Color); 2]; 3] = [
+                        [
+                            ("SFX: ON [M]", ConfigAction::ToggleSfx, ochre),
+                            ("INV CAM: OFF [V]", ConfigAction::ToggleInversionCam, cyan),
+                        ],
+                        [
+                            ("TOUCH PAD: OFF [T]", ConfigAction::ToggleTouchPad, cyan),
+                            ("TELEMETRY: OFF [F3]", ConfigAction::ToggleTelemetry, cyan),
+                        ],
+                        [
+                            ("CAM: 1/3 [C]", ConfigAction::CycleCameraPreset, ochre),
+                            ("TRICKBOOK [H]", ConfigAction::ToggleHelp, cyan),
+                        ],
+                    ];
+                    spawn_config_button_rows(card, &settings_rows, btn_idle_bg, cream);
+
+                    // Subtle divider
+                    card.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Px(1.0),
+                            margin: UiRect::vertical(Val::Px(2.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.96, 0.72, 0.22, 0.25)),
+                    ));
+
+                    // Section 2: Dev & Demo Tools (formerly the top-left quick-action bar)
+                    card.spawn((
+                        Text::new("DEV TOOLS"),
+                        TextFont {
+                            font_size: 10.5,
+                            ..default()
+                        },
+                        TextColor(muted),
+                    ));
+
+                    let dev_rows: [[(&str, ConfigAction, Color); 2]; 2] = [
+                        [
+                            ("CORK [F1]", ConfigAction::DemoCorkscrew, ochre),
+                            ("CART-FULL [F2]", ConfigAction::DemoCartFull, coral),
+                        ],
+                        [
+                            ("EXP -10", ConfigAction::ExpDown, ochre),
+                            ("EXP +10", ConfigAction::ExpUp, ochre),
+                        ],
+                    ];
+                    spawn_config_button_rows(card, &dev_rows, btn_idle_bg, cream);
+
+                    // Full-width Reset button at bottom of Dev Tools
+                    card.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Px(32.0),
+                            border: UiRect::all(Val::Px(1.5)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BackgroundColor(btn_idle_bg),
+                        BorderColor(coral),
+                        BorderRadius::all(Val::Px(6.0)),
+                        ConfigActionButton(ConfigAction::Reset),
+                    ))
+                    .with_children(|btn| {
+                        btn.spawn((
+                            Text::new("RESET [R]"),
+                            TextFont {
+                                font_size: 11.5,
+                                ..default()
+                            },
+                            TextColor(cream),
+                            ConfigActionLabel(ConfigAction::Reset),
+                        ));
+                    });
+                });
+        });
 }
 
-use bevy::ecs::system::SystemParam;
+fn spawn_config_button_rows(
+    parent: &mut ChildBuilder,
+    rows: &[[(&str, ConfigAction, Color); 2]],
+    btn_bg: Color,
+    text_color: Color,
+) {
+    for row in rows {
+        parent
+            .spawn(Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Px(8.0),
+                ..default()
+            })
+            .with_children(|rnode| {
+                for &(label, action, border_col) in row {
+                    rnode
+                        .spawn((
+                            Node {
+                                flex_grow: 1.0,
+                                flex_basis: Val::Px(0.0),
+                                height: Val::Px(32.0),
+                                padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                                border: UiRect::all(Val::Px(1.5)),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
+                            BackgroundColor(btn_bg),
+                            BorderColor(border_col),
+                            BorderRadius::all(Val::Px(6.0)),
+                            ConfigActionButton(action),
+                        ))
+                        .with_children(|btn| {
+                            btn.spawn((
+                                Text::new(label),
+                                TextFont {
+                                    font_size: 11.0,
+                                    ..default()
+                                },
+                                TextColor(text_color),
+                                ConfigActionLabel(action),
+                            ));
+                        });
+                }
+            });
+    }
+}
+
+fn point_in_node(pos: Vec2, gtf: &GlobalTransform, computed: &ComputedNode) -> bool {
+    let center = gtf.translation().truncate();
+    let half = computed.size() * 0.5;
+    (pos.x - center.x).abs() <= half.x && (pos.y - center.y).abs() <= half.y
+}
+
+/// Handles clicks, taps, hover styling, and `[Esc]` dismissal for the top-left cog button
+/// and the Config modal across both desktop mouse and mobile touchscreens.
+pub fn update_config_modal_input_system(
+    keys: Res<ButtonInput<KeyCode>>,
+    touches: Res<Touches>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
+    mut hud_state: ResMut<HudState>,
+    mut cog_btn_q: Query<
+        (&GlobalTransform, &ComputedNode, &mut BackgroundColor, &mut BorderColor),
+        (With<ConfigToggleBtn>, Without<ConfigActionButton>),
+    >,
+    mut cog_icon_q: Query<&mut ImageNode, With<ConfigToggleIcon>>,
+    card_q: Query<(&GlobalTransform, &ComputedNode), With<ConfigModalCard>>,
+    action_btns_q: Query<
+        (&ConfigActionButton, &GlobalTransform, &ComputedNode),
+        Without<ConfigToggleBtn>,
+    >,
+) {
+    hud_state.pending_config_action = None;
+
+    if keys.just_pressed(KeyCode::Escape) {
+        if hud_state.show_config_modal {
+            hud_state.show_config_modal = false;
+        } else if hud_state.show_trickbook {
+            hud_state.show_trickbook = false;
+        }
+    }
+
+    let window = windows.get_single().ok();
+    let scale = window.map_or(1.0, |w| w.scale_factor());
+    let cursor_phys = window.and_then(|w| w.cursor_position()).map(|p| p * scale);
+
+    let mut taps: Vec<Vec2> = Vec::new();
+    for touch in touches.iter() {
+        if touches.just_pressed(touch.id()) {
+            taps.push(touch.position() * scale);
+        }
+    }
+    if mouse_buttons.just_pressed(MouseButton::Left) {
+        if let Some(cpos) = cursor_phys {
+            taps.push(cpos);
+        }
+    }
+
+    let mut cog_hovered = false;
+    let mut cog_tapped = false;
+    if let Ok((gtf, computed, mut bg, mut border)) = cog_btn_q.get_single_mut() {
+        if let Some(cpos) = cursor_phys {
+            cog_hovered = point_in_node(cpos, gtf, computed);
+        }
+        cog_tapped = taps.iter().any(|&p| point_in_node(p, gtf, computed));
+        if cog_tapped {
+            hud_state.show_config_modal = !hud_state.show_config_modal;
+        }
+
+        let active = hud_state.show_config_modal;
+        bg.0 = if active {
+            Color::srgba(0.96, 0.72, 0.22, 0.28)
+        } else if cog_hovered {
+            Color::srgba(0.14, 0.18, 0.24, 0.78)
+        } else {
+            Color::srgba(0.06, 0.08, 0.11, 0.46)
+        };
+        border.0 = if active || cog_hovered {
+            Color::srgb(0.96, 0.72, 0.22)
+        } else {
+            Color::srgba(0.96, 0.72, 0.22, 0.72)
+        };
+        if let Ok(mut icon) = cog_icon_q.get_single_mut() {
+            icon.color = if active || cog_hovered {
+                Color::srgb(0.96, 0.72, 0.22)
+            } else {
+                Color::srgb(0.96, 0.94, 0.89)
+            };
+        }
+    }
+
+    // If modal was already open before this frame (i.e. not just toggled by cog click), handle modal taps
+    if hud_state.show_config_modal && !cog_tapped && !taps.is_empty() {
+        let mut matched_action = None;
+        for (btn, gtf, computed) in &action_btns_q {
+            if taps.iter().any(|&p| point_in_node(p, gtf, computed)) {
+                matched_action = Some(btn.0);
+                break;
+            }
+        }
+        if let Some(action) = matched_action {
+            if action == ConfigAction::CloseModal {
+                hud_state.show_config_modal = false;
+            } else {
+                hud_state.pending_config_action = Some(action);
+            }
+        } else if let Ok((card_gtf, card_computed)) = card_q.get_single() {
+            // Clicking/tapping the backdrop outside the modal card dismisses it cleanly
+            let inside_card = taps
+                .iter()
+                .any(|&p| point_in_node(p, card_gtf, card_computed));
+            if !inside_card {
+                hud_state.show_config_modal = false;
+            }
+        }
+    }
+
+    hud_state.pointer_over_ui = hud_state.show_config_modal || cog_hovered || cog_tapped;
+}
 
 #[derive(SystemParam)]
 pub struct HudQueries<'w, 's> {
@@ -475,7 +908,6 @@ pub struct HudQueries<'w, 's> {
         'w,
         's,
         (
-            Query<'w, 's, &'static mut Visibility, With<ComboBadge>>,
             Query<'w, 's, (&'static mut Visibility, &'static mut BorderColor), With<CalloutBanner>>,
             Query<'w, 's, &'static mut Visibility, With<TrickbookModal>>,
             Query<'w, 's, &'static mut Visibility, With<DebugTelemetryPanel>>,
@@ -491,22 +923,23 @@ pub struct HudQueries<'w, 's> {
                 'w,
                 's,
                 (&'static mut Node, &'static mut BorderColor),
-                (With<SlowMoBorder>, Without<CalloutBanner>, Without<InversionCamToggleBtn>),
+                (With<SlowMoBorder>, Without<CalloutBanner>, Without<ConfigActionButton>),
             >,
             Query<
                 'w,
                 's,
-                (&'static mut BackgroundColor, &'static mut BorderColor),
-                (With<InversionCamToggleBtn>, Without<CalloutBanner>, Without<SlowMoBorder>),
+                (&'static ConfigActionButton, &'static mut BackgroundColor, &'static mut BorderColor),
+                (Without<CalloutBanner>, Without<SlowMoBorder>),
             >,
+            Query<'w, 's, &'static mut Node, With<ComboBadge>>,
+            Query<'w, 's, &'static mut Node, With<ConfigModalBackdrop>>,
         ),
     >,
-    pub inv_cam_text: Query<
+    pub config_labels: Query<
         'w,
         's,
-        (&'static mut Text, &'static mut TextColor),
+        (&'static ConfigActionLabel, &'static mut Text, &'static mut TextColor),
         (
-            With<InversionCamText>,
             Without<RankLabelText>,
             Without<FocusLabelText>,
             Without<ScoreText>,
@@ -546,33 +979,15 @@ pub fn update_hud(
         }
     }
 
-    // 2. Top-Right Score, Live Combo Multiplier & Inversion-Camera Toggle Pill
+    // 2. Top-Right Compact Score & Live Combo Multiplier Pill
     if let Ok(mut text) = q.texts.p2().get_single_mut() {
         **text = format!("{} PTS", detector.total_score);
     }
-    if let Ok((mut bg, mut border)) = q.bars.p3().get_single_mut() {
-        if hud_state.follow_inversion {
-            bg.0 = Color::srgba(0.10, 0.44, 0.56, 0.88);
-            border.0 = Color::srgba(0.32, 0.92, 1.0, 0.96);
+    if let Ok(mut combo_node) = q.bars.p4().get_single_mut() {
+        combo_node.display = if detector.combo_count > 0 {
+            Display::Flex
         } else {
-            bg.0 = Color::srgba(0.06, 0.08, 0.11, 0.72);
-            border.0 = Color::srgba(0.45, 0.65, 0.72, 0.65);
-        }
-    }
-    if let Ok((mut text, mut col)) = q.inv_cam_text.get_single_mut() {
-        if hud_state.follow_inversion {
-            **text = "INV CAM: ON [V]".to_string();
-            col.0 = Color::srgb(0.96, 0.98, 1.0);
-        } else {
-            **text = "INV CAM: OFF [V]".to_string();
-            col.0 = Color::srgb(0.74, 0.78, 0.82);
-        }
-    }
-    if let Ok(mut vis) = q.panels.p0().get_single_mut() {
-        *vis = if detector.combo_count > 0 {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
+            Display::None
         };
     }
     if detector.combo_count > 0 {
@@ -585,9 +1000,118 @@ pub fn update_hud(
         }
     }
 
+    // 2b. Config Modal Visibility & Dynamic Toggle Labels/Colors
+    if let Ok(mut modal_node) = q.bars.p5().get_single_mut() {
+        modal_node.display = if hud_state.show_config_modal {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    if hud_state.show_config_modal {
+        let bg_idle = Color::srgba(0.09, 0.12, 0.16, 0.85);
+        let bg_on_cyan = Color::srgba(0.10, 0.44, 0.56, 0.88);
+        let bg_on_ochre = Color::srgba(0.55, 0.38, 0.10, 0.88);
+        let border_on_cyan = Color::srgba(0.32, 0.92, 1.0, 0.96);
+        let border_off_cyan = Color::srgba(0.45, 0.65, 0.72, 0.65);
+        let border_ochre = Color::srgba(0.96, 0.72, 0.22, 0.85);
+        let border_muted = Color::srgba(0.52, 0.56, 0.62, 0.55);
+
+        for (btn, mut bg, mut border) in &mut q.bars.p3() {
+            match btn.0 {
+                ConfigAction::ToggleSfx => {
+                    if !hud_state.sfx_muted {
+                        bg.0 = bg_on_ochre;
+                        border.0 = border_ochre;
+                    } else {
+                        bg.0 = bg_idle;
+                        border.0 = border_muted;
+                    }
+                }
+                ConfigAction::ToggleInversionCam => {
+                    if hud_state.follow_inversion {
+                        bg.0 = bg_on_cyan;
+                        border.0 = border_on_cyan;
+                    } else {
+                        bg.0 = bg_idle;
+                        border.0 = border_off_cyan;
+                    }
+                }
+                ConfigAction::ToggleTouchPad => {
+                    if hud_state.touch_pad_visible {
+                        bg.0 = bg_on_cyan;
+                        border.0 = border_on_cyan;
+                    } else {
+                        bg.0 = bg_idle;
+                        border.0 = border_off_cyan;
+                    }
+                }
+                ConfigAction::ToggleTelemetry => {
+                    if hud_state.show_debug_telemetry {
+                        bg.0 = bg_on_cyan;
+                        border.0 = border_on_cyan;
+                    } else {
+                        bg.0 = bg_idle;
+                        border.0 = border_off_cyan;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let cream = Color::srgb(0.96, 0.94, 0.89);
+        let dim = Color::srgb(0.72, 0.76, 0.80);
+        for (lbl, mut text, mut col) in &mut q.config_labels {
+            match lbl.0 {
+                ConfigAction::ToggleSfx => {
+                    if !hud_state.sfx_muted {
+                        **text = "SFX: ON [M]".to_string();
+                        col.0 = cream;
+                    } else {
+                        **text = "SFX: OFF [M]".to_string();
+                        col.0 = dim;
+                    }
+                }
+                ConfigAction::ToggleInversionCam => {
+                    if hud_state.follow_inversion {
+                        **text = "INV CAM: ON [V]".to_string();
+                        col.0 = cream;
+                    } else {
+                        **text = "INV CAM: OFF [V]".to_string();
+                        col.0 = dim;
+                    }
+                }
+                ConfigAction::ToggleTouchPad => {
+                    if hud_state.touch_pad_visible {
+                        **text = "TOUCH PAD: ON [T]".to_string();
+                        col.0 = cream;
+                    } else {
+                        **text = "TOUCH PAD: OFF [T]".to_string();
+                        col.0 = dim;
+                    }
+                }
+                ConfigAction::ToggleTelemetry => {
+                    if hud_state.show_debug_telemetry {
+                        **text = "TELEMETRY: ON [F3]".to_string();
+                        col.0 = cream;
+                    } else {
+                        **text = "TELEMETRY: OFF [F3]".to_string();
+                        col.0 = dim;
+                    }
+                }
+                ConfigAction::CycleCameraPreset => {
+                    let num = (hud_state.camera_preset % 3) + 1;
+                    **text = format!("CAM: {num}/3 [C]");
+                    col.0 = cream;
+                }
+                _ => {}
+            }
+        }
+    }
+
     // 3. Top-Center Dynamic Trick Callout Banner (mid-trick live arc OR landed trick celebration!)
     if detector.is_mid_trick() {
-        if let Ok((mut vis, mut border)) = q.panels.p1().get_single_mut() {
+        if let Ok((mut vis, mut border)) = q.panels.p0().get_single_mut() {
             *vis = Visibility::Visible;
             border.0 = Color::srgb(0.96, 0.72, 0.22);
         }
@@ -616,7 +1140,7 @@ pub fn update_hud(
                 StyleGrade::B => Color::srgb(0.94, 0.42, 0.24),
                 StyleGrade::C => Color::srgb(0.86, 0.88, 0.85),
             };
-            if let Ok((mut vis, mut border)) = q.panels.p1().get_single_mut() {
+            if let Ok((mut vis, mut border)) = q.panels.p0().get_single_mut() {
                 *vis = Visibility::Visible;
                 border.0 = grade_color;
             }
@@ -636,7 +1160,7 @@ pub fn update_hud(
                 );
             }
         }
-    } else if let Ok((mut vis, _)) = q.panels.p1().get_single_mut() {
+    } else if let Ok((mut vis, _)) = q.panels.p0().get_single_mut() {
         *vis = Visibility::Hidden;
     }
 
@@ -669,23 +1193,20 @@ pub fn update_hud(
         } else if telem.swing_momentum > 0.30 && telem.feet_grounded {
             "SWING SET READY  ->  [Space] Launch  ->  [Shift + Q] CORKSCREW!".to_string()
         } else {
-            let inv_str = if hud_state.follow_inversion { "ON" } else { "OFF" };
-            format!(
-                "[WASD] Cam-Move | [Q/E] Head-Pan | [Space] Jump | [V] Inv Cam:{inv_str} | [C] Cam | [H] Help"
-            )
+            "[WASD] Walk (2x Jog / 3x Sprint) | [Q/E] Head-Pan | [Space] Jump | [H] Help".to_string()
         };
         **text = hint;
     }
 
     // 5. Collapsible Trickbook & Optional Engineering Telemetry
-    if let Ok(mut vis) = q.panels.p2().get_single_mut() {
+    if let Ok(mut vis) = q.panels.p1().get_single_mut() {
         *vis = if hud_state.show_trickbook {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
     }
-    if let Ok(mut vis) = q.panels.p3().get_single_mut() {
+    if let Ok(mut vis) = q.panels.p2().get_single_mut() {
         *vis = if hud_state.show_debug_telemetry {
             Visibility::Visible
         } else {

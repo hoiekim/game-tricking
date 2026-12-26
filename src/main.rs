@@ -21,14 +21,17 @@ use game_tricking::{
     demo_scripts::{DemoSequence, INVERSION_CASES, PushScript, RoomCase, PUSH_CASES, ROOM_CASES},
     environment::{animate_dust_motes_system, spawn_warehouse_environment},
     falling::FallPhase,
-    hud::{spawn_hud, update_hud, HudQueries, HudState, InversionCamToggleBtn},
+    hud::{
+        spawn_hud, update_config_modal_input_system, update_hud, ConfigAction, HudQueries, HudState,
+    },
     inversion_camera::{trunk_up, InversionCamera},
+    keyboard_controls::KeyboardMoveState,
     obstacle_cases::{self, ObstacleCase},
     physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry},
     shaders::PainterlyMaterial,
     touch_controls::{
         camera_relative_move_dir, merge_limb_inputs, spawn_touch_controls,
-        update_get_up_button_system, update_touch_controls_system, QuickAction, TouchControlState,
+        update_get_up_button_system, update_touch_controls_system, TouchControlState,
     },
     tricks::TrickDetector,
 };
@@ -53,8 +56,8 @@ mod web_audio {
         pub fn wallkick();
         #[wasm_bindgen(js_namespace = ["window", "__parkourAudio"], js_name = trickComplete)]
         pub fn trick_complete(combo: u32, grade_idx: u32);
-        #[wasm_bindgen(js_namespace = ["window", "__parkourAudio"], js_name = toggleMute)]
-        pub fn toggle_mute();
+        #[wasm_bindgen(js_namespace = ["window", "__parkourAudio"], js_name = setMuted)]
+        pub fn set_muted(muted: bool);
     }
 }
 
@@ -303,6 +306,7 @@ fn main() {
                 }),
             MaterialPlugin::<PainterlyMaterial>::default(),
         ))
+        .init_resource::<KeyboardMoveState>()
         .add_systems(
             Startup,
             (
@@ -318,6 +322,7 @@ fn main() {
             (
                 setup_rigged_character_system,
                 animate_dust_motes_system,
+                update_config_modal_input_system,
                 update_touch_controls_system,
                 update_get_up_button_system,
                 simulation_and_input_system,
@@ -366,20 +371,13 @@ fn setup_camera(mut commands: Commands) {
     commands.entity(cam).insert(Msaa::Off);
 }
 
-fn read_keyboard_limb_input(keys: &ButtonInput<KeyCode>) -> LimbInput {
+fn read_keyboard_limb_input(
+    keys: &ButtonInput<KeyCode>,
+    kb_move: &mut KeyboardMoveState,
+    real_dt: f32,
+) -> LimbInput {
     let mut input = LimbInput::default();
-    if keys.pressed(KeyCode::KeyW) {
-        input.move_dir[1] += 1.0;
-    }
-    if keys.pressed(KeyCode::KeyS) {
-        input.move_dir[1] -= 1.0;
-    }
-    if keys.pressed(KeyCode::KeyD) {
-        input.move_dir[0] += 1.0;
-    }
-    if keys.pressed(KeyCode::KeyA) {
-        input.move_dir[0] -= 1.0;
-    }
+    input.move_dir = kb_move.update(keys, real_dt);
     if keys.pressed(KeyCode::KeyQ) {
         input.head_turn -= 1.0;
     }
@@ -415,13 +413,13 @@ fn read_keyboard_limb_input(keys: &ButtonInput<KeyCode>) -> LimbInput {
 fn simulation_and_input_system(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    touch: Res<TouchControlState>,
+    mut touch: ResMut<TouchControlState>,
     capture: Res<CaptureDemoConfig>,
     mut hud_state: ResMut<HudState>,
     mut cam_rig: ResMut<CameraRigState>,
+    mut kb_move: ResMut<KeyboardMoveState>,
     mut sim: ResMut<SimState>,
     cam_q: Query<&Transform, With<MainCamera>>,
-    inv_btn_q: Query<&Interaction, (Changed<Interaction>, With<InversionCamToggleBtn>)>,
 ) {
     // Capture mode drives simulation deterministically in capture_demo_driver_system
     if capture.output_dir.is_some() {
@@ -430,41 +428,45 @@ fn simulation_and_input_system(
         return;
     }
 
-    if keys.just_pressed(KeyCode::KeyH) || touch.pending_action == Some(QuickAction::ToggleHelp) {
+    let config_action = hud_state.pending_config_action.take();
+
+    if keys.just_pressed(KeyCode::KeyH) || config_action == Some(ConfigAction::ToggleHelp) {
         hud_state.show_trickbook = !hud_state.show_trickbook;
+        if config_action == Some(ConfigAction::ToggleHelp) && hud_state.show_trickbook {
+            hud_state.show_config_modal = false;
+        }
     }
-    if keys.just_pressed(KeyCode::F3) {
+    if keys.just_pressed(KeyCode::F3) || config_action == Some(ConfigAction::ToggleTelemetry) {
         hud_state.show_debug_telemetry = !hud_state.show_debug_telemetry;
     }
-    if keys.just_pressed(KeyCode::KeyC) {
+    if keys.just_pressed(KeyCode::KeyC) || config_action == Some(ConfigAction::CycleCameraPreset) {
         cam_rig.preset = (cam_rig.preset + 1) % 3;
     }
-    let clicked_inv_btn = inv_btn_q
-        .get_single()
-        .map(|i| *i == Interaction::Pressed)
-        .unwrap_or(false);
-    if keys.just_pressed(KeyCode::KeyV)
-        || touch.pending_action == Some(QuickAction::ToggleInversionCam)
-        || clicked_inv_btn
-    {
+    if keys.just_pressed(KeyCode::KeyV) || config_action == Some(ConfigAction::ToggleInversionCam) {
         cam_rig.follow_inversion = !cam_rig.follow_inversion;
     }
-    hud_state.follow_inversion = cam_rig.follow_inversion;
-    #[cfg(target_arch = "wasm32")]
-    if keys.just_pressed(KeyCode::KeyM) {
-        web_audio::toggle_mute();
+    if config_action == Some(ConfigAction::ToggleTouchPad) {
+        touch.visible = !touch.visible;
+    }
+    if keys.just_pressed(KeyCode::KeyM) || config_action == Some(ConfigAction::ToggleSfx) {
+        hud_state.sfx_muted = !hud_state.sfx_muted;
+        #[cfg(target_arch = "wasm32")]
+        web_audio::set_muted(hud_state.sfx_muted);
     }
 
-    let exp_down = keys.just_pressed(KeyCode::BracketLeft)
-        || touch.pending_action == Some(QuickAction::ExpDown);
-    let exp_up = keys.just_pressed(KeyCode::BracketRight)
-        || touch.pending_action == Some(QuickAction::ExpUp);
-    let do_reset =
-        keys.just_pressed(KeyCode::KeyR) || touch.pending_action == Some(QuickAction::Reset);
-    let do_cork = keys.just_pressed(KeyCode::F1)
-        || touch.pending_action == Some(QuickAction::DemoCorkscrew);
-    let do_cartfull = keys.just_pressed(KeyCode::F2)
-        || touch.pending_action == Some(QuickAction::DemoCartFull);
+    hud_state.follow_inversion = cam_rig.follow_inversion;
+    hud_state.camera_preset = cam_rig.preset;
+    hud_state.touch_pad_visible = touch.visible;
+
+    let exp_down =
+        keys.just_pressed(KeyCode::BracketLeft) || config_action == Some(ConfigAction::ExpDown);
+    let exp_up =
+        keys.just_pressed(KeyCode::BracketRight) || config_action == Some(ConfigAction::ExpUp);
+    let do_reset = keys.just_pressed(KeyCode::KeyR) || config_action == Some(ConfigAction::Reset);
+    let do_cork =
+        keys.just_pressed(KeyCode::F1) || config_action == Some(ConfigAction::DemoCorkscrew);
+    let do_cartfull =
+        keys.just_pressed(KeyCode::F2) || config_action == Some(ConfigAction::DemoCartFull);
 
     if exp_down {
         sim.detector.experience = (sim.detector.experience - 10.0).clamp(0.0, 100.0);
@@ -476,16 +478,28 @@ fn simulation_and_input_system(
         sim.world.reset();
         sim.detector.reset_active();
         sim.active_demo = None;
+        kb_move.reset();
+        if config_action == Some(ConfigAction::Reset) {
+            hud_state.show_config_modal = false;
+        }
     }
     if do_cork {
         sim.world.reset();
         sim.detector.reset_active();
         sim.active_demo = Some((DemoSequence::Corkscrew, 0.0));
+        kb_move.reset();
+        if config_action == Some(ConfigAction::DemoCorkscrew) {
+            hud_state.show_config_modal = false;
+        }
     }
     if do_cartfull {
         sim.world.reset();
         sim.detector.reset_active();
         sim.active_demo = Some((DemoSequence::CartFull, 0.0));
+        kb_move.reset();
+        if config_action == Some(ConfigAction::DemoCartFull) {
+            hud_state.show_config_modal = false;
+        }
     }
 
     let real_dt = time.delta_secs().clamp(0.001, 0.05);
@@ -499,7 +513,10 @@ fn simulation_and_input_system(
         }
         inp
     } else {
-        let mut raw = merge_limb_inputs(read_keyboard_limb_input(&keys), touch.limb_input);
+        let mut raw = merge_limb_inputs(
+            read_keyboard_limb_input(&keys, &mut kb_move, real_dt),
+            touch.limb_input,
+        );
         let cam_fwd = cam_q
             .get_single()
             .map(|tf| *tf.forward())
@@ -642,6 +659,7 @@ fn camera_follow_system(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mut mouse_motion: EventReader<MouseMotion>,
     touch: Res<TouchControlState>,
+    hud_state: Res<HudState>,
     sim: Res<SimState>,
     capture: Res<CaptureDemoConfig>,
     mut rig: ResMut<CameraRigState>,
@@ -812,9 +830,12 @@ fn camera_follow_system(
     };
 
     // Mouse-drag orbit around the head (Right/Middle drag anywhere, or Left drag when touch pad is hidden)
-    let allow_orbit = mouse_buttons.pressed(MouseButton::Right)
-        || mouse_buttons.pressed(MouseButton::Middle)
-        || (!touch.visible && mouse_buttons.pressed(MouseButton::Left));
+    let allow_orbit = !hud_state.show_config_modal
+        && (mouse_buttons.pressed(MouseButton::Right)
+            || mouse_buttons.pressed(MouseButton::Middle)
+            || (!touch.visible
+                && !hud_state.pointer_over_ui
+                && mouse_buttons.pressed(MouseButton::Left)));
     let mut delta = Vec2::ZERO;
     for ev in mouse_motion.read() {
         delta += ev.delta;
