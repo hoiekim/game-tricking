@@ -12,13 +12,14 @@
 
 ![Warehouse Establishing Shot](docs/screenshots/01_warehouse_establishing.png)
 
-## Three-Layer Motion Model
+## Motion Model
 
-Every character movement emerges from three clearly separated layers:
+Character movement combines a 120 Hz articulated physics ragdoll with targeted locomotion and visual-retargeting layers:
 
-1. **Conscious (Player Input)** — Direct player controls for camera-relative movement, head turn, torso bend/arch/roll, arms up/plant, leg kicks, tuck/wrap, and push-off (`LimbInput`).
-2. **Subconscious (Procedural Animation & Auto-Posturing)** — Coordinated gait, upright balance, vestibular head-leveling, counter-movement jump preparation, landing shock absorption, wall hand-bracing, and per-body-part dominance blending (`head: 0.92 > pelvis: 0.85 > torso: 0.72 > legs: 0.65 > arms: 0.42`).
-3. **Physics (Gravity, Inertia & Momentum)** — 11-body / 10-joint articulated Rapier 3D ragdoll stepped at 120 Hz substeps with strict free-fall angular momentum conservation (`dL/dt = 0`), inertia-change spin acceleration (`L = I * omega`), Fröhlich tilt-twist coupling, human anatomical ROM limits, and 3D capsule self-collision clearance.
+1. **Conscious (Player Input)** — Direct player controls for camera-relative movement, head turn, torso bend/arch/roll, arms up/plant, leg kicks, tuck/wrap, push-off, and get-up (`LimbInput`).
+2. **Subconscious (Procedural Coordination & Mocap Reference)** — Coordinated gait (tracking a baked 100STYLE jog cycle at jogging speeds and procedural curves at higher speeds, plus optional offsets in `assets/motion/run_edits.csv`), upright balance, vestibular head-leveling, counter-movement jump preparation, landing shock absorption, wall hand-bracing, and per-body-part dominance blending (`head: 0.92 > pelvis: 0.85 > torso: 0.72 > legs: 0.65 > arms: 0.42`).
+3. **Physics (Gravity, Inertia & Momentum)** — 11-body / 10-joint articulated Rapier 3D ragdoll stepped at 120 Hz substeps with strict free-fall angular momentum conservation (`dL/dt = 0`), inertia-change spin acceleration (`L = I * omega`), Fröhlich tilt-twist coupling, capture-point landing recovery, limp ragdoll falls, human anatomical ROM limits, and 3D capsule self-collision clearance.
+4. **Rendered Locomotion & Get-Up (`src/posture.rs`, `src/foot_lock.rs`, `src/gait_profile.rs`, `src/get_up.rs`)** — Maps the 11 physics capsules onto the 21-bone glTF character rig. During steady standing, walking, and running, `PostureAuthority`, 2-bone analytical foot-locking IK, and speed-blended gait profiles keep feet planted and posture natural—then hand control straight back to raw physics the moment a trick, jump, vault, impact, or fall begins. Getting up from a fall blends into and plays the best-matching baked CMU mocap recording.
 
 ## Visual Showcase
 
@@ -115,19 +116,19 @@ A landing is stable, shaky or lost, depending on where the feet are and how the 
 
 ## Automated CI Suite
 
-All tests run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
+All tests (135 integration tests across 20 suites—130 active, 5 `#[ignore]`—plus 38 unit tests in `src/` and `examples/motion_guard`) run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml), alongside motion-regression video checks in [`.github/workflows/motion-guard.yml`](.github/workflows/motion-guard.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
 
 | Test Suite | Tests | Scope |
 | :--- | :---: | :--- |
-| `tests/motion_quality_criteria_tests.rs` | 10 | 3D self-collision clearance, ROM & smoothness, walk, sprint, jump, turns/braking, idle, contacts, transitions, trick flow |
-| `tests/goals_scenario_tests.rs` | 9 | Multi-heading human tricks, mobile single-thumb timing, wall containment, elevated obstacles, biomechanics realism |
+| `tests/motion_quality_criteria_tests.rs` | 11 (1 ignored) | 3D self-collision clearance, ROM & smoothness, walk, sprint, jump, turns/braking, idle, contacts, transitions, trick flow |
+| `tests/goals_scenario_tests.rs` | 10 (1 ignored) | Multi-heading human tricks, mobile single-thumb timing, wall containment, elevated obstacles, biomechanics realism |
 | `tests/physical_fidelity_tests.rs` | 8 | Free-fall `dL/dt = 0`, tuck+head orthogonality, grounded tuck, inertia conservation, Fröhlich tilt-twist, ballistic flight, single-limb honesty |
 | `tests/push_off_tests.rs` | 13 | Push needs ground contact and a crouch, midair and one-foot pushes, posture sets direction and height, rotation only from a limb still moving, constant angular momentum in flight |
 | `tests/player_behavior_tests.rs` | 6 | Zero-bounce idle, coordinated run, subconscious dominance hierarchy, ROM adversarial stress, full session, touch merging |
-| `tests/pilot_launch_criteria_tests.rs` | 5 | Ramp big-air, steel rail vault, container climb, expanded tricks, organic XP/combo/grading, safety roll |
-| `tests/motion_naturalness_audit.rs` | 4 | 60 Hz LDJ smoothness, sprint knee-fold phase lag, full-speed Speed Vault, compact 360° Parkour Roll, trick landing silhouettes |
+| `tests/pilot_launch_criteria_tests.rs` | 6 (1 ignored) | Ramp big-air, container climb, expanded tricks, organic XP/combo/grading, safety roll |
+| `tests/motion_naturalness_audit.rs` | 4 (1 ignored) | 60 Hz LDJ smoothness, sprint knee-fold phase lag, full-speed Speed Vault, compact 360° Parkour Roll, trick landing silhouettes |
 | `tests/trick_playtests.rs` | 4 | Running non-slow-mo baseline, XP slow-mo scaling, Corkscrew playtest, Cart-Full playtest |
-| `tests/trick_quality_tests.rs` | 4 | Feet on the floor in the flips, the Cart-Full and the butterfly twist, a cartwheel that shows, a Cart-Full that comes round to its feet, a level butterfly twist |
+| `tests/trick_quality_tests.rs` | 6 | Feet on the floor in flips, Cart-Full and butterfly twist; cartwheel inversion; Cart-Full landing; level butterfly twist; non-sliding hand-plant; foot-based wall-kick flip |
 | `tests/obstacle_tests.rs` | 23 | Walking, jogging and sprinting into every obstacle: step over, stop, bump, stumble, trip, bounce back and fall; hands on a wall or along it; nothing passed through; vaults untouched |
 | `tests/vault_tests.rs` | 3 | In a vault only one hand, one leg and gravity act on the body; it comes off from nearly every run-up, on either hand; too slow or too late doesn't get over |
 | `tests/falling_tests.rs` | 8 | Bad landings brace, go limp, lie still and wait for get up; getting up is smooth from any way of lying and finds room beside obstacles; opening a flip keeps its momentum; parts bounce individually; good landings aren't falls |
@@ -136,6 +137,9 @@ All tests run automatically on every push and pull request via [`.github/workflo
 | `tests/chase_camera_tests.rs` | 11 | Camera ends up behind the character after a side input (both ways), no oscillation or spinning while it is held, full circle, small steers, running towards the camera, mouse and head-turn override, tricks and falls |
 | `tests/camera_room_tests.rs` | 3 | Camera stays out of walls, columns and containers with the character in view, in all three presets and two tilts: wall behind, container beside, narrow gap, circles past the columns, back flip at a wall |
 | `tests/inversion_camera_tests.rs` | 4 | `INV CAM` turns over once per inversion with no back and forth over 12 moves at several slow-motion levels and frame rates, wobbly handstand, still while only level, switching it off upside down |
+| `tests/gait_contact_tests.rs` | 3 (1 ignored) | Runway foot contact/step detection, rendered foot planting skate gate across jog/run/sprint, and ignored physics-only sprint skate/timing gate |
+| `tests/gait_shape_tests.rs` | 1 | Visible back rounds smoothly forward across lower, middle, and upper spine thirds while jogging and sprinting |
+| `tests/turn_lean_tests.rs` | 1 | Both hips and planted legs lean inward together into curved runs |
 
 ## Credits
 

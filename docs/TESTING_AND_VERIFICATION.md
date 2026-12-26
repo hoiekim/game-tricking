@@ -1,6 +1,6 @@
 # Testing, Visual Verification & CI Reference
 
-**STRIDE** enforces physics accuracy, biomechanical naturalness, and gameplay feel through **63 automated integration tests** across 9 suites plus 6 deterministic headless visual-capture modes.
+**STRIDE** enforces physics accuracy, biomechanical naturalness, and gameplay feel through **135 automated integration tests** across 20 suites (130 active, 5 `#[ignore]`), **38 unit tests** in `src/` and `examples/motion_guard`, and **9 deterministic headless visual-capture modes**.
 
 ---
 
@@ -26,7 +26,7 @@ the [motion guard](MOTION_GUARD.md): `cargo motion-guard`.
 
 ## 2. Inventory of the Automated Tests
 
-### `tests/motion_quality_criteria_tests.rs` (10 tests)
+### `tests/motion_quality_criteria_tests.rs` (11 tests, 1 ignored)
 1. `criterion_01_no_body_self_collision_across_all_motions` — Checks exact 3D capsule-segment clearances across 12 non-adjacent limb pairs through idle, walk, sprint, jump, crouch, vault, roll, Corkscrew, and Cart-Full.
 2. `criterion_02_anatomical_joint_rom_and_angular_smoothness` — Verifies all 10 joints stay strictly inside `AnatomicalJointLimits` with smooth frame-to-frame joint steps.
 3. `criterion_03_stylish_natural_walking_motion` — Verifies relaxed upright walk posture, contralateral rhythm, and smooth grounded cadence.
@@ -38,7 +38,7 @@ the [motion guard](MOTION_GUARD.md): `cargo motion-guard`.
 9. `criterion_09_smooth_subconscious_to_conscious_transitions` — Verifies smooth slew-limited blending when abruptly pressing/releasing conscious limb controls.
 10. `criterion_10_continuous_full_body_trick_flow` — Verifies end-to-end Corkscrew and Cart-Full flow, clearances, and clean upright recovery.
 
-### `tests/goals_scenario_tests.rs` (9 tests)
+### `tests/goals_scenario_tests.rs` (10 tests, 1 ignored)
 1. `test_goal1_directional_turns_persistent_facing_and_walk_vs_sprint` — Persistent heading after stopping, East/West turns, and walk vs. sprint stride differentiation.
 2. `test_goal1_plain_jump_cushioned_landing_and_knockdown_recovery` — Neutral jump, soft landing dip, and a knockdown that stays down until the get up input.
 3. `test_goal2_human_sequential_corkscrew_both_sides_and_headings` — Sequential human-timed Corkscrews on both left/right sides and off-axis headings.
@@ -82,14 +82,14 @@ the [motion guard](MOTION_GUARD.md): `cargo motion-guard`.
 5. `test_full_player_session_sequence` — Multi-phase simulated play session (idle -> run -> jump -> raise arms -> turn -> trick -> land).
 6. `test_touch_joystick_and_input_merging` — Deadzone, radial clamping, and keyboard + touch input merging.
 
-### `tests/pilot_launch_criteria_tests.rs` (5 tests)
+### `tests/pilot_launch_criteria_tests.rs` (6 tests, 1 ignored)
 1. `pilot_p8_kicker_ramp_climb_and_big_air_launch` — Running up the 18.5° kicker ramp and launching into a high-altitude flip.
 2. `pilot_p8_container_step_climb` — Climbing the 0.72 m step block onto the 1.50 m shipping container. (`pilot_p8_steel_rail_speed_vault`, vaulting the 0.96 m steel rail, is skipped while the speed vault is paused.)
 3. `pilot_p12_expanded_pure_physics_trick_repertoire` — Verifies Backflip, Frontflip, Sideflip, Butterfly Twist, and Wall-Kick Flip recognition.
 4. `pilot_p11_and_p13_organic_xp_progression_combo_chain_and_style_grading` — Chaining Corkscrew -> Cart-Full within 4 s for x2 combo, S-Rank grading, XP gain, and deeper slow-mo.
 5. `pilot_p17_parkour_safety_roll_and_side_sweep_speed_vault` — Full-speed Parkour Safety Roll and side-sweep Speed Vault traversal.
 
-### `tests/motion_naturalness_audit.rs` (4 tests)
+### `tests/motion_naturalness_audit.rs` (4 tests, 1 ignored)
 1. `natural_01_sprint_gait_phase_knee_fold_arm_swing_and_smoothness` — 60 Hz audit of sprint knee-fold phase (swing recovery vs. stance), hip/arm arc, and Log Dimensionless Jerk (LDJ) smoothness.
 2. `natural_02_speed_vault_full_speed_upright_sweep_no_faceplant` — Verifies 1.0x full-speed Speed Vault with upright sideways leg sweep and smooth LDJ. (Skipped while the speed vault is paused.)
 3. `natural_03_parkour_safety_roll_full_speed_compact_360_clean_exit` — Verifies 1.0x full-speed compact 360° diagonal shoulder roll cleanly springing back into sprint.
@@ -133,12 +133,14 @@ Plays `ROOM_CASES` in the warehouse with the real physics, steering and camera, 
 4. `an_unstable_landing_falls_at_once_and_stays_down`: fall mode within 0.1 s of touchdown, no support from then on, and only the get up raises the body.
 5. `a_shaky_landing_is_saved_by_the_legs`: steps bring it back; every push goes through a foot on the floor, never pulls and stays within the grip of shoes.
 
-### `tests/trick_quality_tests.rs` (4 tests)
-What a player sees of the Cart-Full, the back, front and side flip and the butterfly twist.
+### `tests/trick_quality_tests.rs` (6 tests)
+What a player sees of the Cart-Full, the back, front and side flip, the butterfly twist, hand-plants, and wall-kick flips.
 1. `feet_stand_on_the_floor_in_every_trick`: no foot more than 6.5 cm into the floor, no fall, the right name.
 2. `the_cartwheel_shows`: the visible trunk goes upside down with the simulated one.
 3. `a_cart_full_comes_round_to_its_feet`: less than 35° from upright at touchdown.
 4. `a_butterfly_twist_stays_level`: the head at most 45° below level.
+5. `hand_plant_while_rolling_or_bending_moves_in_direction_without_foot_slide`: hand-plant initiation moves in the intended direction without foot sliding.
+6. `wall_kick_flip_uses_foot_not_hands_and_flips_backward`: wall-kick flips push off the wall with the foot rather than hands and flip cleanly backward.
 
 ### `tests/obstacle_tests.rs` (23 tests)
 Plays the runs of `src/obstacle_cases.rs` (14 courses at walk, jog and sprint).
@@ -156,21 +158,29 @@ Plays the runs of `src/obstacle_cases.rs` (14 courses at walk, jog and sprint).
 2. `a_vault_comes_off_from_nearly_every_run_up`: 64 run-ups at the crate and the rail. The hips never rise a second time and the body never stands up on top.
 3. `too_slow_or_too_late_does_not_get_over_the_crate`.
 
-### `tests/gait_contact_tests.rs` (2 tests, 1 ignored)
+### `tests/gait_contact_tests.rs` (3 tests, 1 ignored)
 1. `gait_report_records_contacts_and_steps` — Sanity check that the gait recorder finds foot contacts and alternating strikes on the empty runway floor.
-2. `sprint_feet_stay_planted_and_timing_is_human` (`#[ignore]` until mocap tracking lands, issue #1) — Gait gate: planted-foot skate, step frequency, duty factor and flight time against motion-capture practice and published runner data. Run with `cargo test --release --test gait_contact_tests -- --ignored --nocapture`.
+2. `sprint_feet_stay_planted_and_timing_is_human` (`#[ignore]` until physics-level mocap tracking replaces external support forces, issue #1) — Gait gate: planted-foot skate, step frequency, duty factor and flight time against motion-capture practice and published runner data. Run with `cargo test --release --test gait_contact_tests -- --ignored --nocapture`.
+3. `visible_feet_stay_planted_while_running` — Gates rendered foot planting across slow jog (`0.25`), run (`0.65`), and sprint (`1.0`) inputs (`<= 10%` skate frames, `<= 0.30 m/s` mean speed while planted).
+
+### `tests/gait_shape_tests.rs` (1 test)
+1. `back_rounds_forward_while_jogging_and_sprinting` — Verifies that across every frame of a steady jog and sprint, the visible back rounds smoothly forward from lower through middle to upper spine thirds (never arching backward).
+
+### `tests/turn_lean_tests.rs` (1 test)
+1. `legs_and_hips_lean_into_curves` — Verifies that during curved running at jog and sprint speeds, both the hip line and the planted leg lean inward into the turn together.
 
 ### Visual foot planting (`src/foot_lock.rs`, issue #1)
 
 While running, the rendered feet are planned instead of copied from the physics feet: each foot is planted for the stance part of its gait cycle (duty factor from runner data) where the hip passes over it at mid-stance, swings along an arc in between, and the thigh and shin are solved with two-bone IK; late in stance the heel lifts about the ball of the foot, and the visible pelvis drops up to 10 cm when a leg can't otherwise reach. The simulation is unchanged. `cargo run --release --example gait_report -- --visible` scores the rendered feet, and `visible_feet_stay_planted_while_running` gates them.
 
-### Gait report (`examples/gait_report.rs`, issue #1)
+### Gait report & tuning sweep (`examples/gait_report.rs`, `examples/gait_sweep.rs`, issue #1)
 
 ```bash
 cargo run --release --example gait_report [-- OUTPUT_DIR]
+cargo run --release --example gait_sweep [-- --reference CYCLE_CSV]
 ```
 
-Runs the ragdoll straight ahead on an empty 400 m floor (`ParkourWorld::new_runway_at`) at three input speeds, writes one per-frame CSV per speed (feet, pelvis, assist force, shin contacts, gait phase, joint angles) and prints a Markdown table. Metrics live in `src/gait_metrics.rs` and use NVIDIA Kimodo's skate definitions: a foot is in contact when it is under 5 cm on this frame and the next, and a contact frame skates when the foot moves faster than 0.2 m/s horizontally. Assist share is the grounded support force (`ParkourWorld::ground_assist_force`) as a fraction of body weight.
+`gait_report` runs the ragdoll straight ahead on an empty 400 m floor (`ParkourWorld::new_runway_at`) at three input speeds, writes one per-frame CSV per speed (feet, pelvis, assist force, shin contacts, gait phase, joint angles) and prints a Markdown table. `gait_sweep` runs a grid sweep over `LocomotionTuning` (`run_shin_friction`, `run_support_scale`, `run_propulsion_scale`) and prints a comparative table. Metrics live in `src/gait_metrics.rs` and use NVIDIA Kimodo's skate definitions: a foot is in contact when it is under 5 cm on this frame and the next, and a contact frame skates when the foot moves faster than 0.2 m/s horizontally. Assist share is the grounded support force (`ParkourWorld::ground_assist_force`) as a fraction of body weight.
 
 ---
 
@@ -189,21 +199,22 @@ WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=/path/to/game-tricking \
 | CLI Flag | Output | Purpose |
 | :--- | :--- | :--- |
 | `--capture-run-video <dir> [--no-foot-lock]` | 216 frames @ 24 fps | Side-view straight runs at slow jog, run and sprint input (issue #1); `--no-foot-lock` renders without visual foot planting for before/after comparison |
-| `--capture-run-video <dir> --push-review [CASE,...]` | 84 frames per case, 48 per second | Scripted push-offs (`PUSH_CASES`): standing, in midair, on one foot, from finished and unfinished bends; 24 fps playback is half speed |
-| `--capture-fall-video <dir>` | 3420 frames @ 24 fps (228 with `--clip N`) | Seven falls and get ups: backflip short of height, trip off the container, off-axis side flip, upright from 6 m, flat on the back, front and side. Then eight landings: plain jump, backflip, corkscrew, backflip opened far too early, tipping backward, tipping sideways, feet far behind, running off a container |
+| `--capture-run-video <dir> --gait-review` | 24 fps clips | Multi-angle jog clips from the side, the front, and through 180° and 90° turns for frame-by-frame locomotion review |
+| `--capture-run-video <dir> --push-review [CASE,...]` | 84 frames per case @ 48 sim fps | Scripted push-offs (`PUSH_CASES`): standing, in midair, on one foot, from finished and unfinished bends; 24 fps playback is half speed |
+| `--capture-run-video <dir> --obstacle-review [CASE,...]` | 30 sim fps (120 around contact) | Close-up films of the runs in `src/obstacle_cases.rs`; each frame number is its simulation step (`1/120 s`) |
+| `--capture-fall-video <dir> [--clip N]` | 3420 frames @ 24 fps (228 with `--clip N`) | Seven falls and get ups (backflip short of height, trip off the container, off-axis side flip, upright from 6 m, flat on the back, front and side) plus eight landings |
+| `--capture-steer-video <dir> [--obstacles [CASE,...]] [--fixed-camera] [--through-walls]` | 30 fps clips | Player's own camera through steering/turning clips (`STEER_CLIPS`), or `ROOM_CASES` near walls and containers with `--obstacles`; `--fixed-camera` / `--through-walls` disable chase/room avoidance for before/after comparison |
+| `--capture-demo-video <dir> [--inversion-review [CASE,...]]` | 24 fps montage (30 fps with `--inversion-review`) | Full gameplay montage frames ready for `ffmpeg` MP4 encoding; `--inversion-review` records `INVERSION_CASES` from the player's camera with `INV CAM` enabled and prints camera roll |
 | `--capture-demo <dir>` | 6 hero PNGs | Character front, closeup, warehouse establishing, Cart-Full hand-plant, Cart-Full twist apex, Corkscrew apex |
 | `--capture-scenarios <dir>` | 6 scenario PNGs | Sprint stride, jump cushion, plinth stand, wall-brace, vault, container drop |
 | `--capture-filmstrips <dir>` | Multi-angle trick strips | 3/4 + side-view biomechanics frames for Corkscrew and Cart-Full |
 | `--capture-motion-audit <dir>` | 60-frame audit sets | Walk, sprint, jump, turn/wall, Corkscrew, and Cart-Full strips |
 | `--capture-physics-audit <dir>` | 30-frame physics audit | Grounded tuck, mid-air tuck+head, mid-air head-only (`L = 0`), Corkscrew, Cart-Full |
-| `--capture-demo-video <dir>` | 24 fps sequence frames | Full gameplay montage frames ready for `ffmpeg` MP4 encoding |
 
 ---
 
-### Runs into obstacles
-`--capture-run-video <dir> --obstacle-review [CASE,...]` films the runs of `src/obstacle_cases.rs` from close by: 30 pictures per second, and 120 around the contact. A picture's number is its simulation step (1/120 s).
-
 ## 4. CI & Deployment Workflows (`.github/workflows/`)
 
-- **[`ci.yml`](../.github/workflows/ci.yml)**: Runs on every push and PR to `main` on `ubuntu-latest`, installing X11 build headers and executing `cargo test -- --nocapture` across all 63 tests.
+- **[`ci.yml`](../.github/workflows/ci.yml)**: Runs on every push and PR to `main` on `ubuntu-latest`, installing X11 build headers and executing `cargo test -- --nocapture` across all active integration tests (130 of 135; 5 `#[ignore]`) and 38 unit tests.
+- **[`motion-guard.yml`](../.github/workflows/motion-guard.yml)**: Runs on every push and PR to `main` (and `workflow_dispatch`), comparing every scene in `motion_guard/requirements.md` against `motion_guard/baseline/`, posting the Markdown report to the workflow summary, and uploading rendered comparison videos and contact sheets as the `motion-guard` artifact for 14 days.
 - **[`deploy-web.yml`](../.github/workflows/deploy-web.yml)**: Runs on every push to `main` (and `workflow_dispatch`), compiling the `wasm32-unknown-unknown` release bundle via `trunk build --release --public-url /game-tricking/` and publishing `dist/` directly to GitHub Pages.

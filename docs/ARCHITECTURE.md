@@ -8,18 +8,29 @@ This document describes the codebase structure, runtime pipeline, character asse
 
 ```text
 game-tricking/
+├── .cargo/
+│   └── config.toml            # WASM getrandom_backend flag + cargo motion-editor / motion-guard aliases
 ├── src/
-│   ├── lib.rs                 # Library crate exports (shared by binary + 8 integration test suites)
+│   ├── lib.rs                 # Library crate exports (shared by binary, examples, and 20 test suites)
 │   ├── main.rs                # Bevy App wiring, input mapping, head-orbit camera, capture modes
 │   ├── physics.rs             # Rapier 3D 11-body/10-joint ragdoll, motors, conservation laws, contacts
 │   ├── subconscious.rs        # Procedural animation, dominance blending, anatomical ROM limits
+│   ├── posture.rs             # Subconscious posture authority blending rendered bones & stiffening motors
+│   ├── push_off.rs            # Ground-reaction jump & trick takeoff phases (Gather -> Extend -> Flight)
+│   ├── balance.rs             # Landing judgment (stable/shaky/lost) & capture-point recovery stepping
 │   ├── falling.rs             # Falls: emergency detection, instinct, limp body, get up
 │   ├── get_up.rs              # Getting up from the floor: picks, blends in and plays motion capture
+│   ├── mocap_reference.rs     # Baked 100STYLE jog cycle driving joint motors during steady jogging
+│   ├── gait_profile.rs        # Speed-blended side-view gait profiles (baked jog + authored sprint)
+│   ├── gait_metrics.rs        # Foot-contact, skate, duty-factor, flight-time, and assist-share scoring
+│   ├── foot_lock.rs           # Visual foot planting, step clearance, and 2-bone analytical leg IK
+│   ├── motion_edits.rs        # Cyclic gait curve/number offsets loaded from assets/motion/run_edits.csv
+│   ├── move_edits.rs          # One-shot move joint-aim & timing offsets (jumps, tricks, falls, walls)
 │   ├── tricks.rs              # Motion-based slow-mo detector, 12-trick classifier, XP/combo/grading
 │   ├── character.rs           # 21-bone glTF skeleton binder, visual sync, trails, wind ribbons, shadows
 │   ├── character_mesh.rs      # Fallback procedural capsule/mesh helpers
-│   ├── environment.rs         # Sunlit graffiti warehouse geometry, volumetric sunbeams, dust motes
-│   ├── shaders.rs             # Custom PainterlyMaterial WGSL extension (rim light + shadow tint)
+│   ├── environment.rs         # Sunlit graffiti warehouse geometry, barrels/pallets, sunbeams, dust motes
+│   ├── shaders.rs             # Custom PainterlyMaterial WGSL extension & procedural PBR textures
 │   ├── hud.rs                 # Clean HUD (XP/Rank, Score/Combo, INV CAM toggle, Trickbook, Telemetry)
 │   ├── chase_camera.rs        # Camera swinging behind the character, heading a held control steers
 │   ├── camera_room.rs         # Camera kept out of walls and obstacles, with the character in view
@@ -30,19 +41,35 @@ game-tricking/
 │   ├── obstacle_cases.rs      # Named, repeatable runs into every obstacle, for tests, report and film
 │   ├── inversion_camera.rs    # INV CAM: when the camera turns upside down with the body, and which way round
 │   ├── touch_controls.rs      # Virtual thumbstick, multi-touch limb pads, quick bar, camera-relative math
-│   └── demo_scripts.rs        # Deterministic raw-LimbInput sequences (RunOnly, Corkscrew, CartFull)
+│   └── demo_scripts.rs        # Deterministic raw-LimbInput sequences (RunOnly, Corkscrew, CartFull, PushCases)
 ├── assets/
-│   ├── models/                # 76k-triangle dual-PBR rigged 21-bone glTF character + textures
-│   ├── textures/              # Stylized brick, graffiti murals, concrete court, metal & wood PBR maps
+│   ├── gait/                  # Side-view gait profiles (jog.csv baked from 100STYLE, sprint.csv authored)
+│   ├── mocap/                 # Baked 100STYLE jog cycle/track, CMU get-up clips, and CREDITS.md
+│   ├── models/                # 76k-triangle dual-PBR rigged 21-bone glTF character + raw sculpts
+│   ├── motion/                # Hand-edited motion offsets (run_edits.csv)
 │   └── shaders/               # WGSL custom painterly shader
+├── examples/
+│   ├── motion_editor/         # Local web motion editor (`cargo motion-editor`)
+│   ├── motion_guard/          # Motion regression runner & video comparator (`cargo motion-guard`)
+│   ├── gait_report.rs         # Steady-run foot-skate & timing table generator
+│   ├── gait_sweep.rs          # Grid sweep over shin friction, support, and propulsion tuning
+│   ├── obstacle_report.rs     # Step-by-step obstacle collision report
+│   └── push_report.rs         # Scripted push-off telemetry report
+├── motion_guard/
+│   ├── requirements.md        # Scene limits & visual review criteria
+│   └── baseline/              # Approved baseline tracks and metrics
 ├── scripts/
 │   ├── build_aaa_character.py # Blender 76k dual-PBR composite sculpt + 21-bone skinning generator
-│   └── rig_character.py       # Earlier character rigging utility
-├── tests/                     # 8 integration test suites (50 automated tests total)
-├── docs/                      # Architecture, physics/motion, testing docs & verified screenshots
+│   ├── rig_character.py       # Earlier character rigging utility
+│   ├── bake_mocap_run.py      # Bakes 100STYLE BVH into assets/mocap/run_neutral_*.csv
+│   ├── bake_mocap_get_up.py   # Bakes CMU BVH get-up clips into assets/mocap/get_up.csv
+│   ├── bake_gait_profile.py   # Bakes 100STYLE jog into assets/gait/jog.csv
+│   └── author_gait_profile.py # Generates hand-authored assets/gait/sprint.csv
+├── tests/                     # 20 integration test suites (135 tests total; 130 active, 5 ignored)
+├── docs/                      # Architecture, physics/motion, testing, motion editor/guard docs & screenshots
 ├── index.html                 # Web/Mobile host page, responsive canvas & procedural Web Audio engine
 ├── Trunk.toml                 # Trunk WASM dev/release build config (LAN 0.0.0.0:8080)
-└── .github/workflows/         # CI (50 tests) + GitHub Pages WASM auto-deploy
+└── .github/workflows/         # CI (`ci.yml`), Motion Guard (`motion-guard.yml`), GitHub Pages WASM deploy
 ```
 
 ---
@@ -83,7 +110,7 @@ The physics simulation represents the athlete as **11 dynamic rigid bodies** con
 | `LeftShin` / `RightShin` | Thigh | `RevoluteJoint` X (`l_knee` / `r_knee`) | `GROUP_1` |
 
 - **Substepping**: `ParkourWorld::step` subdivides every incoming frame `dt` (clamped `<= 0.05 s`) into fixed `1/120 s` substeps (`steps = (dt / (1/120)).round().max(1)`) so both 1.0x full-speed play and 0.15x slow-motion remain numerically stable and deterministic.
-- **21-Bone glTF Rig Sync (`src/character.rs`)**: `sync_character_visuals` drives the 21-bone Blender-exported glTF rig (`Hips`, `Spine`, `Spine1`, `Chest`, `Neck`, `Head`, `Left/RightShoulder`, `Arm`, `ForeArm`, `Hand`, `UpLeg`, `Leg`, `Foot`, `ToeBase`) from the 11 physics poses, splitting spine curvature smoothly across `Spine/Spine1/Chest` and orienting ankles/feet flush with the ground or pointed cleanly during aerial flips.
+- **21-Bone glTF Rig Sync (`src/character.rs`)**: `sync_character_visuals` / `bone_rotations` drives the 21-bone Blender-exported glTF rig (`Pelvis`, `Spine`, `Chest`, `Neck`, `Head`, `Left/RightClavicle`, `UpperArm`, `Forearm`, `Hand`, `Thigh`, `Shin`, `Foot`, `Toe`) from the 11 physics poses—layering `PostureAuthority` (`src/posture.rs`), 2-bone visual foot-locking IK (`src/foot_lock.rs`), speed-blended gait profiles (`src/gait_profile.rs`), and get-up mocap (`src/get_up.rs`) while splitting spine/neck curvature smoothly and orienting hands/feet cleanly for ground contact or aerial flips.
 
 ---
 
@@ -102,10 +129,13 @@ The warehouse arena (`x ∈ [-10.2, +10.2]`, `z ∈ [-20.65, +6.65]`) shares exa
   - Red shipping container: `(6.0, 0.75, -3.5)`, top `y = 1.50 m`, paired with step-up concrete block `(6.0, 0.36, -6.25)`, top `y = 0.72 m`.
   - Low gold steel speed-vault rail: `(5.4, 0.48, 2.6)`, top `y = 0.96 m`.
   - Back concrete machinery plinth: `(0.0, 0.35, -13.0)`, top `y = 0.70 m`.
+  - Industrial drums / barrels (`BARREL_SPOTS`, 5 cylindrical obstacles, radius `0.30 m`, height `0.92 m`) along the side lanes and back corners.
+  - Wooden pallets (`pallets()`, `1.25 × 0.14 × 1.05 m`, in stacks of 1, 2, and 3 at `(-8.4, -6.4)`, `(-8.2, -16.8)`, and `(8.2, -16.2)`) that walkers step onto/over and runners can trip over.
 
 ---
 
-## 5. WebAssembly & Procedural Web Audio (`index.html`, `Trunk.toml`)
+## 5. Build Configuration, WebAssembly & Procedural Web Audio (`.cargo/config.toml`, `index.html`, `Trunk.toml`)
 
+- **Cargo Config (`.cargo/config.toml`)**: Sets `--cfg getrandom_backend="wasm_js"` for `wasm32-unknown-unknown` and defines the `cargo motion-editor` (`examples/motion_editor`) and `cargo motion-guard` (`examples/motion_guard`) command aliases.
 - **WASM Build**: Compiled with `trunk build --release` targeting `wasm32-unknown-unknown`. `Msaa::Off` and non-HDR camera mode are enabled on `wasm32` for glitch-free WebGL2 compatibility on iOS Safari, Android Chrome, and desktop browsers.
 - **Procedural Web Audio (`window.__parkourAudio` in `index.html`)**: Zero external audio files. Synthesizes footsteps synced to `telem.gait_phase`, jump pops, airborne spin whooshes, slow-motion bass drops, landing thumps scaled by touchdown speed, wall-kick slaps, and harmonic combo chimes via Web Audio API oscillators and filtered noise bursts.

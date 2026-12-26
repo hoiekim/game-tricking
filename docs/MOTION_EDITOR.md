@@ -127,7 +127,7 @@ joint,<move>,<channel>,<seconds since it began>,<offset in deg or cm>
 number,<move>,<push_strength|wind_up|notice|pace|hands_early|hand_height|hands_apart|wall_distance>,<offset in %, s or cm>
 ```
 
-For the first two, phase 0 is that side's foot landing, 0.5 the other foot's. Between the speeds of the walk (1.1 m/s), the jog (1.8 m/s) and the sprint (5.8 m/s) the neighbouring sets blend. `src/motion_edits.rs` reads the file and lists the channels; The points of a move are 0.05 s apart, those of a get up 0.1 s of its recording at the usual pace. `src/move_edits.rs` does so for the moves, and says how to make another motion editable.
+For the first two, phase 0 is that side's foot landing, 0.5 the other foot's. Between the speeds of the walk (1.1 m/s), the jog (1.8 m/s) and the sprint (5.8 m/s) the neighbouring sets blend. `src/motion_edits.rs` reads the file and lists the channels; the points of a move are 0.05 s apart, those of a get up 0.1 s of its recording at the usual pace. `src/move_edits.rs` does so for the moves, and says how to make another motion editable.
 
 When the running code itself changes, saved offsets sit on top of the new motion. "Your edits" shows for each curve how far it is from the recording with and without the edit, in red when the motion would be closer without it, so an edit the code has caught up with is easy to find and clear.
 

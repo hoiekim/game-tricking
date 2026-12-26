@@ -4,13 +4,14 @@ This document details the biomechanical control model, physical conservation law
 
 ---
 
-## 1. Three-Component Motion Architecture
+## 1. Motion Architecture
 
-Character motion is strictly decomposed into three interacting components:
+Character motion combines a real-time 120 Hz articulated ragdoll with targeted visual and motion-capture layers:
 
-1. **Conscious (`LimbInput`)** — Raw player intent (`move_dir`, `head_turn`, `torso_pitch`, `torso_roll`, `arm_raise`, `arm_tuck`, `kick_left`, `kick_right`, `push_off`).
-2. **Subconscious (`src/subconscious.rs`)** — Procedural posture & coordination layer that computes target joint angles (`CoordinatedPoseTargets`), upright support height, and vestibular head-leveling.
+1. **Conscious (`LimbInput`)** — Raw player intent (`move_dir`, `head_turn`, `torso_pitch`, `torso_roll`, `arm_raise`, `arm_tuck`, `kick_left`, `kick_right`, `push_off`, `get_up`).
+2. **Subconscious (`src/subconscious.rs`)** — Procedural posture & coordination layer that computes target joint angles (`CoordinatedPoseTargets`), upright support height, and vestibular head-leveling, informed by a baked mocap jog cycle (`src/mocap_reference.rs`) and optional hand-edited offsets (`src/motion_edits.rs`, `src/move_edits.rs`).
 3. **Physics (`src/physics.rs`)** — Gravity, rigid-body inertia, impulse-joint motors, ground/wall contacts, and free-fall angular momentum conservation.
+4. **Rendered Locomotion & Retargeting (`src/posture.rs`, `src/foot_lock.rs`, `src/gait_profile.rs`, `src/character.rs`)** — Maps the 11 physics capsules onto the 21-bone glTF rig. During familiar grounded motion (standing, walking, running), `PostureAuthority`, 2-bone analytical foot-locking IK, and speed-blended gait profiles keep feet planted and posture natural; during tricks, jumps, vaults, impacts, and falls, authority drops to `0.0` so raw physics drives the skeleton. (Getting up from a fall plays kinematic mocap via `src/get_up.rs`.)
 
 ### Subconscious Dominance Hierarchy (`SubconsciousWeights`)
 
@@ -68,11 +69,20 @@ Rapier 0.22's `SphericalJoint` angular position motors evaluate `2 * asin(q_rel.
 
 To avoid the "chest being pulled by an invisible rope" feel:
 - **Hip-Driven Propulsion (`src/physics.rs`)**: Ground horizontal drive force is applied **84% to `Pelvis` / 16% to `Torso`** while moving (switching to 60% / 40% during hard braking so emergency stops lean back naturally), with a smooth `horiz_gain = 175 + 55 * run_blend` ramp.
-- **Speed-Matched Gait Cadence**: `cadence = (3.0 + telem.speed_horiz * 1.32).clamp(3.2, 11.2)` gives unhurried, grounded steps when starting to walk and ramps smoothly to ~3.5 steps/s at full `6.2 m/s` sprint.
+- **Speed-Matched Gait Cadence & Mocap Reference (`src/mocap_reference.rs`)**: At jogging speeds (up to `1.9 m/s`, fading out by `2.7 m/s`), the joint motors track an averaged 64-sample gait cycle baked offline from the 100STYLE neutral forward run (`assets/mocap/run_neutral_cycle.csv`, advanced by distance traveled). Above jog speeds it transitions smoothly into procedural stride math and gait-profile cadence (`stride_time` relative to leg length).
 - **Relaxed Walk vs. Athletic Sprint (`src/subconscious.rs`)**:
   - Walking holds an upright relaxed chest (`~5.7°` lean, zero sudden acceleration chest-yank), natural stance-leg hip adduction (`±0.03 * stride_sin`), and crisp contralateral arm/leg swing.
   - Sprinting opens organically into a ~13°–15° forward lean, `~100°+` swing-phase heel recovery fold (`c > 0`), and dynamic arm pumping.
 - **Deep-Knee Landing Quad Cushion**: A downward-only quad cushion activates when `avg_vy < 0.0` and `0.35 < rel_h < 0.76` (disabled during intentional grounded tuck and never triggered by forward obstacle raycast steps) so high-apex trick landings absorb athletically around `0.70–0.86 m` without knee collapse.
+
+### Rendered Locomotion, Posture Authority & Hand Edits
+
+Because the physics body is supported by pelvis/torso forces during steady running, four visual/control layers keep the visible stride grounded and human without altering free-fall or impact physics:
+
+- **Posture Authority (`src/posture.rs`)**: Tracks per-part subconscious authority (`torso`/`head`: `0.90`, `arms`/`legs`: `0.85`) during familiar grounded standing, walking, and running. It stiffens walk/jog joint motors once settled (`motor_gain`) and blends rendered bone orientations toward their pose targets in `character.rs`. The moment a trick, jump, vault, roll, collision, or fall begins—or another system lowers `familiar_motion_cap`—authority drops rapidly (`FALL_TIME = 0.06 s`) to `0.0` so raw physics shows through.
+- **Visual Foot Planting & 2-Bone IK (`src/foot_lock.rs`)**: Plans where each rendered foot lands on the floor or steps, keeps it planted for its speed-dependent stance share (duty factor from `gait_profile.rs`), swings it along a clearance arc in between, rolls the heel up late in stance, and solves the rendered thigh and shin with 2-bone analytical IK from the physics hip (with smooth runner's pelvis bob). Right before an obstacle impact (`45 ms`), the simulation adopts the visible running pose so collisions match what is drawn.
+- **Gait Profiles & Turn Banking (`src/gait_profile.rs`, `src/character.rs`, `src/physics.rs`)**: During settled running, `apply_gait_profile` shapes side-view trunk (three spine thirds), head, upper-arm, elbow, and swinging-foot angles by blending a baked 100STYLE jog profile (`assets/gait/jog.csv`) and a hand-authored sprint profile (`assets/gait/sprint.csv`) by dimensionless speed `v / sqrt(g * leg)`. In curves, the simulation tracks a conservative `turn_lean` while `visible_bank` and `travel_lead` lean the rendered legs, hips, and trunk together into the turn (`atan(v * turn_rate / g)`).
+- **Hand-Edited Motion Offsets (`src/motion_edits.rs`, `src/move_edits.rs`)**: `assets/motion/run_edits.csv` stores per-phase curve and timing offsets for walking/jogging/sprinting and per-time joint-aim/parameter offsets for one-shot moves (jumps, tricks, landings, bracing, walls, and get-ups), authored in `cargo motion-editor` ([MOTION_EDITOR.md](MOTION_EDITOR.md)). For physics-driven moves, edits shift joint motor aims rather than forcing external trajectories, so conservation of angular momentum and impacts remain intact.
 
 ---
 
