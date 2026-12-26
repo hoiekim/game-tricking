@@ -273,6 +273,23 @@ fn getting_up_is_smooth_from_any_way_of_lying() {
                 assert!(speed(PELVIS) < 2.5, "{} {nudge}: hips jump at {time:.2} s", d.name);
                 let low = now.lowest_skin();
                 assert!(low > -0.075, "{} {nudge}: {low:.3} m into the floor at {time:.2} s", d.name);
+                // Weight-bearing hands pushing off the floor during getting up must plant palms, not backs of hands.
+                if let Some(g) = up {
+                    if g.weight >= 1.0 && time >= g.gather_time() {
+                        for (right, elbow, wrist) in [(false, 7usize, 8usize), (true, 11, 12)] {
+                            if b[wrist].y < 0.10 && (b[elbow].y - b[wrist].y) > 0.10 {
+                                let palm_y = now.palm_normal(right).y;
+                                assert!(
+                                    palm_y < -0.5,
+                                    "{} {nudge} ({}): {} hand planted back-down at {time:.2} s (palm.y={palm_y:+.2})",
+                                    d.name,
+                                    g.describe(),
+                                    if right { "right" } else { "left" }
+                                );
+                            }
+                        }
+                    }
+                }
                 // Standing on one or both feet: whatever foot is flat on the floor stays there.
                 if up.is_some_and(|g| g.weight >= 1.0) && b[PELVIS].y > 0.6 {
                     let slide = FEET.map(|f| if a[f].y.max(b[f].y) < 0.09 { speed(f) } else { 0.0 });

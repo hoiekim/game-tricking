@@ -362,7 +362,13 @@ def patches():
             & (np.sign(V[:, 0]) == np.sign(ank[0]))
             & np.isin(dom, [B[s + "Shin"], B[s + "Thigh"]])
         )[0]
-        o[s + "Palm"] = np.where(dom == B[s + "Hand"])[0]
+        # Only palmar vertices belong in the floor contact patch (not the back of the hand).
+        h_idx = np.where(dom == B[s + "Hand"])[0]
+        sgn = 1.0 if s == "Left" else -1.0
+        palm_n = np.array([sgn * 0.9047, -0.1392, 0.4028])
+        palm_n /= np.linalg.norm(palm_n)
+        rel = V[h_idx] - ha
+        o[s + "Palm"] = h_idx[(rel @ palm_n) > 0.005]
         o[s + "Elbow"] = np.where(
             (np.abs(V[:, 1] - bp[B[s + "Forearm"]][1]) < 0.04)
             & (V[:, 2] > 0.02)
@@ -563,7 +569,13 @@ def fit(clip, t0, t1, iters=700):
                 x = q[a_:b_]
                 if k.endswith("Palm"):
                     h = x[..., 1]
-                    L = L + 60 * (torch.relu(h - 0.028) ** 2).sum()
+                    L = L + 60 * (torch.relu(h - 0.012) ** 2).sum()
+                    side = "Left" if k.startswith("Left") else "Right"
+                    sgn = 1.0 if side == "Left" else -1.0
+                    pn = torch.tensor([sgn * 0.9047, -0.1392, 0.4028], dtype=torch.float32)
+                    pn = pn / pn.norm()
+                    palm_y = (R[a_:b_, B[side + "Hand"]] @ pn)[..., 1]
+                    L = L + 200 * (torch.relu(palm_y + 0.85) ** 2).sum()
                 elif k.endswith(("Heel", "Toe")):
                     L = L + 14 * (x[..., 1] ** 2).sum()
                 else:

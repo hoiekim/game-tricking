@@ -248,6 +248,13 @@ impl BonePose {
         self.lowest(&self.joints(), &std::array::from_fn::<usize, N, _>(|i| i)).0
     }
 
+    /// Outward palm normal in world space for the left (`right == false`) or right hand.
+    pub fn palm_normal(&self, right: bool) -> Vec3 {
+        let (bone, sign) = if right { (12, -1.0) } else { (8, 1.0) };
+        let local = Vec3::new(sign * 0.9047, -0.1392, 0.4028).normalize();
+        self.rot[bone] * local
+    }
+
     /// Lifts whatever is below the floor: the trunk as a whole, a limb by bending it.
     pub(crate) fn keep_above(&mut self, floor: f32) {
         self.keep_each_above(floor, [floor; 4]);
@@ -758,5 +765,40 @@ impl ParkourWorld {
     pub(crate) fn get_up_done(&self, input: &LimbInput) -> bool {
         let wants_to_go = input.move_dir[0].hypot(input.move_dir[1]) > 0.2 || input.push_off;
         self.get_up.as_ref().is_none_or(|g| g.finished() || (g.stands() && wants_to_go))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn planted_hands_in_all_recordings_use_palms_not_backs() {
+        let lib = library();
+        let mut total_planted = 0usize;
+        for clip in &lib.clips {
+            for mirror in [false, true] {
+                for (fi, &raw) in clip.frames.iter().enumerate() {
+                    let pose = if mirror { raw.mirror() } else { raw };
+                    let j = pose.joints();
+                    for (right, elbow, wrist) in [(false, 7usize, 8usize), (true, 11, 12)] {
+                        let wy = j[wrist].y;
+                        let ey = j[elbow].y;
+                        // Weight-bearing push-off: wrist near the floor with elbow above it.
+                        if wy < 0.11 && (ey - wy) > 0.10 {
+                            total_planted += 1;
+                            let palm_y = pose.palm_normal(right).y;
+                            assert!(
+                                palm_y < -0.75,
+                                "{} (mirror={mirror}) frame {fi} {} hand planted with palm.y={palm_y:+.2} (expected palm down < -0.75)",
+                                clip.name,
+                                if right { "right" } else { "left" }
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(total_planted >= 400, "Expected substantial planted-hand frames across recordings, got {total_planted}");
     }
 }
