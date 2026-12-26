@@ -524,7 +524,7 @@ pub const SCENARIOS: &[Scenario] = &[
             _ => none(),
         },
         kind: Kind::Trick(Name::Sideflip),
-        view: view(180.0, 6.0, 3.0),
+        view: TRICK_SIDE,
         focus: (0.4, 1.7),
     },
     Scenario {

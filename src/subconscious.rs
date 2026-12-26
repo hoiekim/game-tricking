@@ -250,6 +250,21 @@ pub struct PoseContext {
     /// How settled the familiar motion is `[0, 1]` (`PostureAuthority::motor_share`): 0 in a
     /// run-up, 1 once standing, walking or jogging has gone on for a while.
     pub settled: f32,
+    /// Active trick-landing posture `[0, 1]` (grounded touchdown absorption after a trick):
+    /// bends spine forward and keeps eyes firmly looking down at the ground instead of head dangling.
+    pub trick_landing: f32,
+    /// Pre-touchdown airborne ground-spotting `[0, 1]`: pitches neck down toward the floor without
+    /// altering trunk tilt before touchdown.
+    pub trick_spot: f32,
+    /// Running side-flip asymmetric arm set: `(dir, phase)` where `dir` is +1 (over right shoulder)
+    /// or -1 (over left), `phase < 0` during quarter-turn block load, `phase > 0` during throw.
+    pub side_flip_set: (f32, f32),
+    /// Staged cartwheel pose phase: `0.0` = inactive, `0.01..0.45` = grounded lunge reaching lead
+    /// hand down (zero foot slide), `0.45..1.0` = inverted V-split handstand, `-1.0..-0.01` =
+    /// snap-down bringing legs together into two-foot punch/takeoff.
+    pub cartwheel_phase: f32,
+    /// Cartwheel wheeling side (`+1.0` = left hand first, `-1.0` = right hand first).
+    pub cartwheel_roll_sign: f32,
 }
 
 impl Default for PoseContext {
@@ -281,6 +296,11 @@ impl Default for PoseContext {
             reference: None,
             reference_weight: 0.0,
             settled: 0.0,
+            trick_landing: 0.0,
+            trick_spot: 0.0,
+            side_flip_set: (0.0, 0.0),
+            cartwheel_phase: 0.0,
+            cartwheel_roll_sign: 1.0,
         }
     }
 }
@@ -314,9 +334,10 @@ pub fn compute_coordinated_pose(
     let svault = ctx.speed_vault.clamp(0.0, 1.0);
     let proll = ctx.parkour_roll.clamp(0.0, 1.0);
     let gtuck = ctx.ground_tuck.clamp(0.0, 1.0);
+    let tland = ctx.trick_landing.clamp(0.0, 1.0);
     let wants_bend_down = input.torso_pitch > 0.35 && input.arm_raise < -0.25;
     let idle_w =
-        (1.0 - rb) * (1.0 - crouch) * (1.0 - jprep) * (1.0 - proll) * (1.0 - svault) * (1.0 - gtuck);
+        (1.0 - rb) * (1.0 - crouch) * (1.0 - jprep) * (1.0 - proll) * (1.0 - svault) * (1.0 - gtuck) * (1.0 - tland);
     let breath = ctx.breath_phase.sin() * idle_w;
     // Mocap reference drives plain grounded locomotion only: not landings, jumps, vaults, rolls,
     // tucks, braking or airborne phases, which keep their own procedural shaping.
@@ -330,6 +351,7 @@ pub fn compute_coordinated_pose(
             * (1.0 - proll)
             * (1.0 - gtuck)
             * (1.0 - brake)
+            * (1.0 - tland)
     } else {
         0.0
     };
@@ -353,14 +375,15 @@ pub fn compute_coordinated_pose(
     // "lean way more when sprinting"): about 6 degrees more at a slow jog, 7 at a jog, 10 at a
     // run and 14 at a sprint, split between pelvis tilt and spine.
     let run_lean = run_lean_extra(telem.speed_horiz) * ctx.settled.clamp(0.0, 1.0) * (1.0 - crouch) * (1.0 - gtuck);
-    let sub_spine_x = gait_lean_x - 0.075 * jog_lean - 0.45 * run_lean
+    let sub_spine_x = (gait_lean_x - 0.075 * jog_lean - 0.45 * run_lean
         - 0.24 * crouch
         - 0.22 * gtuck
         - 0.34 * jprep
         + 0.16 * jlaunch
         + 0.20 * brake
         - 0.96 * proll
-        + 0.016 * breath;
+        + 0.016 * breath)
+        .min(if tland > 0.02 { -0.34 * tland } else { f32::INFINITY });
     // Expressive shoulder/hip counter-rotation during walk (~8 deg swagger) & sprint (~14 deg athletic drive)
     let sub_spine_y = -stride_sin * (0.14 * walk_f + 0.11 * sprint_f)
         - 0.30 * proll
@@ -385,16 +408,34 @@ pub fn compute_coordinated_pose(
     };
 
     // Balling up in the air rounds the back over the knees. A tight ball is what speeds a flip up,
-    // so the tuck wins over a bend or arch that is still held.
+    // so the tuck wins over a bend or arch that is still held. When tucking while bending (and not
+    // turning the head to twist), curl even harder so the knees pull onto the chest and the head
+    // tucks down between the knees.
     let air_tuck = input.arm_tuck && !telem.feet_grounded && proll < 0.1 && svault < 0.1;
-    let sub_spine_x = if air_tuck { -0.34 } else { sub_spine_x };
-    let torso_pitch_demand = if proll > 0.1 || svault > 0.1 {
-        0.0
+    let twist_tuck = air_tuck && input.head_turn.abs() > 0.1;
+    let deep_bend_tuck = air_tuck && !twist_tuck && input.torso_pitch > 0.1;
+    let back_ball_tuck = air_tuck && !twist_tuck && input.torso_pitch < -0.1;
+    let side_ball_tuck =
+        air_tuck && !twist_tuck && !deep_bend_tuck && !back_ball_tuck && input.torso_roll.abs() > 0.2;
+    let sub_spine_x = if deep_bend_tuck {
+        -1.18
+    } else if side_ball_tuck {
+        -0.92
+    } else if back_ball_tuck {
+        -0.76
     } else if air_tuck {
-        input.torso_pitch.abs() * 0.15
+        -0.34
     } else {
-        input.torso_pitch.abs()
+        sub_spine_x
     };
+    let torso_pitch_demand =
+        if proll > 0.1 || svault > 0.1 || deep_bend_tuck || side_ball_tuck || back_ball_tuck {
+            0.0
+        } else if air_tuck {
+            input.torso_pitch.abs() * 0.15
+        } else {
+            input.torso_pitch.abs()
+        };
     let torso_roll_demand = input.torso_roll.abs();
     let torso_yaw_demand = input.head_turn.abs() * if telem.feet_grounded { 0.65 } else { 0.40 };
 
@@ -414,16 +455,37 @@ pub fn compute_coordinated_pose(
     // -------------------------------------------------------------------------
     // 2. NECK / HEAD (Highest subconscious dominance: vestibular head-up reflex!)
     // -------------------------------------------------------------------------
+    let tgaze = tland.max(ctx.trick_spot.clamp(0.0, 1.0));
     let sub_neck_x = if proll > 0.15 {
         // Tuck chin safely toward chest during Parkour Safety Roll!
         clamp_limit(-0.56 * proll, limits.neck_x)
+    } else if deep_bend_tuck {
+        // Bury chin deeply between the raised knees during hard forward bend-tuck
+        clamp_limit(-0.64, limits.neck_x)
+    } else if side_ball_tuck || back_ball_tuck {
+        // Keep chin tucked compactly into the ball during side/back-flip tucks
+        clamp_limit(-0.40, limits.neck_x)
+    } else if tgaze > 0.02 {
+        // Spotting & landing a trick: eyes firmly on the ground, never dangling or looking at the sky!
+        let level = clamp_limit(-ctx.torso_pitch_local * weights.head, limits.neck_x);
+        clamp_limit(level * (1.0 - tgaze) + (-0.56) * tgaze, limits.neck_x)
     } else {
         clamp_limit(-ctx.torso_pitch_local * weights.head, limits.neck_x)
     };
-    let sub_neck_z = clamp_limit(-ctx.torso_roll_local * weights.head, limits.neck_z);
-    // Look smoothly into turns + gentle idle head poise
+    let sub_neck_z = if (air_tuck && !twist_tuck) || tland > 0.05 {
+        clamp_limit(-ctx.torso_roll_local * weights.head * (1.0 - tland), limits.neck_z)
+    } else {
+        clamp_limit(-ctx.torso_roll_local * weights.head, limits.neck_z)
+    };
+    // Look smoothly into turns + gentle idle head poise + look over leading shoulder during side-flip block
+    let (sf_dir, sf_phase) = ctx.side_flip_set;
+    let sf_look = if sf_dir != 0.0 && sf_phase < 0.0 {
+        -sf_dir * 0.45 * (-sf_phase).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let sub_neck_y = clamp_limit(
-        (ctx.turn_lean * 0.9).clamp(-0.30, 0.30) - 0.04 * idle_w + 0.18 * proll,
+        (ctx.turn_lean * 0.9).clamp(-0.30, 0.30) - 0.04 * idle_w + 0.18 * proll + sf_look,
         limits.neck_y,
     );
 
@@ -432,10 +494,13 @@ pub fn compute_coordinated_pose(
 
     // External vestibular head-stabilization only acts while physically supported by ground/hands;
     // in free fall the head stabilizes solely via internal neck muscles (zero external torque!).
+    // During trick landings, suppress upward vestibular righting so gaze stays locked on the ground.
     let head_vestibular_strength = if proll > 0.15 {
         0.08
     } else if !telem.feet_grounded && !telem.hands_grounded {
         0.0
+    } else if tland > 0.05 {
+        weights.head * (1.0 - 0.90 * tland)
     } else if wants_bend_down {
         weights.head * 0.35
     } else {
@@ -522,6 +587,33 @@ pub fn compute_coordinated_pose(
         sub_r_el_x = sub_r_el_x * (1.0 - jlaunch) + 0.34 * jlaunch;
     }
 
+    // Real Side Flip asymmetric arm set (quarter-turn block -> punch & throw):
+    // During Gather (sf_phase < 0): leading arm reaches out-up toward travel direction, trailing arm loads low.
+    // During Extend (sf_phase > 0): leading arm throws down/in toward leading hip/shin, trailing arm whips high up & over!
+    if sf_dir != 0.0 && sf_phase.abs() > 0.02 {
+        let w = sf_phase.abs().clamp(0.0, 1.0);
+        let (lead_x, lead_z, lead_el, trail_x, trail_z, trail_el) = if sf_phase < 0.0 {
+            (0.72, 1.12, 0.45, -0.45, 0.36, 0.65)
+        } else {
+            (0.22, 0.28, 1.10, 1.32, 1.12, 0.46)
+        };
+        let (tx_l, tz_l, te_l, tx_r, tz_r, te_r) = if sf_dir > 0.0 {
+            // Flipping over RIGHT shoulder: right arm leads, left arm trails
+            (trail_x, -trail_z, trail_el, lead_x, lead_z, lead_el)
+        } else {
+            // Flipping over LEFT shoulder: left arm leads, right arm trails
+            (lead_x, -lead_z, lead_el, trail_x, trail_z, trail_el)
+        };
+        sub_l_sh_x = sub_l_sh_x * (1.0 - w) + tx_l * w;
+        sub_r_sh_x = sub_r_sh_x * (1.0 - w) + tx_r * w;
+        sub_l_sh_y *= 1.0 - w;
+        sub_r_sh_y *= 1.0 - w;
+        sub_l_sh_z = sub_l_sh_z * (1.0 - w) + tz_l * w;
+        sub_r_sh_z = sub_r_sh_z * (1.0 - w) + tz_r * w;
+        sub_l_el_x = sub_l_el_x * (1.0 - w) + te_l * w;
+        sub_r_el_x = sub_r_el_x * (1.0 - w) + te_r * w;
+    }
+
     // Parkour Safety Shoulder Roll: protective tucked arms cleanly clear of chest (zero self-collision!)
     if proll > 0.02 {
         sub_l_sh_x = sub_l_sh_x * (1.0 - proll) + 0.72 * proll;
@@ -580,10 +672,14 @@ pub fn compute_coordinated_pose(
         input.arm_raise.abs()
     };
 
-    // Detect cartwheel hand-plant posture (bending/rolling with hands reaching for floor, or bearing weight on hands)
+    // Detect cartwheel hand-plant posture (lunge reach, inverted handstand, or snap-down rebound)
+    let cart_ph = ctx.cartwheel_phase;
+    let cart_snap = if cart_ph < -0.02 { (-cart_ph).clamp(0.0, 1.0) } else { 0.0 };
     let in_cartwheel_plant = proll < 0.15
         && svault < 0.15
-        && ((input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35))
+        && cart_snap < 0.05
+        && ((cart_ph > 0.02)
+            || (input.arm_raise < -0.25 && (input.torso_pitch > 0.35 || input.torso_roll.abs() > 0.35))
             || (telem.hands_grounded && telem.torso_up_dot < 0.45 && !input.arm_tuck));
 
     let (
@@ -596,17 +692,37 @@ pub fn compute_coordinated_pose(
         con_r_sh_z,
         con_r_el_x,
     ) = if input.arm_tuck {
-        // Tight upper-chest wrap: hands snug across chest and cleanly clear of raised tucked knees & thighs
+        // Keep elbows tucked cleanly along the sides of the torso (small shoulder pitch, outward
+        // lateral abduction) rather than poking out in front of the body.
         // Turning the head crosses the arms, one over the other. That tilts the body, and the tilt is
-        // what lets a flip twist. Without it the arms stay even, so a flip stays a flip.
+        // what lets a flip twist. Without it the arms stay even, hugging outside the knees/shins.
         if input.head_turn.abs() > 0.1 || telem.feet_grounded {
-            (0.58, -0.76, -0.22, 2.08, 0.26, 0.88, 0.16, 2.14)
+            (0.20, -0.62, -0.34, 2.14, 0.04, 0.72, 0.30, 2.18)
+        } else if deep_bend_tuck {
+            // Hard bend-tuck: elbows on the sides of the body, forearms outside the thighs hugging the shins
+            (0.06, 0.06, -0.46, 2.04, 0.06, -0.06, 0.46, 2.04)
         } else {
-            (0.66, -0.42, -0.26, 2.02, 0.66, 0.42, 0.26, 2.02)
+            // General somersault tuck (backflip/sideflip): elbows on the sides, forearms hugging outside knees/shins
+            (0.08, 0.04, -0.42, 2.06, 0.08, -0.04, 0.42, 2.06)
+        }
+    } else if cart_snap > 0.05 {
+        // Snap-down onto both feet: flex elbows off the floor cleanly, then drive arms up on the two-foot punch!
+        if telem.feet_grounded {
+            (2.10, 0.0, -0.24, 0.25, 2.10, 0.0, 0.24, 0.25)
+        } else {
+            (1.80, 0.0, -0.28, 0.95, 1.80, 0.0, 0.28, 0.95)
         }
     } else if in_cartwheel_plant {
-        // Overhead straight-arm hand-plant: positive Z on left / negative Z on right splays arms OUTWARD past ears!
-        (2.74, 0.0, 0.22, 0.08, 2.74, 0.0, -0.22, 0.08)
+        // Sequential straight-arm hand-plant: lead hand reaches down slightly ahead of trailing hand
+        // during the lunge entry, then both lock straight overhead over the concrete in handstand.
+        let invert_w = ((cart_ph - 0.15) / 0.35).clamp(0.0, 1.0);
+        let lead_x = 2.66 + 0.08 * invert_w;
+        let trail_x = 2.34 + 0.40 * invert_w;
+        if ctx.cartwheel_roll_sign >= 0.0 {
+            (lead_x, 0.0, 0.22, 0.08, trail_x, 0.0, -0.22, 0.10)
+        } else {
+            (trail_x, 0.0, 0.22, 0.10, lead_x, 0.0, -0.22, 0.08)
+        }
     } else if input.arm_raise > 0.1 {
         let lift = input.arm_raise * 2.48;
         // Continuous outward splay at every angle from hanging (cos>0) through overhead (cos<0): ZERO head collision!
@@ -618,7 +734,7 @@ pub fn compute_coordinated_pose(
         (sub_l_sh_x, sub_l_sh_y, sub_l_sh_z, sub_l_el_x, sub_r_sh_x, sub_r_sh_y, sub_r_sh_z, sub_r_el_x)
     };
 
-    let effective_arm_demand = if in_cartwheel_plant { 1.0 } else { arm_demand };
+    let effective_arm_demand = if in_cartwheel_plant || cart_snap > 0.05 { 1.0 } else { arm_demand };
     let l_sh_x = clamp_limit(
         SubconsciousWeights::blend_angle(weights.arms, sub_l_sh_x, con_l_sh_x, effective_arm_demand, 0.98),
         limits.l_shoulder_x,
@@ -769,14 +885,14 @@ pub fn compute_coordinated_pose(
 
     let l_leg_demand = if proll > 0.15 || svault > 0.15 {
         0.0
-    } else if input.kick_left || input.arm_tuck || in_cartwheel_plant {
+    } else if input.kick_left || input.arm_tuck || in_cartwheel_plant || cart_snap > 0.05 {
         1.0
     } else {
         0.0
     };
     let r_leg_demand = if proll > 0.15 || svault > 0.15 {
         0.0
-    } else if input.kick_right || input.arm_tuck || in_cartwheel_plant {
+    } else if input.kick_right || input.arm_tuck || in_cartwheel_plant || cart_snap > 0.05 {
         1.0
     } else {
         0.0
@@ -791,46 +907,119 @@ pub fn compute_coordinated_pose(
         (hip_x, hip_z, knee_x)
     };
 
-    // Crossed arms need some room above the knees.
-    let air_tuck_hip = if input.head_turn.abs() > 0.1 { 1.42 } else { 1.72 };
-    let (con_l_hip_x, con_l_hip_z, con_l_knee_x) = if in_cartwheel_plant {
-        // Wide symmetric athletic gymnastic cartwheel V-split (~88 deg straddle!) with zero asymmetric reaction torque
-        let whip = if input.kick_left { 0.24 } else { 0.08 };
-        (whip, -0.77, -0.08)
+    // Crossed arms need some room above the knees. When tucking while bending (no head turn),
+    // pull knees all the way up to the chest with a shoulder-width cowboy-tuck opening so the
+    // head can tuck down between the knees cleanly without self-collision.
+    // Note: above 90 deg hip flexion (cos(hip_x) < 0), hip_z flips inward/outward, so outward
+    // knee spread uses hip_y (+Y on left -> -X outward, -Y on right -> +X outward)!
+    let (air_tuck_hip, air_tuck_hip_y, air_tuck_hip_z, air_tuck_knee) = if input.head_turn.abs() > 0.1 {
+        (1.42, 0.06, -0.04, -2.25)
+    } else if deep_bend_tuck {
+        (2.08, 0.34, 0.0, -2.39)
+    } else if side_ball_tuck {
+        (2.00, 0.24, 0.0, -2.35)
+    } else if back_ball_tuck {
+        (1.88, 0.22, 0.0, -2.34)
+    } else {
+        (1.66, 0.0, -0.05, -2.28)
+    };
+
+    // Cartwheel leg staging: while upright on the feet (cart_ph < 0.40), plant the lead leg in a
+    // grounded lunge instead of splaying sideways (eliminating foot sliding!), then open into a
+    // wide gymnastic V-split (~88 deg) once hands bear weight / torso inverts!
+    let cart_v = if in_cartwheel_plant {
+        if telem.hands_grounded || telem.torso_up_dot < 0.25 {
+            1.0
+        } else {
+            ((cart_ph - 0.22) / 0.30).clamp(0.0, 1.0)
+        }
+    } else {
+        0.0
+    };
+    let (con_l_hip_x, con_l_hip_y, con_l_hip_z, con_l_knee_x) = if cart_snap > 0.05 && !input.arm_tuck {
+        // Reach down with both legs together during snap-down so both soles plant
+        // flush on concrete together, then coil cleanly into the two-foot punch!
+        let (hx, kx) = if telem.feet_grounded { (0.28, -0.40) } else { (0.14, -0.18) };
+        (hx, 0.0, -0.09, kx)
+    } else if in_cartwheel_plant {
+        // Running cartwheel enters through a sagittal hurdle-lunge before turning sideways;
+        // standing roll/bend plant stays in the coronal plane so planted soles never scissor-slide.
+        let lead_left = ctx.cartwheel_roll_sign >= 0.0;
+        let running_entry = telem.speed_horiz > 1.4;
+        let (lunge_hx, lunge_hz, lunge_kx) = if running_entry {
+            if lead_left { (0.46, -0.16, -0.44) } else { (-0.22, -0.22, -0.14) }
+        } else if lead_left {
+            (0.10, -0.22, -0.20)
+        } else {
+            (0.04, -0.34, -0.12)
+        };
+        let whip = if input.kick_left { 0.22 } else { 0.06 };
+        (
+            lunge_hx * (1.0 - cart_v) + whip * cart_v,
+            0.0,
+            lunge_hz * (1.0 - cart_v) + (-0.79) * cart_v,
+            lunge_kx * (1.0 - cart_v) + (-0.08) * cart_v,
+        )
     } else if input.kick_left {
-        (1.66, -0.26, -0.18)
+        (1.66, 0.0, -0.26, -0.18)
     } else if input.arm_tuck {
         if telem.feet_grounded {
-            ground_tuck_leg(l_leg_phase, -0.10)
+            let (hx, hz, kx) = ground_tuck_leg(l_leg_phase, -0.10);
+            (hx, 0.0, hz, kx)
         } else {
             // Honest tight airborne tuck — NEVER untucks when turning head (Q/E)!
-            (air_tuck_hip, -0.08, -2.25)
+            (air_tuck_hip, air_tuck_hip_y, air_tuck_hip_z, air_tuck_knee)
         }
     } else {
-        (sub_l_hip_x, sub_l_hip_z, sub_l_knee_x)
+        (sub_l_hip_x, 0.0, sub_l_hip_z, sub_l_knee_x)
     };
 
-    let (con_r_hip_x, con_r_hip_z, con_r_knee_x) = if in_cartwheel_plant {
-        let whip = if input.kick_right { -0.18 } else { 0.08 };
-        (whip, 0.77, -0.08)
+    let (con_r_hip_x, con_r_hip_y, con_r_hip_z, con_r_knee_x) = if cart_snap > 0.05 && !input.arm_tuck {
+        let (hx, kx) = if telem.feet_grounded { (0.28, -0.40) } else { (0.14, -0.18) };
+        (hx, 0.0, 0.09, kx)
+    } else if in_cartwheel_plant {
+        let lead_right = ctx.cartwheel_roll_sign < 0.0;
+        let running_entry = telem.speed_horiz > 1.4;
+        let (lunge_hx, lunge_hz, lunge_kx) = if running_entry {
+            if lead_right { (0.46, 0.16, -0.44) } else { (-0.22, 0.22, -0.14) }
+        } else if lead_right {
+            (0.10, 0.22, -0.20)
+        } else {
+            (0.04, 0.34, -0.12)
+        };
+        let whip = if input.kick_right { -0.16 } else { 0.06 };
+        (
+            lunge_hx * (1.0 - cart_v) + whip * cart_v,
+            0.0,
+            lunge_hz * (1.0 - cart_v) + 0.79 * cart_v,
+            lunge_kx * (1.0 - cart_v) + (-0.08) * cart_v,
+        )
     } else if input.kick_right {
-        (1.66, 0.26, -0.18)
+        (1.66, 0.0, 0.26, -0.18)
     } else if input.arm_tuck {
         if telem.feet_grounded {
-            ground_tuck_leg(r_leg_phase, 0.10)
+            let (hx, hz, kx) = ground_tuck_leg(r_leg_phase, 0.10);
+            (hx, 0.0, hz, kx)
         } else {
             // Honest tight airborne tuck — NEVER untucks when turning head (Q/E)!
-            (air_tuck_hip, 0.08, -2.25)
+            (air_tuck_hip, -air_tuck_hip_y, -air_tuck_hip_z, air_tuck_knee)
         }
     } else {
-        (sub_r_hip_x, sub_r_hip_z, sub_r_knee_x)
+        (sub_r_hip_x, 0.0, sub_r_hip_z, sub_r_knee_x)
     };
 
-    // Hip twist (about the thigh) only comes from the mocap reference during plain locomotion.
+    // Hip twist (about the thigh) comes from the mocap reference during plain locomotion,
+    // and spreads raised knees cleanly outward during deep airborne tucks.
     let plain_gait =
         (1.0 - crouch) * (1.0 - jprep) * (1.0 - svault) * (1.0 - proll) * (1.0 - gtuck);
-    let l_hip_y = clamp_limit(sub_l_hip_y * plain_gait * (1.0 - l_leg_demand), limits.l_hip_y);
-    let r_hip_y = clamp_limit(sub_r_hip_y * plain_gait * (1.0 - r_leg_demand), limits.r_hip_y);
+    let l_hip_y = clamp_limit(
+        SubconsciousWeights::blend_angle(weights.legs, sub_l_hip_y * plain_gait, con_l_hip_y, l_leg_demand, 0.96),
+        limits.l_hip_y,
+    );
+    let r_hip_y = clamp_limit(
+        SubconsciousWeights::blend_angle(weights.legs, sub_r_hip_y * plain_gait, con_r_hip_y, r_leg_demand, 0.96),
+        limits.r_hip_y,
+    );
     let l_hip_x = clamp_limit(
         SubconsciousWeights::blend_angle(weights.legs, sub_l_hip_x, con_l_hip_x, l_leg_demand, 0.96),
         limits.l_hip_x,

@@ -395,7 +395,7 @@ impl TrickDetector {
                 self.peak_height = self.peak_height.max(telem.pelvis_pos[1]);
                 self.min_torso_up_dot = self.min_torso_up_dot.min(telem.torso_up_dot);
 
-                if upright_grounded {
+                if upright_grounded && !telem.in_cartwheel_rebound {
                     self.grounded_settle_time += sim_dt;
                     // Instant crisp touchdown snap-back so sneakers hit concrete at explosive 1.0x speed!
                     if self.grounded_settle_time >= 0.015 {

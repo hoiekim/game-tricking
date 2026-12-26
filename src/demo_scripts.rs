@@ -20,7 +20,7 @@ impl DemoSequence {
         match self {
             DemoSequence::RunOnly => 1.5,
             DemoSequence::Corkscrew => 2.1,
-            DemoSequence::CartFull => 2.4,
+            DemoSequence::CartFull => 2.7,
         }
     }
 
@@ -72,15 +72,15 @@ impl DemoSequence {
                 }
             }
             DemoSequence::CartFull => {
-                // Phase 1 (0.00..0.40s): Sprint forward to build horizontal speed
-                if t < 0.398 {
+                // Phase 1 (0.00..0.38s): Sprint forward to build horizontal speed
+                if t < 0.380 {
                     LimbInput {
                         move_dir: [0.0, 1.0],
                         ..Default::default()
                     }
                 }
-                // Phase 2 (0.40..0.77s): Brisk straight-arm weight-bearing cartwheel through handstand -> Hand-Plant Slow-Mo!
-                else if t < 0.772 {
+                // Phase 2 (0.38..0.72s): Grounded lunge (no foot slide!) -> straight-arm cartwheel handstand
+                else if t < 0.720 {
                     LimbInput {
                         move_dir: [0.0, 0.9],
                         torso_pitch: 0.65,
@@ -89,13 +89,12 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 3 (0.77..0.94s): Legs whip over past vertical & hands push off floor -> rising Full launch!
-                else if t < 0.941 {
+                // Phase 3 (0.72..1.01s): Small hand push -> snap-down onto BOTH feet -> explosive two-foot Full launch!
+                else if t < 1.010 {
                     LimbInput {
-                        move_dir: [0.0, 0.6],
-                        torso_pitch: 0.20,
-                        torso_roll: -1.0,
-                        arm_raise: -0.5,
+                        move_dir: [0.0, 0.5],
+                        torso_pitch: 0.15,
+                        torso_roll: -0.6,
                         kick_left: true,
                         kick_right: true,
                         head_turn: -0.90,
@@ -103,22 +102,19 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 4 (0.94..1.42s): Airborne slow-mo! Tight chest-wrap + pinched straight legs + 360+ Full twist
-                else if t < 1.421 {
+                // Phase 4 (1.00..1.46s): Airborne slow-mo! Tight chest-wrap + pinched legs + 360+ Full twist
+                else if t < 1.460 {
                     LimbInput {
                         head_turn: -1.0,
                         arm_tuck: true,
                         torso_pitch: -0.15,
-                        torso_roll: -0.25,
+                        torso_roll: -0.20,
                         ..Default::default()
                     }
                 }
-                // Phase 5 (1.42..2.20s): Open early, spot concrete tiles, absorb impact & stick upright landing!
+                // Phase 5 (1.46..2.40s): Open early, spot concrete tiles, absorb impact & stick upright landing!
                 else {
-                    LimbInput {
-                        move_dir: [0.0, 0.15],
-                        ..Default::default()
-                    }
+                    LimbInput::default()
                 }
             }
         }
@@ -274,7 +270,7 @@ pub const INVERSION_CASES: [InversionCase; 12] = [
     InversionCase {
         name: "cart_full",
         seconds: 2.4,
-        inversions: 1,
+        inversions: 2,
         thrown: None,
         script: |t| DemoSequence::CartFull.sample_input(t),
     },

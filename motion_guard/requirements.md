@@ -161,10 +161,10 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 ## Tricks
 
 ### cart-full: Cart-Full
-- **Wanted:** A cartwheel over straight arms, a push off the hands, a full twist in the air with arms wrapped and legs together, and a landing on the feet.
-- **Look for:** A cartwheel that floats without weight on the hands, legs or knees that snap to another pose, a twist that starts or stops in mid-air without a cause, being stood up after a crooked landing.
+- **Wanted:** A cartwheel over straight arms (no foot slide on entry) with a light push off the hands snapping onto both feet, an explosive two-foot jump into a full twist with arms wrapped and legs together, and a landing on the feet looking down with forward spine bend.
+- **Look for:** Feet sliding on entry, a big rocket jump straight off the hands instead of off both feet, legs or knees that snap to another pose, a twist that starts or stops in mid-air without a cause, a dangling head on landing, being stood up after a crooked landing.
 - **Limits:** `recognised = 1`, `fell = 0`, `flip >= 210`, `twist >= 165`, `braced_going_up = 0`, `peak 1.6..2.6`, `righted_from <= 35`, `into_floor <= 10`
-- **Asked:** Dec 24, 2026. Named for the guard.
+- **Asked:** Dec 24, 2026; updated Dec 25, 2026 (light hand push, explosive jump off both feet).
 
 ### corkscrew: Corkscrew
 - **Wanted:** Off one leg with a swinging kick, over backward while twisting once round, arms wrapped, and down on the feet.
@@ -279,7 +279,7 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Asked:** Dec 24, 2026.
 
 ### camera-inverted-cart-full: Inverted camera in a Cart-Full
-- **Wanted:** The same through the handstand and the twist: over once, one way round, and upright again.
+- **Wanted:** Through the cartwheel handstand, the upright two-foot punch, and the airborne full twist: over twice, one way round, and upright again for the landing.
 - **Look for:** The same as in the back flip.
-- **Limits:** `camera_reversals = 0`, `camera_rolled 355..365`, `camera_rate <= 470`
-- **Asked:** Dec 24, 2026, as for the back flip.
+- **Limits:** `camera_reversals = 0`, `camera_rolled 715..725`, `camera_rate <= 470`
+- **Asked:** Dec 24, 2026; updated Dec 25, 2026 (two-foot Cart-Full goes inverted twice: cartwheel + full twist).

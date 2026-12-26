@@ -40,7 +40,7 @@ const ONE_LEG_SHARE: f32 = 0.72;
 /// Same with the other leg swinging up at the same time, as in a running or kicking takeoff.
 const SWING_LEG_SHARE: f32 = 0.94;
 /// Farthest the push line can pass from the center of mass (m): the ankle to the ball of the foot.
-const MAX_LEVER: f32 = 0.14;
+const MAX_LEVER: f32 = 0.138;
 /// The same with a leg swinging up, which brings momentum of its own.
 const KICK_LEVER: f32 = 0.165;
 /// Same for turning about the vertical, from the friction couple between two planted feet (m).
@@ -63,7 +63,7 @@ const KICK_ANGLE: f32 = 1.45;
 const TWIST_TILT: f32 = 0.42;
 const TILT_RATE: f32 = 1.3;
 /// Rotational inertia of the stretched-out body about a flip axis (kg m^2).
-const OPEN_INERTIA: f32 = 11.0;
+const OPEN_INERTIA: f32 = 10.6;
 /// How long a bend or kick has to be held before it counts as finished at the press (s).
 const THROW_FRESH: f32 = 0.16;
 /// How far from the feet's middle the center of mass can be and still sit over the soles (m).
@@ -127,6 +127,10 @@ pub struct PushOff {
     vaulting: bool,
     /// The body has seen the floor coming and opens out of a tuck to meet it with the feet.
     opening: bool,
+    /// Running side-flip roll direction (+1 = over right shoulder, -1 = over left, 0 = none).
+    pub(crate) side_flip_dir: f32,
+    /// Target 90-degree quarter-turned facing yaw for the running side-flip punch/block.
+    pub(crate) side_flip_yaw: Option<f32>,
 }
 
 /// What the feet stand on right now.
@@ -194,6 +198,28 @@ impl PushOff {
     pub fn kick_windup(&self) -> [bool; 2] {
         let waiting = self.phase == PushPhase::Gather;
         [waiting && self.throw.kick_left, waiting && self.throw.kick_right]
+    }
+
+    /// True while a running side-flip's 90-degree quarter-turn block & asymmetric set are active.
+    pub fn is_side_flip(&self) -> bool {
+        self.side_flip_dir != 0.0 && (self.is_pushing() || self.throw_left > 0.0)
+    }
+
+    /// Asymmetric side-flip arm set: `(dir, phase)` where `dir` is `+1` (over right shoulder) or
+    /// `-1` (over left), `phase < 0` during the quarter-turn block load, and `phase > 0` during
+    /// the explosive leading-arm-down / trailing-arm-up-and-over throw.
+    pub fn side_flip_set(&self) -> (f32, f32) {
+        if self.side_flip_dir == 0.0 {
+            return (0.0, 0.0);
+        }
+        match self.phase {
+            PushPhase::Gather => (self.side_flip_dir, -self.coil()),
+            PushPhase::Extend => (self.side_flip_dir, 1.0),
+            PushPhase::Idle if self.throw_left > 0.0 => {
+                (self.side_flip_dir, (self.throw_left / 0.18).clamp(0.0, 1.0))
+            }
+            _ => (0.0, 0.0),
+        }
     }
 
     /// Which jump the keys pressed with this push make.
@@ -371,6 +397,8 @@ impl ParkourWorld {
                 self.push.vaulting = false;
                 self.push.unsupported = 0.0;
                 self.push.throw = Throw::default();
+                self.push.side_flip_dir = 0.0;
+                self.push.side_flip_yaw = None;
                 // A leg swung or arms raised a moment ago swing back with the coil and go again.
                 if self.momentum.kick_energy > 0.28 && !input.kick_left && !input.kick_right {
                     self.push.throw.kick_right = self.momentum.kick_swing > 0.0;
@@ -395,6 +423,49 @@ impl ParkourWorld {
                 if !self.push.vaulting {
                     self.push.collect_throw(input);
                 }
+                // Real running side flip: quarter-turn 90 deg perpendicular to run-up direction
+                // during the block so the leading shoulder faces the direction of travel and the
+                // chest opens sideways. Standing lateral roll stays unchanged.
+                if self.push.side_flip_dir == 0.0
+                    && !self.push.vaulting
+                    && self.push.throw.roll.abs() > self.push.throw.pitch.abs().max(0.2)
+                    && !self.push.throw.kick_left
+                    && !self.push.throw.kick_right
+                    && telem.speed_horiz > 1.35
+                {
+                    let dir = self.push.throw.roll.signum();
+                    let travel_yaw = (-telem.pelvis_vel[0]).atan2(-telem.pelvis_vel[2]);
+                    let mut target = travel_yaw + std::f32::consts::FRAC_PI_2 * dir;
+                    while target > std::f32::consts::PI {
+                        target -= std::f32::consts::TAU;
+                    }
+                    while target < -std::f32::consts::PI {
+                        target += std::f32::consts::TAU;
+                    }
+                    self.push.side_flip_dir = dir;
+                    self.push.side_flip_yaw = Some(target);
+                    self.push.depth = self.push.depth.max(0.84);
+                    self.push.gather_time = self.push.gather_time.max(0.19);
+                }
+                let mut block_yaw_ready = true;
+                if let Some(target_yaw) = self.push.side_flip_yaw {
+                    let mut delta = target_yaw - self.facing_yaw;
+                    while delta > std::f32::consts::PI {
+                        delta -= std::f32::consts::TAU;
+                    }
+                    while delta < -std::f32::consts::PI {
+                        delta += std::f32::consts::TAU;
+                    }
+                    let step = delta.clamp(-12.0 * dt, 12.0 * dt);
+                    self.facing_yaw += step;
+                    while self.facing_yaw > std::f32::consts::PI {
+                        self.facing_yaw -= std::f32::consts::TAU;
+                    }
+                    while self.facing_yaw < -std::f32::consts::PI {
+                        self.facing_yaw += std::f32::consts::TAU;
+                    }
+                    block_yaw_ready = delta.abs() < 0.35;
+                }
                 // A runner's feet are off the ground between steps. That is still a run-up; a drop
                 // with no floor in reach isn't.
                 let floor_in_reach = support.clearance.iter().any(|c| *c < 0.35);
@@ -404,6 +475,8 @@ impl ParkourWorld {
                     // The ground went away (a ledge, a knockdown): there is no jump to finish.
                     self.push.phase = PushPhase::Idle;
                     self.push.time = 0.0;
+                    self.push.side_flip_dir = 0.0;
+                    self.push.side_flip_yaw = None;
                     return;
                 }
                 // A leg to be kicked needs its backswing before it goes.
@@ -415,6 +488,7 @@ impl ParkourWorld {
                 };
                 let gather_time = (gather_time + self.wind_up_change()).max(if self.push.vaulting { 0.03 } else { 0.08 });
                 if self.push.time >= gather_time
+                    && (block_yaw_ready || self.push.time >= gather_time + 0.06)
                     && support.count() > 0
                     && telem.pelvis_vel[1] > -0.6
                     && (!self.push.vaulting || self.last_foot_stands(&support) || self.push.time > gather_time + 0.12)
@@ -481,12 +555,25 @@ impl ParkourWorld {
         }
         let dir = (Vector::y() + tilt).normalize();
 
-        self.push.target_vel = [
-            com_vel.x + dir.x * speed,
-            // Running up a slope, the body already rises. The push adds to that.
-            dir.y * speed + com_vel.y.max(0.0) * 0.5,
-            com_vel.z + dir.z * speed,
-        ];
+        self.push.target_vel = if self.push.side_flip_dir != 0.0 {
+            // Sideflip punch/block: plant legs against forward momentum to redirect part of the
+            // horizontal run-up speed into vertical height, lifting cleanly over the leading shoulder.
+            let h_speed = com_vel.x.hypot(com_vel.z);
+            let block_pop = (h_speed * 0.24).min(1.15);
+            let horiz_keep = 0.78;
+            [
+                com_vel.x * horiz_keep + dir.x * speed * 0.45,
+                (dir.y * speed + block_pop + com_vel.y.max(0.0) * 0.4).min(6.45),
+                com_vel.z * horiz_keep + dir.z * speed * 0.45,
+            ]
+        } else {
+            [
+                com_vel.x + dir.x * speed,
+                // Running up a slope, the body already rises. The push adds to that.
+                dir.y * speed + com_vel.y.max(0.0) * 0.5,
+                com_vel.z + dir.z * speed,
+            ]
+        };
         if self.push.vaulting {
             self.push.target_vel = self.vault_take_off(speed).into();
         }
@@ -597,6 +684,14 @@ impl ParkourWorld {
         if t.is_butterfly() {
             let [over, round, side] = BUTTERFLY_LEVERS;
             return right * (pitch * over) + Vector::y() * (turn * round) - fwd * (turn * side);
+        }
+        // Forward bend-tucks ball up far tighter (~25% lower inertia) than open flips, so a real frontflip
+        // sets high with moderated forward takeoff torque and finishes rotation cleanly inside the deep tuck.
+        if t.pitch > 0.0 && !t.kick_left && !t.kick_right && t.roll.abs() <= t.pitch.abs() {
+            pitch *= 0.75;
+        }
+        if self.push.side_flip_dir != 0.0 {
+            roll *= 0.91;
         }
         let lever = if t.kick_left || t.kick_right { KICK_LEVER } else { MAX_LEVER };
         (right * pitch - fwd * roll) * lever + Vector::y() * (turn * MAX_TURN_LEVER)
@@ -726,6 +821,9 @@ impl ParkourWorld {
             return false; // Still on the way up and yet to go around.
         }
         let left = spine.cross(&up).dot(&axis).atan2(spine.dot(&up)).rem_euclid(std::f32::consts::TAU);
+        if vel.y > 0.6 && left > 2.4 {
+            return false; // Stay tucked through the rising apex before opening to spot the floor.
+        }
         let g = -self.gravity.y;
         let ground = self.sample_surface_y(com.x, com.y, com.z, 8.0);
         let drop = (com.y - ground - 0.90).max(0.0);

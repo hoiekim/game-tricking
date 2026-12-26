@@ -4,7 +4,6 @@
 use bevy::math::Vec3;
 use game_tricking::{
     demo_scripts::DemoSequence,
-    falling::FallPhase,
     physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry},
     tricks::{RecognizedTrick, TrickDetector},
 };
@@ -143,3 +142,79 @@ fn a_butterfly_twist_stays_level() {
     assert!(lowest > -std::f32::consts::FRAC_1_SQRT_2, "goes over head first: {lowest:.2}");
     assert!(near_level > 20, "only {near_level} frames near level");
 }
+
+#[test]
+fn hand_plant_while_rolling_or_bending_moves_in_direction_without_foot_slide() {
+    let cases: [(&str, LimbInput, [f32; 2]); 3] = [
+        (
+            "stand_roll_right_plant",
+            LimbInput { arm_raise: -1.0, torso_roll: 1.0, ..Default::default() },
+            [1.0, 0.0],
+        ),
+        (
+            "stand_roll_left_plant",
+            LimbInput { arm_raise: -1.0, torso_roll: -1.0, ..Default::default() },
+            [-1.0, 0.0],
+        ),
+        (
+            "stand_bend_fwd_plant",
+            LimbInput { arm_raise: -1.0, torso_pitch: 1.0, ..Default::default() },
+            [0.0, -1.0],
+        ),
+    ];
+
+    for (name, inp, expected_dir) in cases {
+        let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+        for _ in 0..10 {
+            w.step(DT, LimbInput::default());
+        }
+        let start = w.compute_telemetry().pelvis_pos;
+        let mut hands_touched = false;
+        let mut max_foot_slide = 0.0f32;
+        let mut anchored: [Option<[f32; 2]>; 2] = [None, None];
+        let mut max_along = 0.0f32;
+
+        for i in 0..60 {
+            let t = i as f32 * DT;
+            let now = w.step(DT, if t < 0.65 { inp } else { LimbInput::default() });
+            if now.hands_grounded {
+                hands_touched = true;
+            }
+            let disp = [now.pelvis_pos[0] - start[0], now.pelvis_pos[2] - start[2]];
+            let along = disp[0] * expected_dir[0] + disp[1] * expected_dir[1];
+            max_along = max_along.max(along);
+
+            if !hands_touched && now.feet_grounded && now.torso_up_dot > 0.35 {
+                let soles = [now.left_foot_pos, now.right_foot_pos];
+                for s in 0..2 {
+                    if soles[s][1] - now.ground_y <= 0.11 {
+                        let p = [soles[s][0], soles[s][2]];
+                        if let Some(a) = anchored[s] {
+                            let d = ((p[0] - a[0]).powi(2) + (p[1] - a[1]).powi(2)).sqrt();
+                            max_foot_slide = max_foot_slide.max(d);
+                        } else {
+                            anchored[s] = Some(p);
+                        }
+                    } else {
+                        anchored[s] = None;
+                    }
+                }
+            }
+        }
+        println!(
+            "[plant] {name}: hands_touched={hands_touched}, travel_along={max_along:.2}m, max_planted_foot_slide={:.2}cm",
+            max_foot_slide * 100.0
+        );
+        assert!(hands_touched, "{name}: hands must reach and plant on the ground");
+        assert!(
+            max_along > 0.35,
+            "{name}: must move toward rolling/bending direction (only moved {max_along:.2}m)"
+        );
+        assert!(
+            max_foot_slide < 0.18,
+            "{name}: planted foot slid {:.1} cm during hand-plant entry",
+            max_foot_slide * 100.0
+        );
+    }
+}
+

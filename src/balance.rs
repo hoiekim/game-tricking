@@ -498,6 +498,16 @@ impl ParkourWorld {
     }
 
     pub(crate) fn begin_recovery(&mut self) {
+        if self.cartwheel_full_flight {
+            let pelvis_rot = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)]
+                .position()
+                .rotation;
+            let lf = pelvis_rot * (-Vector::z());
+            let lf_xz = vector![lf.x, 0.0, lf.z];
+            if (pelvis_rot * Vector::y()).y > 0.50 && lf_xz.norm_squared() > 0.04 {
+                self.facing_yaw = (-lf_xz.x).atan2(-lf_xz.z);
+            }
+        }
         let mut r = Recovery::default();
         for i in 0..2 {
             r.feet[i] = self.planted_now(i).map_or(Foot::Loose, Foot::Planted);
@@ -885,6 +895,20 @@ impl ParkourWorld {
             }
         }
 
+        // Keep facing_yaw synced to the pelvis's actual heading through the final airborne twist
+        // of a Cart-Full until the feet plant, so left/right foot placement never crosses the hips.
+        if self.cartwheel_full_flight {
+            let p_rot = self.rigid_body_set[pelvis_h].position().rotation;
+            let lf = p_rot * (-Vector::z());
+            let lf_xz = vector![lf.x, 0.0, lf.z];
+            if (p_rot * Vector::y()).y > 0.35 && lf_xz.norm_squared() > 0.04 {
+                self.facing_yaw = (-lf_xz.x).atan2(-lf_xz.z);
+            }
+            if self.recovery.landed {
+                self.cartwheel_full_flight = false;
+            }
+        }
+
         // Pose.
         let right = vector![self.facing_yaw.cos(), 0.0, -self.facing_yaw.sin()];
         let mut hip = [[0.0; 3]; 2];
@@ -929,10 +953,28 @@ impl ParkourWorld {
         let turn = 9.5 * time;
         let wheel = if tip_x > 0.0 { 1.0 } else { -1.0 };
         let swing = |phase: f32| (0.35 + 0.65 * (turn + phase).sin() * wheel) * t;
-        let spine = self.throw().map_or(-0.12, |t| t.spine);
+        let tl = if self.recovery.landed { self.trick_landing.clamp(0.0, 1.0) } else { 0.0 };
+        let tl_spine = tl * (1.0 - (time / 0.30).clamp(0.0, 1.0));
+        // Positive tip_x (backward lean) already adds forward spine flexion (-0.5 * tip_x);
+        // fade extra tl_bend so flexion doesn't stack, while keeping spine bent forward (<= 0.08).
+        let backward_lean = tip_x.max(0.0);
+        let tl_bend = tl_spine * (1.0 - (backward_lean / 0.20).clamp(0.0, 1.0));
+        let spine = self.throw().map_or(-0.12 - 0.22 * tl_bend, |t| t.spine);
+        let spine_x = if tl > 0.05 && self.throw().is_none() {
+            (spine - 0.5 * tip_x).clamp(-0.48, 0.08)
+        } else {
+            (spine - 0.5 * tip_x).clamp(-0.85, 0.35)
+        };
+        let neck_x = if tl > 0.05 && self.throw().is_none() {
+            ((-0.35 * t) * (1.0 - tl) + (-0.58) * tl).clamp(-0.66, 0.5)
+        } else if self.trick_landing > 0.05 && self.throw().is_none() {
+            (-0.45 * self.trick_landing).clamp(-0.66, 0.5)
+        } else {
+            (-0.35 * t).clamp(-0.6, 0.5)
+        };
         let pose = JointPose {
-            spine: [(spine - 0.5 * tip_x).clamp(-0.7, 0.35), 0.0, (0.5 * tip_z).clamp(-0.4, 0.4)],
-            neck: [(-0.35 * t).clamp(-0.6, 0.5), 0.0, (0.4 * tip_z).clamp(-0.4, 0.4)],
+            spine: [spine_x, 0.0, (0.5 * tip_z).clamp(-0.4, 0.4)],
+            neck: [neck_x, 0.0, (0.4 * tip_z * (1.0 - 0.8 * tl)).clamp(-0.4, 0.4)],
             shoulder: [
                 [0.25 + swing(0.0), 0.0, -0.25 - (0.95 + 0.4 * tip_z) * t],
                 [0.25 + swing(2.2), 0.0, 0.25 + (0.95 - 0.4 * tip_z) * t],
@@ -948,11 +990,23 @@ impl ParkourWorld {
             let reach = pose.lerp(&self.reaching_pose(), over);
             (pose.shoulder, pose.elbow) = (reach.shoulder, reach.elbow);
         }
+        let neck_tone = if tl > 0.05 && self.throw().is_none() {
+            [4800.0, 138.0]
+        } else if self.trick_landing > 0.05 && self.throw().is_none() {
+            [1800.0, 85.0]
+        } else {
+            [500.0, 44.0]
+        };
+        let trunk_tone = if tl_spine > 0.05 && self.throw().is_none() && backward_lean < 0.12 {
+            [2400.0, 98.0]
+        } else {
+            [900.0, 60.0]
+        };
         self.drive_joints(
             &pose,
             &Tone {
-                trunk: [900.0, 60.0],
-                neck: [500.0, 44.0],
+                trunk: trunk_tone,
+                neck: neck_tone,
                 arms: [420.0, 40.0],
                 legs: [LEG_STIFFNESS, 1.92 * LEG_STIFFNESS.sqrt()],
             },

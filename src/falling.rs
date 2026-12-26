@@ -716,6 +716,9 @@ impl ParkourWorld {
         let off_the_hands = self.recent_hand_plant_timer > 0.0 && self.compute_com_state().1.y > -1.5;
         planting_hands
             || off_the_hands
+            || self.cartwheel_snapdown_timer > 0.0
+            || self.cartwheel_punch_timer > 0.0
+            || (self.cartwheel_rebound_timer > 0.0 && self.cartwheel_rebound_queued)
             || self.parkour_roll_timer > 0.0
             || self.speed_vault_timer > 0.0
             || self.takeoff_drive.remaining > 0.0
@@ -868,6 +871,13 @@ impl ParkourWorld {
             self.speed_vault_timer = 0.0;
             self.vault = Default::default();
             self.landing_crouch = 0.0;
+            if phase == FallPhase::Recovering && self.trick_flight {
+                self.trick_landing = 1.0;
+            }
+            if matches!(phase, FallPhase::Limp | FallPhase::GettingUp | FallPhase::Bracing) {
+                self.trick_landing = 0.0;
+            }
+            self.trick_flight = false;
             self.ground_tuck = 0.0;
             self.run_blend = 0.0;
             self.steady_run_time = 0.0;
