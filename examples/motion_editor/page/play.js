@@ -312,7 +312,9 @@ function startPlayStage(e) {
   if (!q) { grabbed = { turn: true, x: e.clientX, y: e.clientY, yaw: playYaw, down: playDown }; return; }
   setPlaying(false);
   const at = slotNear(clock);
-  if (moveOf(at.move).slots > 1) clock = at.t;
+  const multi = moveOf(at.move).slots > 1;
+  if (multi) clock = at.t;
+  const targetAt = multi ? at : { ...at, t: clock };
   let names = gripChannels(q);
   if (!works(names[0], clock)) {
     $('hint').textContent = 'In the air nothing holds the hips at a height. Change how hard the legs push, or the hips before the jump.';
@@ -333,7 +335,7 @@ function startPlayStage(e) {
   names = names.filter(show);
   select(names[0]);
   reaching++;
-  grabbed = { name: q.name, names, ways, at, by: [0, 0], was: valuesAt(names, at.t), x: e.clientX, y: e.clientY, before: snapshot(), start: clone(currentEdits()) };
+  grabbed = { name: q.name, names, ways, at: targetAt, by: [0, 0], was: valuesAt(names, targetAt.t), x: e.clientX, y: e.clientY, before: snapshot(), start: clone(currentEdits()) };
   refresh();
 }
 

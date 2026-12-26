@@ -3968,6 +3968,7 @@ impl ParkourWorld {
             leg(1, BodyPart::RightThigh, BodyPart::RightShin),
         ];
         self.foot_lock.edit = self.run_edits.at_speed(self.gait_speed);
+        self.foot_lock.move_hip_offset = self.move_hip_height();
         let mut planner = self.foot_lock;
         let from = telem.pelvis_pos[1] - 0.25;
         let floor = |[x, z]: [f32; 2]| self.sample_surface_y(x, from, z, 6.0);

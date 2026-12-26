@@ -318,7 +318,7 @@ impl ParkourWorld {
 
     /// Where a hand goes from this shoulder: palm, the way it faces, and the way the fingers point.
     fn hand_place(&self, shoulder: Vec3, side: usize, normal: Vec3, top: f32) -> Option<(Vec3, Vec3, Vec3)> {
-        let [higher, out] = self.hand_shift();
+        let [higher, out] = self.wall_hand_shift(side);
         let s = shoulder + (-normal).cross(Vec3::Y) * if side == 0 { -out } else { out };
         let floor = self.fall.floor;
         let filter = Self::env_query_filter();
@@ -351,7 +351,8 @@ impl ParkourWorld {
             let mut there = *pose;
             let s = pose.joints()[root];
             let out = pose.rot[2] * Vec3::X * if k == 0 { -1.0 } else { 1.0 };
-            let hint = s + Vec3::new(0.0, -0.30, 0.0) + out * 0.14;
+            let [extra_out, extra_up] = self.wall_elbow_shift(k);
+            let hint = s + Vec3::new(0.0, -0.30 + extra_up, 0.0) + out * (0.14 + extra_out);
             there.reach(root, mid, end, hint, h.at - h.palm * PALM);
             // The palm faces the middle of the body on a hanging arm, the fingers point down.
             let y = -h.fingers;

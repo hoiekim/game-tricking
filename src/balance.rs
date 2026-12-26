@@ -829,7 +829,8 @@ impl ParkourWorld {
                 .fold(0.0, f32::max);
             let stepping = planted < 2;
             // Knocked back, it stays lower.
-            let target = (STAND_HEIGHT - low)
+            let target = (STAND_HEIGHT - low + self.move_hip_height())
+                .clamp(0.45, 1.05)
                 .min(0.09 + (LEG_REACH.powi(2) - far * far).max(0.09).sqrt() - if stepping { STEP_CROUCH } else { 0.0 });
             let strength = if planted == 2 { LEGS_FORCE } else { LEG_FORCE }
                 * (0.55 + 0.45 * ((height - 0.42) / 0.25).clamp(0.0, 1.0));

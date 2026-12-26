@@ -67,6 +67,9 @@ named! {
         Stand "stand" "Standing still";
         SetOff "set-off" "Setting off";
         Stop "stop" "Stopping";
+        TurnJog "turn-jog" "Turning while jogging";
+        TurnSprint "turn-sprint" "Turning while sprinting";
+        StepOver "step-over" "Stepping over a low obstacle";
         JumpStanding "jump-standing" "Jump from standing";
         JumpRunning "jump-running" "Jump from a run";
         PushMidair "push-midair" "Push with no ground under the feet";
@@ -163,7 +166,7 @@ impl Move {
     pub fn efforts(self) -> &'static [Effort] {
         use Move as M;
         match self {
-            M::Stand | M::SetOff | M::Stop | M::PushMidair | M::SafetyRoll => &[],
+            M::Stand | M::SetOff | M::Stop | M::TurnJog | M::TurnSprint | M::StepOver | M::PushMidair | M::SafetyRoll => &[],
             M::Drop | M::Land | M::Catch | M::Stagger => &[],
             M::Meet => &[Effort::Sooner],
             M::AtWall => &[Effort::HandHeight, Effort::HandsApart, Effort::Away],
@@ -174,28 +177,16 @@ impl Move {
         }
     }
 
-    /// The joints that can be edited.
+    /// The joints that can be edited: every body part is available in every move.
     pub fn joints(self) -> impl Iterator<Item = Joint> {
-        use Move as M;
-        let which: fn(Joint) -> bool = match self {
-            // While the character runs, its visible legs follow the steps, and to save a landing
-            // they go where balance needs them.
-            M::SetOff | M::Stop | M::Catch | M::Stagger | M::Meet => |j| !j.is_leg(),
-            // The hands lie on the wall.
-            M::AtWall => |j| !j.is_arm(),
-            // Nothing holds the hips at a height in the air.
-            M::Drop | M::Brace => |j| j != Joint::HipsHeight,
-            // The feet stay where the recording puts them.
-            m if m.is_get_up() => |j| !j.is_leg() || j == Joint::HipsHeight,
-            _ => |_| true,
-        };
-        Joint::ALL.iter().copied().filter(move |j| which(*j))
+        Joint::ALL.iter().copied()
     }
 
     /// Points on this move's curves: a pose that is simply held has one.
     pub fn slots(self) -> usize {
         match self {
-            Move::Stand | Move::AtWall => 1,
+            Move::Stand | Move::AtWall | Move::TurnJog | Move::TurnSprint => 1,
+            Move::StepOver => 50,
             m if m.is_get_up() => 50,
             _ => 40,
         }
@@ -211,14 +202,6 @@ impl Joint {
     fn is_arm(self) -> bool {
         use Joint as J;
         matches!(self, J::LeftArm | J::RightArm | J::LeftArmOut | J::RightArmOut | J::LeftElbow | J::RightElbow)
-    }
-
-    fn is_leg(self) -> bool {
-        use Joint as J;
-        matches!(
-            self,
-            J::HipsHeight | J::LeftThigh | J::RightThigh | J::LeftThighOut | J::RightThighOut | J::LeftKnee | J::RightKnee
-        )
     }
 }
 
@@ -268,6 +251,12 @@ impl MoveEdits {
         let v = |d: usize| k.get((i + d).max(1) - 1).copied().unwrap_or(0.0);
         let (a, b, c, d) = (v(0), v(1), v(2), v(3));
         b + 0.5 * u * (c - a + u * (2.0 * a - 5.0 * b + 4.0 * c - d + u * (3.0 * (b - c) + d - a)))
+    }
+
+    /// Offset of a joint during `m`, respecting mirroring and weight (degrees or cm).
+    pub(crate) fn at_moment(&self, m: MoveMoment, j: Joint, lead: f32) -> f32 {
+        let (j, sign) = if m.mirrored { j.mirrored() } else { (j, 1.0) };
+        self.at(m.what, j, m.time + lead) * m.weight * sign
     }
 
     /// Reads one line of the file, split at its commas. `value` reads a number within a limit.
@@ -379,8 +368,35 @@ impl ParkourWorld {
         [e(Effort::HandHeight), 0.5 * e(Effort::HandsApart)]
     }
 
+    /// Hand height and outward shift on the wall for one side (0 = left, 1 = right), combining
+    /// the wall sliders with per-side arm edits (m).
+    pub(crate) fn wall_hand_shift(&self, side: usize) -> [f32; 2] {
+        let [h, out] = self.hand_shift();
+        let arm = self.run_edits.moves.at(Move::AtWall, [Joint::LeftArm, Joint::RightArm][side], 0.0);
+        let arm_out = self.run_edits.moves.at(Move::AtWall, [Joint::LeftArmOut, Joint::RightArmOut][side], 0.0);
+        [h + 0.004 * arm, out + 0.003 * arm_out]
+    }
+
+    /// Extra elbow pole shift `(outward, up)` for one arm pinned to a wall (m).
+    pub(crate) fn wall_elbow_shift(&self, side: usize) -> [f32; 2] {
+        let arm = self.run_edits.moves.at(Move::AtWall, [Joint::LeftArm, Joint::RightArm][side], 0.0).to_radians();
+        let arm_out = self.run_edits.moves.at(Move::AtWall, [Joint::LeftArmOut, Joint::RightArmOut][side], 0.0).to_radians();
+        let elbow = self.run_edits.moves.at(Move::AtWall, [Joint::LeftElbow, Joint::RightElbow][side], 0.0).to_radians();
+        [0.25 * arm_out.sin() + 0.12 * elbow.sin(), 0.18 * arm.sin() + 0.10 * arm_out.sin().abs()]
+    }
+
     pub(crate) fn arms_length(&self) -> f32 {
-        AT_ARMS_LENGTH + 0.01 * self.run_edits.moves.effort(Move::AtWall, Effort::Away)
+        let avg_elbow = 0.5
+            * (self.run_edits.moves.at(Move::AtWall, Joint::LeftElbow, 0.0)
+                + self.run_edits.moves.at(Move::AtWall, Joint::RightElbow, 0.0));
+        let bend_in = (-0.0015 * avg_elbow).clamp(-0.08, 0.10);
+        (AT_ARMS_LENGTH + 0.01 * self.run_edits.moves.effort(Move::AtWall, Effort::Away) + bend_in).max(0.24)
+    }
+
+    /// Pelvis height offset of the move under way (m).
+    pub(crate) fn move_hip_height(&self) -> f32 {
+        let Some(m) = self.move_clock.now else { return 0.0 };
+        0.01 * self.run_edits.moves.at_moment(m, Joint::HipsHeight, 0.0)
     }
 
     pub(crate) fn wind_up_change(&self) -> f32 {
@@ -419,21 +435,45 @@ impl ParkourWorld {
         let idle = c.now.is_none() || c.over || c.is(Move::Stand);
         let at_wall = self.walls.does == AtWall::Stops && self.walls.catching > 0.0;
         let meets = self.collisions.brace > 0.02 && !at_wall;
+        let stepping = self.stands_on_a_step();
+        let turning = grounded && self.run_blend > 0.3 && (self.turn_rate.abs() > 0.25 || self.visible_bank.abs() > 0.04);
+        let in_turn = (c.is(Move::TurnJog) || c.is(Move::TurnSprint)) && !c.over;
         if at_wall && phase == PushPhase::Idle {
             if !c.is(Move::AtWall) {
                 c.begin(Move::AtWall);
                 // (It eases in.)
                 c.now.iter_mut().for_each(|m| m.weight = 0.0);
             }
-        } else if meets && !c.is(Move::Meet) && (idle || c.is(Move::SetOff) || c.is(Move::Stop) || c.is(Move::Land)) {
+        } else if meets
+            && !c.is(Move::Meet)
+            && (idle || c.is(Move::SetOff) || c.is(Move::Stop) || c.is(Move::Land) || in_turn || c.is(Move::StepOver))
+        {
             c.begin(Move::Meet);
+        } else if stepping && (!c.is(Move::StepOver) || c.over) && (idle || c.is(Move::SetOff) || in_turn) {
+            c.begin(Move::StepOver);
         } else if idle && grounded && steering > 0.08 && telem.speed_horiz < 1.0 && self.run_blend < 0.3 {
             c.begin(Move::SetOff);
-        } else if (idle || c.is(Move::SetOff)) && grounded && steering < 0.08 && telem.speed_horiz > 1.0 && self.run_blend > 0.3
+        } else if (idle || c.is(Move::SetOff) || in_turn)
+            && grounded
+            && steering < 0.08
+            && telem.speed_horiz > 1.0
+            && self.run_blend > 0.3
         {
             // (Not when it lands from a jump and slides.)
             c.begin(Move::Stop);
-        } else if (idle || c.is(Move::Stop)) && !grounded && self.fall.air_time > DROP_AFTER {
+        } else if turning && !in_turn && (idle || c.is(Move::SetOff) && c.now.is_some_and(|m| m.time > 0.4)) {
+            let what = if self.gait_speed > 3.5 { Move::TurnSprint } else { Move::TurnJog };
+            let right = (if self.turn_rate.abs() > 0.05 { self.turn_rate } else { self.visible_bank }) < 0.0;
+            c.begin(what);
+            if let Some(m) = &mut c.now {
+                // (It eases in, and mirrors right turns against left turns.)
+                m.weight = 0.0;
+                m.mirrored = right;
+            }
+        } else if (idle || c.is(Move::Stop) || in_turn || c.is(Move::StepOver))
+            && !grounded
+            && self.fall.air_time > DROP_AFTER
+        {
             c.begin(Move::Drop);
         } else if c.now.is_none() && grounded && steering < 0.08 && telem.speed_horiz < 0.3 && phase == PushPhase::Idle {
             c.begin(Move::Stand);
@@ -452,6 +492,10 @@ impl ParkourWorld {
                 Move::Stand => !grounded || steering > 0.08 || telem.speed_horiz > 0.6 || bending_down,
                 Move::SetOff => m.time > 0.9 || steering < 0.08 || (!grounded && m.time > 0.3),
                 Move::Stop => steering > 0.08 || (telem.speed_horiz < 0.15 && m.time > 0.6),
+                Move::TurnJog | Move::TurnSprint => {
+                    !grounded || self.run_blend <= 0.2 || (self.turn_rate.abs() < 0.12 && self.visible_bank.abs() < 0.02)
+                }
+                Move::StepOver => !stepping,
                 Move::PushMidair => phase != PushPhase::AirAttempt,
                 Move::SpeedVault => self.speed_vault_timer <= 0.0,
                 Move::SafetyRoll => self.parkour_roll_timer <= 0.0,
@@ -513,7 +557,7 @@ impl ParkourWorld {
         if self.run_edits.moves.get(m.what).is_none() {
             return;
         }
-        let height = 0.01 * self.run_edits.moves.at(m.what, Joint::HipsHeight, m.time + LEAD) * m.weight;
+        let height = 0.01 * self.run_edits.moves.at_moment(m, Joint::HipsHeight, LEAD);
         if height != 0.0 {
             pose.target_pelvis_height = (pose.target_pelvis_height + height).clamp(0.35, 1.05);
         }
@@ -543,8 +587,7 @@ impl ParkourWorld {
     }
 
     fn edit_joints(&self, m: MoveMoment, pose: &mut JointPose, limits: &AnatomicalJointLimits) {
-        let v = |j: Joint| self.run_edits.moves.at(m.what, j, m.time + LEAD) * m.weight;
-        let deg = |j: Joint| v(j).to_radians();
+        let deg = |j: Joint| self.run_edits.moves.at_moment(m, j, LEAD).to_radians();
         use Joint as J;
         // (Which way each angle counts is told at `AnatomicalJointLimits`.)
         let l = limits;
@@ -581,20 +624,49 @@ impl ParkourWorld {
         }
     }
 
-    /// While the character runs, its visible back, head and arms come from the recorded gait and
-    /// not from the joints (`character.rs`), so there the edit turns them as they are drawn.
-    /// `share` is how much of the running pose shows.
-    pub(crate) fn edit_run_pose(&self, share: f32, pose: &mut BonePose) {
+    /// While the character runs, its visible back, head, arms and legs come from the gait and foot
+    /// planner rather than from the joints (`character.rs`), so edits turn them as they are drawn.
+    /// Planted feet stay locked to the floor; only swinging legs turn.
+    pub(crate) fn edit_run_pose(&self, moment: crate::motion_edits::RunMoment, pose: &mut BonePose) {
         let Some(m) = self.move_clock.now else { return };
         if self.run_edits.moves.get(m.what).is_none() {
             return;
         }
+        let share = moment.weight;
         // (Hands that come up to an obstacle are the simulated ones already.)
         let arms = 1.0 - self.collisions.brace;
         turn_upper_body(pose, |j| {
-            let share = if j.is_arm() { share * arms } else { share };
-            (self.run_edits.moves.at(m.what, j, m.time) * m.weight * share).to_radians()
+            let s = if j.is_arm() { share * arms } else { share };
+            (self.run_edits.moves.at_moment(m, j, 0.0) * s).to_radians()
         });
+        // Swinging legs follow leg edits smoothly while planted feet stay put on the floor.
+        use Joint as J;
+        let leg_joints = [
+            (J::LeftThigh, J::LeftThighOut, J::LeftKnee),
+            (J::RightThigh, J::RightThighOut, J::RightKnee),
+        ];
+        for (side, (thigh_j, out_j, knee_j)) in leg_joints.into_iter().enumerate() {
+            let swing = crate::motion_edits::swing_window(moment.phase + 0.5 * side as f32, moment.duty);
+            let leg_share = share * swing;
+            if leg_share <= 0.0 {
+                continue;
+            }
+            let r = |j: Joint| (self.run_edits.moves.at_moment(m, j, 0.0) * leg_share).to_radians();
+            let (raise, out, knee) = (r(thigh_j), r(out_j), r(knee_j));
+            if raise == 0.0 && out == 0.0 && knee == 0.0 {
+                continue;
+            }
+            let [thigh_b, shin_b, foot_b] = LEGS[side].map(|b| b as usize);
+            let before = pose.joints()[foot_b];
+            turn_leg(pose, side, raise, out, knee);
+            let now = pose.joints();
+            // Never push a swinging foot through the floor or step beneath it.
+            let floor = self.sample_surface_y(now[foot_b].x, now[foot_b].y + 0.3, now[foot_b].z, 3.0) + 0.08;
+            let low = before.y.min(floor);
+            if now[foot_b].y < low {
+                pose.reach(thigh_b, shin_b, foot_b, now[shin_b], Vec3::new(now[foot_b].x, low, now[foot_b].z));
+            }
+        }
     }
 }
 
@@ -607,6 +679,10 @@ const LEGS: [[RigBone; 3]; 2] = [
     [RigBone::LeftThigh, RigBone::LeftShin, RigBone::LeftFoot],
     [RigBone::RightThigh, RigBone::RightShin, RigBone::RightFoot],
 ];
+const LEG_BONES: [[RigBone; 4]; 2] = [
+    [RigBone::LeftThigh, RigBone::LeftShin, RigBone::LeftFoot, RigBone::LeftToe],
+    [RigBone::RightThigh, RigBone::RightShin, RigBone::RightFoot, RigBone::RightToe],
+];
 
 impl MoveEdits {
     /// Turns the recorded body of a get up. What lies on the floor `floor` carries the body, so it
@@ -616,22 +692,20 @@ impl MoveEdits {
             return;
         }
         use Joint as J;
-        let v = |j: Joint| {
-            let (j, sign) = if m.mirrored { j.mirrored() } else { (j, 1.0) };
-            self.at(m.what, j, m.time) * m.weight * sign
-        };
+        let v = |j: Joint| self.at_moment(m, j, 0.0);
         // No joint goes past its limits, or farther past them than the recording itself.
         let angles = |from: RigBone, to: RigBone| {
             let (z, y, x) = (pose.rot[from as usize].inverse() * pose.rot[to as usize]).to_euler(EulerRot::ZYX);
             [x, y, z]
         };
-        let raised = |side: usize| {
-            let along = pose.rot[RigBone::Chest as usize].inverse() * pose.rot[ARMS[side][0] as usize] * Vec3::NEG_Y;
+        let raised = |parent: RigBone, bone: RigBone| {
+            let along = pose.rot[parent as usize].inverse() * pose.rot[bone as usize] * Vec3::NEG_Y;
             (-along.z).atan2(-along.y)
         };
         let l = AnatomicalJointLimits::default();
         let (back, neck) = (angles(RigBone::Pelvis, RigBone::Chest), angles(RigBone::Chest, RigBone::Head));
-        let bent = ARMS.map(|[upper, fore, _]| angles(upper, fore)[0]);
+        let bent_arm = ARMS.map(|[upper, fore, _]| angles(upper, fore)[0]);
+        let bent_knee = LEGS.map(|[thigh, shin, _]| angles(thigh, shin)[0]);
         let within = |j: Joint, change: f32| {
             let (now, sign, limit) = match j {
                 J::Bend => (back[0], -1.0, l.spine_x),
@@ -639,32 +713,48 @@ impl MoveEdits {
                 J::SideLean => (back[2], -1.0, l.spine_z),
                 J::Nod => (neck[0], -1.0, l.neck_x),
                 J::Look => (neck[1], 1.0, l.neck_y),
-                J::LeftElbow => (bent[0], 1.0, l.elbow_x),
-                J::RightElbow => (bent[1], 1.0, l.elbow_x),
-                J::LeftArm => (raised(0), 1.0, l.l_shoulder_x),
-                J::RightArm => (raised(1), 1.0, l.r_shoulder_x),
+                J::LeftElbow => (bent_arm[0], 1.0, l.elbow_x),
+                J::RightElbow => (bent_arm[1], 1.0, l.elbow_x),
+                J::LeftArm => (raised(RigBone::Chest, ARMS[0][0]), 1.0, l.l_shoulder_x),
+                J::RightArm => (raised(RigBone::Chest, ARMS[1][0]), 1.0, l.r_shoulder_x),
+                J::LeftThigh => (raised(RigBone::Pelvis, LEGS[0][0]), 1.0, l.l_hip_x),
+                J::RightThigh => (raised(RigBone::Pelvis, LEGS[1][0]), 1.0, l.r_hip_x),
+                J::LeftKnee => (bent_knee[0], -1.0, l.knee_x),
+                J::RightKnee => (bent_knee[1], -1.0, l.knee_x),
                 _ => return change,
             };
             sign * ((now + sign * change).clamp(limit[0].min(now), limit[1].max(now)) - now)
         };
         let turns: Vec<f32> = Joint::ALL.iter().map(|&j| within(j, v(j).to_radians())).collect();
         let was = pose.joints();
-        // An arm is free to move once its elbow and hand are well off the floor.
-        let free = ARMS.map(|[_, elbow, hand]| {
-            let low = was[elbow as usize].y.min(was[hand as usize].y) - floor;
+        // An arm or leg is free to move once its middle and end are well off the floor.
+        let clearance = |[_, mid, end]: [RigBone; 3]| {
+            let low = was[mid as usize].y.min(was[end as usize].y) - floor;
             crate::get_up::smootherstep((low - 0.12) / 0.20)
-        });
+        };
+        let free_arms = ARMS.map(clearance);
+        let free_legs = LEGS.map(clearance);
         pose.pelvis.y += 0.01 * v(J::HipsHeight);
         turn_upper_body(pose, |j| {
             turns[j as usize]
                 * match j {
-                    J::LeftArm | J::LeftArmOut | J::LeftElbow => free[0],
-                    J::RightArm | J::RightArmOut | J::RightElbow => free[1],
+                    J::LeftArm | J::LeftArmOut | J::LeftElbow => free_arms[0],
+                    J::RightArm | J::RightArmOut | J::RightElbow => free_arms[1],
                     _ => 1.0,
                 }
         });
+        let leg_joints = [
+            (J::LeftThigh, J::LeftThighOut, J::LeftKnee),
+            (J::RightThigh, J::RightThighOut, J::RightKnee),
+        ];
+        for (side, (thigh_j, out_j, knee_j)) in leg_joints.into_iter().enumerate() {
+            let f = free_legs[side];
+            if f > 0.0 {
+                turn_leg(pose, side, turns[thigh_j as usize] * f, turns[out_j as usize] * f, turns[knee_j as usize] * f);
+            }
+        }
         let now = pose.joints();
-        for ([root, mid, end], free) in ARMS.into_iter().zip(free).chain(LEGS.into_iter().zip([0.0; 2])) {
+        for ([root, mid, end], free) in ARMS.into_iter().zip(free_arms).chain(LEGS.into_iter().zip(free_legs)) {
             let (mid, end) = (mid as usize, end as usize);
             if free < 1.0 && now[end].distance(was[end]) > 1e-4 {
                 pose.reach(root as usize, mid, end, was[mid].lerp(now[mid], free), was[end].lerp(now[end], free));
@@ -686,9 +776,41 @@ impl Joint {
             J::RightArmOut => (J::LeftArmOut, 1.0),
             J::LeftElbow => (J::RightElbow, 1.0),
             J::RightElbow => (J::LeftElbow, 1.0),
-            // (Legs aren't edited in a recording.)
+            J::LeftThigh => (J::RightThigh, 1.0),
+            J::RightThigh => (J::LeftThigh, 1.0),
+            J::LeftThighOut => (J::RightThighOut, 1.0),
+            J::RightThighOut => (J::LeftThighOut, 1.0),
+            J::LeftKnee => (J::RightKnee, 1.0),
+            J::RightKnee => (J::LeftKnee, 1.0),
             _ => (self, 1.0),
         }
+    }
+}
+
+/// Turns one leg of a drawn body (`side` 0 = left, 1 = right) by `(raise, out, knee)` radians.
+fn turn_leg(pose: &mut BonePose, side: usize, raise: f32, out: f32, knee: f32) {
+    let leg = &LEG_BONES[side];
+    let turn = |pose: &mut BonePose, q: Quat, bones: &[RigBone]| {
+        for &b in bones {
+            pose.rot[b as usize] = (q * pose.rot[b as usize]).normalize();
+        }
+    };
+    let hips = pose.rot[RigBone::Pelvis as usize];
+    if raise != 0.0 {
+        turn(pose, Quat::from_axis_angle(hips * Vec3::X, raise), leg);
+    }
+    if out != 0.0 {
+        let sign = if side == 0 { -1.0 } else { 1.0 };
+        let along = pose.rot[leg[0] as usize] * Vec3::NEG_Y;
+        let about = along.cross(hips * Vec3::X * sign).normalize_or_zero();
+        if about != Vec3::ZERO {
+            let out = out.min(along.angle_between(hips * Vec3::X * sign));
+            turn(pose, Quat::from_axis_angle(about, out), leg);
+        }
+    }
+    if knee != 0.0 {
+        let hinge = pose.rot[leg[0] as usize] * Vec3::X;
+        turn(pose, Quat::from_axis_angle(hinge, -knee), &leg[1..]);
     }
 }
 
@@ -966,6 +1088,153 @@ mod tests {
                 let e = outward([raise, 0.0, 0.0], 0.5, side, all);
                 let along = Rotation::from_euler_angles(e[0], e[1], e[2]) * -Vector::<f32>::y();
                 assert!((along.x * side - 0.5f32.sin()).abs() < 1e-3, "{raise} {side}: {along:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_move_exposes_every_joint() {
+        for &m in Move::ALL {
+            let count = m.joints().count();
+            assert_eq!(count, Joint::ALL.len(), "{} exposes {count} joints", m.name());
+        }
+    }
+
+    #[test]
+    fn setting_off_and_stopping_respond_to_leg_and_hip_edits() {
+        let mut set_off_edits = String::new();
+        let mut stop_edits = String::new();
+        for i in 0..40 {
+            let t = i as f32 * 0.05;
+            set_off_edits += &format!(
+                "joint,set-off,l_knee,{t:.2},45\njoint,set-off,r_knee,{t:.2},45\njoint,set-off,hips_height,{t:.2},-6\n"
+            );
+            stop_edits += &format!(
+                "joint,stop,l_thigh,{t:.2},30\njoint,stop,r_thigh,{t:.2},30\njoint,stop,hips_height,{t:.2},-6\n"
+            );
+        }
+        let look = |w: &ParkourWorld| {
+            let b = w.rendered_bones();
+            (
+                w.move_clock.now.map(|m| m.what),
+                b.pelvis.y,
+                b.joints(),
+                w.foot_lock.solves.map(|s| s.is_some_and(|x| x.planted)),
+            )
+        };
+        let (_, base) = play("", 3.0, sprint_and_stop, look);
+        let (_, edited_set_off) = play(&set_off_edits, 3.0, sprint_and_stop, look);
+        let (_, edited_stop) = play(&stop_edits, 3.0, sprint_and_stop, look);
+        let (mut set_off_hip_drop, mut set_off_swing_diff) = (0.0f32, 0.0f32);
+        for (a, b) in base.iter().zip(&edited_set_off) {
+            if a.0 == Some(Move::SetOff) && b.0 == Some(Move::SetOff) {
+                set_off_hip_drop = set_off_hip_drop.max(a.1 - b.1);
+                for (side, foot) in [(0, RigBone::LeftFoot), (1, RigBone::RightFoot)] {
+                    if !a.3[side] && !b.3[side] {
+                        set_off_swing_diff = set_off_swing_diff.max(a.2[foot as usize].distance(b.2[foot as usize]));
+                    }
+                }
+            }
+        }
+        let (mut stop_hip_drop, mut stop_swing_diff, mut stop_frames) = (0.0f32, 0.0f32, 0usize);
+        for (a, b) in base.iter().zip(&edited_stop) {
+            if a.0 == Some(Move::Stop) && b.0 == Some(Move::Stop) {
+                stop_frames += 1;
+                stop_hip_drop = stop_hip_drop.max(a.1 - b.1);
+                for (side, foot) in [(0, RigBone::LeftFoot), (1, RigBone::RightFoot)] {
+                    if !a.3[side] && !b.3[side] {
+                        stop_swing_diff = stop_swing_diff.max(a.2[foot as usize].distance(b.2[foot as usize]));
+                    }
+                }
+            }
+        }
+        assert!(set_off_hip_drop > 0.03, "set-off hips dropped by {set_off_hip_drop} m");
+        assert!(set_off_swing_diff > 0.04, "set-off swinging foot moved by {set_off_swing_diff} m");
+        assert!(stop_frames > 10, "only {stop_frames} stop frames");
+        assert!(stop_hip_drop > 0.03, "stop hips dropped by {stop_hip_drop} m");
+        assert!(stop_swing_diff > 0.03, "stop swinging foot moved by {stop_swing_diff} m");
+    }
+
+    #[test]
+    fn wall_arm_edits_move_hands_and_elbows_while_keeping_palms_on_wall() {
+        let sample = |edits: &str| {
+            let (_, seen) = into_obstacle("wall-walk", edits, |w| (w.walls.palms(), w.rendered_bones().joints()));
+            seen.into_iter().last().unwrap()
+        };
+        let (p0, j0) = sample("");
+        let (p1, j1) = sample("joint,at-wall,l_arm,0.00,25\njoint,at-wall,r_arm_out,0.00,30\n");
+        let l0 = Vec3::from_array(p0[0].expect("left palm").0);
+        let l1 = Vec3::from_array(p1[0].expect("left palm").0);
+        let r1 = Vec3::from_array(p1[1].expect("right palm").0);
+        // Both palms stay on the wall and the visible hands stay on them.
+        assert!(j1[RigBone::LeftHand as usize].distance(l1) < 0.05);
+        assert!(j1[RigBone::RightHand as usize].distance(r1) < 0.05);
+        assert!(l1.y - l0.y > 0.06, "left hand rose {} m", l1.y - l0.y);
+        assert!(
+            j1[RigBone::RightForearm as usize].distance(j0[RigBone::RightForearm as usize]) > 0.04,
+            "right elbow moved by {} m",
+            j1[RigBone::RightForearm as usize].distance(j0[RigBone::RightForearm as usize])
+        );
+    }
+
+    #[test]
+    fn turning_and_stepping_over_activate_and_respond_to_edits() {
+        fn jog_turn(t: f32) -> LimbInput {
+            let dir = if t < 1.2 { [0.0, 0.32] } else { [0.32, 0.0] };
+            LimbInput { move_dir: dir, ..Default::default() }
+        }
+        let look = |w: &ParkourWorld| (w.move_clock.now, w.rendered_bones().joints());
+        let (moves, base) = play("", 2.6, jog_turn, look);
+        assert!(moves.contains(&Move::TurnJog), "expected TurnJog in {moves:?}");
+        let (_, edited) = play("joint,turn-jog,l_arm,0.00,40\njoint,turn-jog,r_arm,0.00,40\n", 2.6, jog_turn, look);
+        let mut hand_diff = 0.0f32;
+        for (a, b) in base.iter().zip(&edited) {
+            if a.0.is_some_and(|m| m.what == Move::TurnJog) {
+                hand_diff = hand_diff.max(a.1[RigBone::LeftHand as usize].distance(b.1[RigBone::LeftHand as usize]));
+            }
+        }
+        assert!(hand_diff > 0.05, "turn-jog hand moved {hand_diff} m");
+
+        let (step_moves, step_base) = into_obstacle("pallet-walk", "", look);
+        assert!(step_moves.contains(&Move::StepOver), "expected StepOver in {step_moves:?}");
+        let mut step_edits = String::new();
+        for i in 0..50 {
+            let t = i as f32 * 0.05;
+            step_edits += &format!("joint,step-over,l_knee,{t:.2},35\njoint,step-over,r_knee,{t:.2},35\n");
+        }
+        let (_, step_edited) = into_obstacle("pallet-walk", &step_edits, look);
+        let mut step_foot_diff = 0.0f32;
+        for (a, b) in step_base.iter().zip(&step_edited) {
+            if a.0.is_some_and(|m| m.what == Move::StepOver) {
+                step_foot_diff = step_foot_diff
+                    .max(a.1[RigBone::LeftFoot as usize].distance(b.1[RigBone::LeftFoot as usize]))
+                    .max(a.1[RigBone::RightFoot as usize].distance(b.1[RigBone::RightFoot as usize]));
+            }
+        }
+        assert!(step_foot_diff > 0.03, "step-over swinging foot moved {step_foot_diff} m");
+    }
+
+    #[test]
+    fn getting_up_leg_edits_keep_planted_feet_put() {
+        let moves = fall_and_get_up("", 9.0, |_| ()).0;
+        let up = moves.iter().find(|m| m.is_get_up()).unwrap().name();
+        let mut edits = String::new();
+        for i in 0..50 {
+            for (joint, by) in [("l_thigh", 30), ("r_thigh", 30), ("l_knee", 30), ("r_knee", 30)] {
+                edits += &format!("joint,{up},{joint},{:.1},{by}\n", i as f32 * 0.1);
+            }
+        }
+        let look = |w: &ParkourWorld| (w.fall.phase == FallPhase::GettingUp).then(|| w.rendered_bones());
+        let (was, now) = (fall_and_get_up("", 9.0, look).1, fall_and_get_up(&edits, 9.0, look).1);
+        for (a, b) in was.iter().zip(&now) {
+            let (Some(a), Some(b)) = (a, b) else { continue };
+            assert!(b.lowest_skin() > -0.06, "{} m into the floor", b.lowest_skin());
+            let (ja, jb) = (a.joints(), b.joints());
+            for end in [RigBone::LeftFoot, RigBone::RightFoot].map(|b| b as usize) {
+                if ja[end].y < 0.12 && ja[0].y > 0.35 {
+                    let off = ja[end].distance(jb[end]);
+                    assert!(off < 0.06, "a planted foot moved {off} m from its spot");
+                }
             }
         }
     }

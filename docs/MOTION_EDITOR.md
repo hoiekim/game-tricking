@@ -14,21 +14,23 @@ Then open http://127.0.0.1:7878. `Ctrl+C` in the terminal stops it, and `cargo m
 
 ## Picking a motion
 
-The list on the left has every scene of the [motion guard](MOTION_GUARD.md), in its groups, the walk, and three more ways of getting up. A dot marks motions with edits. "watch" marks the camera's scenes and the walk over a pallet, which can be played and checked but not edited: their motion is edited under its own name.
+The list on the left has every scene of the [motion guard](MOTION_GUARD.md), in its groups, the walk, and three more ways of getting up. A dot marks motions with edits. Every scene has controls for all body parts (hips and back, head, arms, and legs); the camera scenes edit their underlying motion directly.
 
 | Motion | What you can edit |
 |---|---|
 | Walking, jogging, sprinting | Every part over one stride, and the timing of the steps |
-| Turns and curves | How far the body leans into the turn, and how quickly it turns, for the jog and the sprint |
-| Standing | One held pose |
-| Setting off and stopping | Back, head and arms over time |
+| Turns and curves | How far the body leans into the turn, how quickly it turns, and every joint through the turn (jog and sprint) |
+| Standing | One held pose (every joint) |
+| Setting off and stopping | Every joint over time (planted feet stay locked while swinging legs follow edits) |
 | Jumps, speed vault, safety roll, all other tricks | Every joint over time; for most also how hard the push is and how long the wind-up takes |
-| Landing | Every joint on the way down and after touchdown; for a shaky landing the back, head and arms, while the legs step where balance needs them |
-| Falling | Where arms, legs, head and back reach before the impact, and how early the character sees the fall coming |
-| Getting up | Back, head, arms and hip height over time, and how quickly it gets up |
-| At a wall | The held pose, how high and how far apart the hands lie on the wall, and how far away the body stands |
-| Running along a wall | The turn, as in every turn of the jog |
-| Hits and trips | How the hands come up and how early, the back, head and arms while stumbling, and the reach if it ends in a fall |
+| Landing | Every joint on the way down, after touchdown, and while catching a shaky landing |
+| Falling | Every joint before the impact, and how early the character sees the fall coming |
+| Getting up | Every joint over time and how quickly it gets up (hands and feet on the floor stay put while lifted limbs follow edits) |
+| At a wall | Every joint, how high and how far apart the hands lie on the wall, and how far away the body stands (palms stay on the wall) |
+| Running along a wall | The turn lean/rate and every joint through the jog turn |
+| Walking over a pallet | Every joint while stepping over the pallet (planted feet stay put while swinging legs follow edits) |
+| Hits and trips | How early the hands come up, every joint while stumbling, and the reach if it ends in a fall |
+| Camera scenes | Every joint of the underlying motion (`turn-sprint`, `back-flip`, or `cart-full`) |
 
 ## Walking, jogging and sprinting
 
@@ -81,7 +83,7 @@ A fall can be edited up to the impact. From then on the muscles let go and the b
 
 A hit is like a fall: what the obstacle does to the body is up to physics, and you edit what the character does about it. Before a hit the hands come up; after it the character stumbles while the legs step where balance needs them. Arms held higher or a back bent further make the body bounce off differently, so look at the whole scene after an edit. The hands coming up are also part of the way to a vault or a wall kick.
 
-Standing at a wall, the hands stay on it, so they have sliders and no joints to drag. A low obstacle isn't seen coming, so a trip has no hands to bring up.
+Standing at a wall, palms stay on the wall while sliders and per-side arm edits move them along it and shape the elbows. A low obstacle isn't seen coming, so a trip has no hands to bring up.
 
 ### Getting up
 
@@ -140,10 +142,8 @@ When the running code itself changes, saved offsets sit on top of the new motion
 
 ## What can't be edited here yet
 
-- The legs while the foot is on the ground: they are solved from the hip and the planted foot. Change the hip height, the landing spot, the distance between the feet or the time on the ground instead.
-- The left and the right side of a stride separately.
-- How a body tumbles after an impact, which physics decides, and the legs while getting up, which stand where the recording has them.
-- What an obstacle does to the body in a hit or a trip, which physics decides too.
-- The legs while setting off and stopping, which follow the steps, and while catching a shaky landing or stumbling after a hit.
+- A foot while it is planted on the ground during a stride, setting off, stopping, turning, stepping over a pallet, or getting up: planted feet stay locked so they never slide. Change the hip height, the swinging leg, the landing spot, the distance between the feet, or the time on the ground instead.
+- The left and the right side of a steady stride separately.
+- How a body tumbles after an impact, and what an obstacle does to the body in a hit or a trip, which physics decides.
 
 The check has no scene for the walk and for the second and third ways of getting up, so it doesn't notice an edit to those by itself. The walk still shows in setting off, stopping and turning.

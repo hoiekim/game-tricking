@@ -305,6 +305,8 @@ pub struct FootLockSolver {
     pub land_ahead: f32,
     /// Hand edits to add at the current speed (`crate::motion_edits`), set before every update.
     pub edit: RunEdit,
+    /// Pelvis height offset from the single move under way (m, positive = higher).
+    pub move_hip_offset: f32,
     /// Gait phase, stance share and facing of the last update, for the edits to the pose.
     moment: Option<RunMoment>,
 }
@@ -331,6 +333,7 @@ impl Default for FootLockSolver {
             leg_len: 0.85,
             land_ahead: 0.0,
             edit: RunEdit::default(),
+            move_hip_offset: 0.0,
             moment: None,
         }
     }
@@ -619,7 +622,8 @@ impl FootLockSolver {
                     shin_len,
                     self.foot_length,
                 )
-                + 0.01 * edit.at(Channel::HipHeight, body.cycle_phase);
+                + 0.01 * edit.at(Channel::HipHeight, body.cycle_phase)
+                + self.move_hip_offset;
             (hip_phys - target) * w
         } else {
             0.0

@@ -927,7 +927,7 @@ function showMotions() {
     name.textContent = m.title;
     b.append(name);
     if (!m.gait && !m.moves.length) b.append(Object.assign(document.createElement('small'), { textContent: 'watch' }));
-    b.className = (m.cycle ? used(m.gait) : m.gait ? turned(m.gait) : m.moves.some(used)) ? 'edited' : '';
+    b.className = (m.cycle ? used(m.gait) : (m.gait && turned(m.gait)) || m.moves.some(used)) ? 'edited' : '';
     b.setAttribute('aria-current', m === motion);
     b.onclick = () => setMotion(m.id);
     items.push(b);

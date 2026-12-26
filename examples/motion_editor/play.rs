@@ -58,8 +58,16 @@ fn moves(s: &Scenario) -> Vec<Move> {
         "landing-failed" => vec![Move::Catch, Move::Brace],
         _ if s.kind == Kind::Fall => vec![Move::Brace],
         "wall-walk" | "wall-slant-walk" => vec![Move::Meet, Move::AtWall],
+        "wall-along-jog" => vec![Move::TurnJog],
         "wall-hit-jog" | "wall-hit-sprint" | "crate-hit-sprint" => vec![Move::Meet, Move::Stagger],
         "trip-pallets-jog" => vec![Move::Stagger, Move::Brace],
+        "step-pallet-walk" => vec![Move::StepOver],
+        "camera-side-key" => vec![Move::TurnSprint],
+        "camera-inverted-back-flip" => vec![Move::BackFlip],
+        "camera-inverted-cart-full" => vec![Move::CartFull],
+        _ if matches!(s.kind, Kind::Turn { .. } | Kind::Curve { .. }) => {
+            vec![if s.id.ends_with("sprint") { Move::TurnSprint } else { Move::TurnJog }]
+        }
         _ if s.kind == Kind::GetUp => way_up(s),
         id => Move::from_name(id).into_iter().collect(),
     }
@@ -70,6 +78,7 @@ fn gait(s: &Scenario) -> Option<Gait> {
         Kind::Turn { .. } | Kind::Curve { .. } if s.id.ends_with("sprint") => Some(Gait::Sprint),
         Kind::Turn { .. } | Kind::Curve { .. } => Some(Gait::Jog),
         Kind::Obstacle if s.id == "wall-along-jog" => Some(Gait::Jog),
+        Kind::Camera { .. } if s.id == "camera-side-key" => Some(Gait::Sprint),
         _ => None,
     }
 }
@@ -79,21 +88,21 @@ fn note(s: &Scenario) -> &'static str {
     let moves = moves(s);
     match s.kind {
         Kind::Turn { .. } | Kind::Curve { .. } => {
-            "The steps are the run's own: edit those under Jogging or Sprinting. Here you set how the body takes the turn."
+            "The steps are the run's own (edit those under Jogging or Sprinting). Here you set how the body takes the turn and its pose through it; planted feet stay locked to the floor while swinging legs follow your edits."
         }
-        Kind::Obstacle if gait(s).is_some() => "The steps are the jog's own: edit those under Jogging. Here you set how the body takes the turn, as in every turn of a jog.",
-        _ if moves.contains(&Move::AtWall) => "The hands come up, and then one pose is held while the character stands at the wall. The hands lie on the wall: move them with the sliders.",
-        _ if moves.contains(&Move::Meet) => "You set how the hands come up before the hit, and the back, head and arms while stumbling after it. The hit itself is up to physics, and the legs step where balance needs them.",
-        _ if moves == [Move::Stagger, Move::Brace] => "You set the back, head and arms while stumbling, and where the body reaches in the fall. The hit and the tumble are up to physics.",
-        Kind::Obstacle => "The steps are the walk's own, lifted over the pallet by the game: edit them under Walking straight ahead, and watch here what that does.",
-        _ if moves.contains(&Move::Brace) => "You set how the body braces: where arms, legs and head reach before the impact, and how early. After it the muscles let go and physics does the rest. Every fall shares these edits.",
-        _ if moves == [Move::Catch] => "You set the back, head and arms. The legs step where balance needs them.",
+        Kind::Obstacle if gait(s).is_some() => "The steps are the jog's own (edit those under Jogging). Here you set how the body takes the turn and its pose through it, shared with other jog turns.",
+        _ if moves.contains(&Move::AtWall) => "The hands come up, and then one pose is held while the character stands at the wall. Palms stay on the wall: sliders and arm edits move them along it and shape the elbows.",
+        _ if moves.contains(&Move::Meet) => "You set how the hands come up before the hit, and every body part while stumbling after it. The hit itself is up to physics.",
+        _ if moves == [Move::Stagger, Move::Brace] => "You set every body part while stumbling, and where the body reaches in the fall. The hit and the tumble are up to physics.",
+        _ if moves == [Move::StepOver] => "The steps are the walk's own, lifted over the pallet. Here you can edit every body part while stepping over it; planted feet stay put while swinging legs follow your edits.",
+        _ if moves.contains(&Move::Brace) => "You set how the body braces: where arms, legs, head and back reach before the impact, and how early. After impact the muscles let go and physics does the rest. Every fall shares these edits.",
+        _ if moves == [Move::Catch] => "You set what every body part aims for while catching the landing; shifting the legs changes where they step to recover balance.",
         Kind::Landing => "You set what the joints aim for while the body comes down and lands. Every plain landing shares these edits, also those of jumps and tricks.",
-        Kind::GetUp => "This follows a recording. Hands and feet on the floor stay on their spots, and the body moves between them. The game picks the recording by how the body lies.",
-        Kind::Camera { .. } => "This one is about the camera. Edit the motion itself under Running or Tricks.",
+        Kind::GetUp => "This follows a recording. Hands and feet on the floor stay on their spots, and lifted arms and legs move with your edits. The game picks the recording by how the body lies.",
+        Kind::Camera { .. } => "This scene checks the camera; edits here adjust the underlying motion itself (shared with Turning or Tricks).",
         _ if moves.is_empty() => "You can watch and check this one, but not edit it yet.",
         Kind::Stand => "One pose, held while the character stands.",
-        Kind::StartStop => "Edits here also reach the run-up of jumps and tricks.",
+        Kind::StartStop => "Edits here also reach the run-up of jumps and tricks. Planted feet stay locked to the floor while swinging legs follow your edits.",
         _ => "You set what the joints aim for. Physics decides the flight, so a tighter tuck turns faster, and a joint can stop short of its aim.",
     }
 }
@@ -238,8 +247,13 @@ mod tests {
         for id in ids {
             assert!(list.contains(&format!("\"id\":{}", quote(&id))), "{id} is missing from the list");
             let s = find(&id).unwrap();
+            let ms = moves(&s);
+            if s.kind != Kind::Gait {
+                assert!(!ms.is_empty(), "{id} has no editable moves");
+            }
             let played = s.play(0.0, &RunEdits::default());
-            for m in moves(&s) {
+            for m in ms {
+                assert_eq!(m.joints().count(), Joint::ALL.len(), "{} misses joints", m.name());
                 let seen = played.live.iter().filter_map(|l| l.moment).any(|now| now.what == m);
                 assert!(seen, "{id} never gets to {}", m.name());
             }

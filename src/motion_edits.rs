@@ -504,7 +504,6 @@ mod tests {
             "key,crawl,foot_height,0.6,1",
             "joint,front-flip,l_knee,0.52,1",
             "joint,front-flip,nose,0.5,1",
-            "joint,stop,l_knee,0.5,1",
             "number,stand,push_strength,5",
             "key,jog,nose,0.6,1",
             "key,jog,foot_height,0.61,1",
