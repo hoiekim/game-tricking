@@ -127,6 +127,10 @@ pub struct PushOff {
     vaulting: bool,
     /// The body has seen the floor coming and opens out of a tuck to meet it with the feet.
     opening: bool,
+    /// How long it has been opening (s).
+    reaching_for: f32,
+    /// The tuck of this side flip was pressed: the body stays folded until the floor comes into sight.
+    folded: bool,
     /// Running side-flip roll direction (+1 = over right shoulder, -1 = over left, 0 = none).
     pub(crate) side_flip_dir: f32,
     /// Target 90-degree quarter-turned facing yaw for the running side-flip punch/block.
@@ -205,6 +209,29 @@ impl PushOff {
         self.side_flip_dir != 0.0 && (self.is_pushing() || self.throw_left > 0.0)
     }
 
+    /// How far into the coil a side flip is `[0, 1]`, for its pose.
+    pub(crate) fn coil_share(&self) -> f32 {
+        crate::get_up::smootherstep(self.time / (self.gather_time * 0.8).max(1e-3))
+    }
+
+    /// Since toe-off (s).
+    pub(crate) fn launch_age(&self) -> f32 {
+        self.launch_age
+    }
+
+    pub(crate) fn reaching(&self) -> bool {
+        self.opening
+    }
+
+    /// How long the legs have been reaching for the floor (s).
+    pub(crate) fn reaching_for(&self) -> f32 {
+        self.reaching_for
+    }
+
+    pub(crate) fn folded_up(&self) -> bool {
+        self.folded
+    }
+
     /// Asymmetric side-flip arm set: `(dir, phase)` where `dir` is `+1` (over right shoulder) or
     /// `-1` (over left), `phase < 0` during the quarter-turn block load, and `phase > 0` during
     /// the explosive leading-arm-down / trailing-arm-up-and-over throw.
@@ -281,6 +308,10 @@ impl PushOff {
     pub fn shape_input(&self, mut input: LimbInput) -> LimbInput {
         if self.opening {
             input.arm_tuck = false;
+        } else if self.launched && self.folded {
+            // Once folded up, a side flip stays so until it sees the floor.
+            input.arm_tuck = true;
+            input.torso_roll = self.side_flip_dir;
         }
         let t = &self.throw;
         match self.phase {
@@ -367,6 +398,9 @@ impl ParkourWorld {
         self.push.launch_age += dt;
         self.push.throw_left = (self.push.throw_left - dt).max(0.0);
         self.push.track_holds(dt, input);
+        self.push.folded &= self.push.launched;
+        self.push.folded |= self.push.launched && self.push.side_flip_dir != 0.0 && input.arm_tuck;
+        self.push.reaching_for = if self.push.opening { self.push.reaching_for + dt } else { 0.0 };
         let support = self.foot_support();
 
         // Touchdown: the ground can act again once the body falls and a foot arrives.
@@ -525,7 +559,8 @@ impl ParkourWorld {
         let swinging = self.push.throw.kick_left || self.push.throw.kick_right;
         let legs = match support.count() {
             2 => 1.0,
-            _ if swinging || running > 0.5 => SWING_LEG_SHARE,
+            // (A side flip always goes off one leg, with the other one swinging up behind.)
+            _ if swinging || running > 0.5 || self.push.side_flip_dir != 0.0 => SWING_LEG_SHARE,
             _ => ONE_LEG_SHARE,
         };
         // Torso: an upright trunk swings up with the push. One already folded can't, and it tips
@@ -534,6 +569,8 @@ impl ParkourWorld {
         let folded = (folded_x + spine[2].abs() / 0.50 + torso_up.y.clamp(-1.0, 1.0).acos() / 1.1)
             .mul_add(0.62, -0.08)
             .clamp(0.0, 1.0);
+        // (Tipping over the planted foot is how a side flip is loaded: the trunk still goes with the push.)
+        let folded = if self.push.side_flip_dir != 0.0 { self.side_style.folded } else { folded };
         // A run-up planted on stiff legs turns part of its speed upward.
         let run = (telem.speed_horiz * 0.18).min(1.0);
         let speed = (FULL_PUSH_SPEED * stroke.sqrt() + run) * legs * (1.0 - 0.52 * folded) * self.push_effort();
@@ -637,6 +674,10 @@ impl ParkourWorld {
         let moment = if self.push.vaulting {
             let tip = (self.vault_tips() - l_before) * (dt / left.max(dt)).min(1.0);
             tip.cap_magnitude(MAX_LEVER * impulse)
+        } else if self.push.side_flip_dir != 0.0 {
+            // The body throws itself round only as hard as the time in the air asks for.
+            let turn = (self.side_flip_turn(target.y) - l_before) * (dt / left.max(dt)).min(1.0);
+            turn.cap_magnitude(MAX_LEVER * impulse) + Vector::y() * (lever.y * impulse)
         } else if lever.norm() > 0.01 {
             lever * impulse
         } else {
@@ -689,9 +730,6 @@ impl ParkourWorld {
         // sets high with moderated forward takeoff torque and finishes rotation cleanly inside the deep tuck.
         if t.pitch > 0.0 && !t.kick_left && !t.kick_right && t.roll.abs() <= t.pitch.abs() {
             pitch *= 0.75;
-        }
-        if self.push.side_flip_dir != 0.0 {
-            roll *= 0.91;
         }
         let lever = if t.kick_left || t.kick_right { KICK_LEVER } else { MAX_LEVER };
         (right * pitch - fwd * roll) * lever + Vector::y() * (turn * MAX_TURN_LEVER)
@@ -830,6 +868,11 @@ impl ParkourWorld {
         let time = (vel.y + (vel.y * vel.y + 2.0 * g * drop).max(0.0).sqrt()) / g;
         // Legs reach for the floor just before it arrives, even if the turn came up a little short.
         let reach = time < 0.16 && spine.dot(&up) > 0.0;
+        if self.push.side_flip_dir != 0.0 && self.push.folded {
+            let s = &self.side_style;
+            let short = s.lands_short + s.brakes * vel.xz().norm();
+            return reach || left - short.to_radians() <= size / s.reach_inertia * time;
+        }
         reach || left <= size / OPEN_INERTIA * time
     }
 

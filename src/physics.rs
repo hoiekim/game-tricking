@@ -523,6 +523,8 @@ pub struct ParkourWorld {
     pub step_landed_speed: f32,
     /// Vault over an obstacle: run-up, push of a leg, push of the hand
     pub vault: crate::vault::Vault,
+    /// How the body moves in a side flip
+    pub side_style: crate::side_flip::SideStyle,
     /// Seconds until a vault in the air comes down (0 when there is none)
     pub speed_vault_timer: f32,
     /// Smoothly blended grounded tuck / crouch intensity `[0..1]` when holding Shift on the ground
@@ -732,6 +734,7 @@ impl ParkourWorld {
             step_vaulted: false,
             step_cleared: false,
             vault: crate::vault::Vault::default(),
+            side_style: crate::side_flip::SideStyle::default(),
             step_rolled: false,
             step_wall_kicked: false,
             step_landed_speed: 0.0,
@@ -1666,6 +1669,7 @@ impl ParkourWorld {
             &pose_ctx,
         );
         self.shape_vault(&mut raw_pose);
+        self.shape_side_flip(&mut raw_pose, telem.feet_grounded);
         self.edit_aim(&mut raw_pose, &self.joint_limits);
         self.trick_program
             .apply_pose(&mut raw_pose, &self.joint_limits);

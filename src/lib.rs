@@ -24,6 +24,7 @@ pub mod posture;
 pub mod push_off;
 pub mod safety_roll;
 pub mod shaders;
+pub mod side_flip;
 pub mod steps;
 pub mod subconscious;
 pub mod touch_controls;
