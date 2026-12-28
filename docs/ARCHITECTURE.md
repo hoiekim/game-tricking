@@ -15,6 +15,7 @@ game-tricking/
 │   ├── main.rs                # Bevy App wiring, input mapping, head-orbit camera, capture modes
 │   ├── physics.rs             # Rapier 3D 11-body/10-joint ragdoll, motors, conservation laws, ActionMode, VisualState
 │   ├── cartwheel.rs           # Cartwheel & Cart-Full controller: lunge, hand-plant anchors, snap-down, rebound punch
+│   ├── cart_full.rs           # Cart-Full after recorded people: over the hands, onto both feet, jump, full twist
 │   ├── safety_roll.rs         # Physics-gated Parkour Forward Safety Roll controller & momentum flow
 │   ├── wall_kick.rs           # Airborne wall-kick foot readiness, wall foot-plant contact, and push-off
 │   ├── subconscious.rs        # Procedural animation, dominance blending, anatomical ROM limits

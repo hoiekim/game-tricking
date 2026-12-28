@@ -33,6 +33,7 @@ mod draw;
 pub mod game;
 pub mod list;
 pub mod measure;
+mod on_hands;
 mod page;
 pub mod person;
 mod player_view;

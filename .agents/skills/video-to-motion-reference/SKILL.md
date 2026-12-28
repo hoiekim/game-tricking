@@ -25,7 +25,8 @@ clip.mp4 --pose.py--> joints.npz --bake.py--> motion_guard/person/SCENE/NAME.tra
   else plainly made, such as television footage in a code repository.
 - **More people are better.** One person's habit isn't how the trick is done. The CMU recordings
   (<http://mocap.cs.cmu.edu>, free for all uses, BVH copies in `una-dinosauria/cmu-mocap` on GitHub) have back
-  flips (87_03, 87_04, 88_01), a side flip (90_08) and cartwheels (49_06 to 49_08, 90_02 to 90_04).
+  flips (87_03, 87_04, 88_01), a side flip (90_08), cartwheels (49_06 to 49_08, 90_02 to 90_04, 87_05), a cartwheel straight into a
+  back flip (88_05, 0 to 2.6 s in the file) and a back flip with a full twist (88_02, 26.0 to 27.35 s).
 
 The clips used so far are in the `.csv` files, on their `source` line.
 
@@ -81,6 +82,12 @@ Read what it prints:
 | free fall | 9 to 11 m/s2, less than 20° from straight down, less than 5 cm off a parabola | the camera walked, the person changed size, or take-off and touchdown are wrong: `--top` says about when the body is highest |
 | clock | 0.9 to 1.1 for a clip at normal speed | slowed-down film, or a wrong frame rate in the file. The CMU copies say 120 and are about 60 per second, so 2.1 is right for them |
 | views disagree | about 2 cm on average | the model was guessing: look at `joints.jpg` again |
+
+If the person goes round the other way than the game, add `--mirror`.
+
+**When nobody on file does the whole trick,** two recordings can stand in for it: one for the way into the jump, one for the flight and landing.
+Bake both, with `--out` somewhere outside the repository, then `python3 scripts/video_reference/join.py FIRST.track SECOND.track OUT.track`. The
+`.csv` and the video say that it is two recordings. Say so too when you report, and don't judge the moment of take-off by it.
 
 The clock comes from free fall: whatever the size of the person or the speed of the film, the take is played
 so that the body falls at 9.81 m/s² in the character's size.

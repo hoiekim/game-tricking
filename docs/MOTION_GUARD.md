@@ -66,6 +66,7 @@ scenes also have real people on file, in `motion_guard/person/SCENE/`, as poses 
 | `back-flip` | one from a video, three motion-capture takes of two people |
 | `front-flip` | one from a video |
 | `corkscrew` | the run-up and take-off of a double cork, from a video |
+| `cart-full` | two motion-capture takes joined at take-off: a cartwheel into a back flip, and a back flip with a full twist |
 
 - **What is compared:** the line "Like a person" in the requirement. For example `arms_up 30`: the arms may be raised at
   take-off up to 30° less than the least, or more than the most, of the people on file. The `pose_` numbers are the average
@@ -74,6 +75,8 @@ scenes also have real people on file, in `motion_guard/person/SCENE/`, as poses 
   only reported. One that grows by more than half its margin, or a new one, is `BROKEN`.
 - **When it comes closer,** the report says so. `cargo motion-guard note-gaps SCENE` then keeps the smaller gap. Don't run it to
   hide one that grew.
+- **Out of a cartwheel,** a scene also has numbers for the hands, the way down onto both feet, and the twist (`on_hands.rs`). Time with a
+  hand on the floor doesn't count as flight. Game and person are lined up at the first hand, the last hand, the feet and take-off.
 - **It approves nothing.** An approved scene stays approved however far it is from the people on file.
 - **Style is not a fault.** The game pulls bodies down at 14.5 m/s², half as much again as the Earth, and jumps higher to make up for it.
   "Hips rise" is therefore off in every trick. Whether that is right is for a person to say.

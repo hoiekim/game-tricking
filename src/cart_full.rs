@@ -13,17 +13,19 @@ use crate::subconscious::CoordinatedPoseTargets;
 type V = Vector<Real>;
 
 /// How long both feet push at the floor (s). The recorded pushes last 0.15 to 0.17 s.
-const PUSH_TIME: f32 = 0.15;
+const PUSH_TIME: f32 = 0.16;
 /// Speed the jump leaves the floor with, up and along the run (m/s).
-const JUMP: f32 = 5.6;
-const JUMP_ALONG: f32 = 1.6;
+const JUMP: f32 = 5.28;
+const JUMP_ALONG: f32 = 1.5;
 /// How much of a turn over and of a twist the feet get out of the floor.
-const TURN_OVER: f32 = 0.160;
-const TURN_ROUND: f32 = 6.0;
+const TURN_OVER: f32 = 0.159;
+const TURN_ROUND: f32 = 14.0;
+/// How far the arms and head steer the twist on in the air (1 is all the way).
+const STEER: f32 = 0.87;
 /// How far the trunk has turned over when the feet leave the floor (deg).
 const TAKEOFF_LEAN: f32 = 352.0;
 /// The hands leave the floor when the trunk has turned over this far (deg)...
-const HANDS_LEAVE: f32 = 238.0;
+const HANDS_LEAVE: f32 = 242.0;
 /// ...with a push that sends the shoulders up at no more than this (m/s).
 const HAND_PUSH: f32 = 0.3;
 /// The body stays wrapped for this share of the flight, and then takes this long to open (s).
@@ -509,7 +511,7 @@ impl ParkourWorld {
             CartFullStage::None => None,
             CartFullStage::Twist(_) => Some([24000.0, 280.0]),
             CartFullStage::Down => Some([14000.0, 200.0]),
-            _ => Some([14000.0, 200.0]),
+            _ => Some([26000.0, 270.0]),
         }
     }
 
@@ -535,7 +537,11 @@ impl ParkourWorld {
         } else if let CartFullStage::Twist(_) = self.cartwheel.full {
             // From then on it takes a set time, however long the keys are held.
             let turning = !self.push.opening;
-            input.head_turn = if turning { self.cartwheel.queued_twist.signum() } else { 0.0 };
+            input.head_turn = if turning {
+                self.cartwheel.queued_twist.signum() * STEER
+            } else {
+                0.0
+            };
             input.arm_tuck = turning;
         }
     }
@@ -648,7 +654,9 @@ impl ParkourWorld {
                 self.cartwheel.rebound_queued = true;
                 self.cartwheel.snapdown_timer = 0.30;
                 self.turn_facing_back(dt);
-                if soles.iter().all(|c| *c < 0.06) && turned > 235.0 {
+                let near = |far: f32| soles.iter().all(|c| *c < far);
+                // (Both, or one that carries already and the other just about to.)
+                if turned > 235.0 && (near(0.06) || near(0.12) && soles.iter().any(|c| *c < 0.015)) {
                     self.cartwheel.snapdown_timer = 0.0;
                     self.cartwheel.punch_timer = PUSH_TIME;
                     self.cartwheel.full = CartFullStage::OnFeet(0.0);

@@ -389,7 +389,8 @@ impl<'a> Scene<'a> {
         if let Some((take, flight, turn)) = self.person {
             let (pose, planted) = person::beside(take, flight, turn, t, Self::center(self.m.now, t));
             let figures = vec![(Stick::of(&pose, planted), RECORDED, thin)];
-            out.push(Panel { name: "Real person".into(), t, color: RECORDED[1], center: pose.pelvis, eyes: vec![], figures });
+            let name = if take.joined { "Real people, two recordings" } else { "Real person" };
+            out.push(Panel { name: name.into(), t, color: RECORDED[1], center: pose.pelvis, eyes: vec![], figures });
         }
         let now = Self::stick(self.m.now, t);
         let here = Self::center(self.m.now, t);
