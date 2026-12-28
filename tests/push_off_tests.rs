@@ -219,12 +219,23 @@ fn angular_momentum_stays_constant_in_the_air() {
 #[test]
 fn a_flip_needs_a_tuck_to_come_around() {
     let arch = LimbInput { arm_raise: 1.0, ..bend(-1.0, 0.0) };
-    let open = jump(&mut on_floor(), arch, |_| LimbInput::default());
-    let tucked =
-        jump(&mut on_floor(), arch, |t| LimbInput { arm_tuck: t < 1.2, ..Default::default() });
+    // People come out of a back flip with the trunk still well forward, over feet that are down already.
+    // So what counts is who stands a second later, not who is upright in the air.
+    let flip = |after: fn(f32) -> LimbInput| {
+        let mut w = on_floor();
+        let j = jump(&mut w, arch, after);
+        let mut upright = false;
+        for _ in 0..60 {
+            let tel = w.step(DT, LimbInput::default());
+            upright = tel.torso_up_dot > 0.9 && tel.head_pos[1] - tel.ground_y > 1.3 && !tel.fall_phase.is_down();
+        }
+        (j, upright)
+    };
+    let (open, open_stands) = flip(|_| LimbInput::default());
+    let (tucked, tucked_stands) = flip(|t| LimbInput { arm_tuck: t < 1.2, ..Default::default() });
     println!("[flip] landing up: open {:+.2}, tucked {:+.2}", open.landing_up, tucked.landing_up);
-    assert!(tucked.lowest_up < -0.8 && tucked.landing_up > 0.5, "a tucked backflip must come around");
-    assert!(open.landing_up < tucked.landing_up - 0.3, "a stretched one must come up short");
+    assert!(tucked.lowest_up < -0.8 && tucked_stands, "a tucked backflip must come around");
+    assert!(open.landing_up < tucked.landing_up - 0.3 && !open_stands, "a stretched one must come up short");
 }
 
 #[test]

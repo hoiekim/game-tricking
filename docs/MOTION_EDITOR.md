@@ -145,16 +145,18 @@ When the running code itself changes, saved offsets sit on top of the new motion
 
 ## Trick Studio (authoring custom physics tricks)
 
-Click **Trick Studio** in the top bar (or open `#studio`) to create, clone, tune, and save brand-new data-driven tricks under `assets/tricks/*.trick` without writing Rust code.
+Click **Trick Studio** in the top bar (or open `#studio`) to create, clone, tune, combo-chain, and save brand-new data-driven tricks under `assets/tricks/*.trick` without writing Rust code — and trigger them directly in live gameplay.
 
-Each `.trick` file defines an approach (`stand`, `walk`, `jog`, `sprint`, and optional `flat`, `wall`, or `crate` arena) followed by an ordered list of **event-gated physical phases** (`gather`, `push`, `tuck`, `open`, etc.):
+Each `.trick` file defines an approach (`stand`, `walk`, `jog`, `sprint`), an arena (`flat`, `wall`, `crate`, `rail`, or `custom:dist:height:depth:width`), an optional combo-chain predecessor (`approach,...,<prev_trick_id>`), live gameplay trigger rules (`trigger,key=3..9|0,from=...,min_speed=...,combo_from=...`), and an ordered list of **event-gated physical phases** (`gather`, `push`, `tuck`, `open`, etc.):
 
 - **Exit conditions:** advance phases on real physical events (`time`, `airborne_or`, `grounded_or`, `hand_down_or`, `inverted_or`, `upright_or`, `apex_or`, `height_below`), not just fixed seconds.
-- **Physics-honest contacts & pushes:** takeoff impulses (`up`, `fwd`, `side`, `flip`, `twist`, `roll`, `duration`) are clamped to human athletic bounds and **only fire when the phase declares a real surface contact** (`both_feet`, `single_foot_left`, `single_foot_right`, `both_hands`, `left_hand`, `right_hand`, `wall_foot`) and that limb physically touches a surface. Midair phases (`contact=none`) strictly conserve angular momentum.
-- **21-DOF anatomical pose targets + muscle stiffness:** every phase controls core, head, arms, legs, axial limb roll, grounded hip height, blend time, and per-phase motor stiffness.
+- **Physics-honest contacts, pushes & yaw turns:** takeoff impulses (`up`, `fwd`, `side`, `flip`, `twist`, `roll`, `duration`) and contact-gated horizontal reorientation (`yaw_turn`, `-180°..=180°` for Scoot/TDR/Round-off setups) are clamped to human athletic bounds and **only fire when the phase declares a real surface contact** (`both_feet`, `single_foot_left`, `single_foot_right`, `both_hands`, `left_hand`, `right_hand`, `wall_foot`) and that limb physically touches a surface. Midair phases (`contact=none`) strictly conserve angular momentum and ignore external pushes or yaw turns.
+- **Complete 26-DOF pose targets (22 physics DOFs + 4 distal style DOFs):** every phase controls every joint of the ragdoll (`bend`, `side_lean`, `twist`, `nod`, `look`, `head_tilt`, `l/r_arm`, `l/r_arm_out`, `l/r_arm_roll`, `l/r_elbow`, `l/r_thigh`, `l/r_thigh_out`, `l/r_thigh_roll`, `l/r_knee`) plus visual distal style DOFs (`l/r_wrist`, `l/r_ankle`), grounded hip height, blend time, blend curve (`ease`, `linear`, `step`), and per-phase motor stiffness. The single-move curve editor (`move_edits.rs`) exposes all **27 channels** (`hips_height` + the same 26 DOFs).
+- **In-phase joint curves:** any joint in any phase can carry a time-varying trajectory (`curve,<joint>,<mode>` + `key,<joint>,<u>,<deg>`) over normalized phase progress `u ∈ [0, 1]` using all five interpolation modes (`smooth`, `linear`, `segments`, `ease`, `step`).
+- **Live gameplay triggers & combo chaining:** bind any `.trick` file to in-game hotkeys `[3]`–`[9]` or `[0]` with eligibility rules (`from`, `min_speed`, `combo_from`), preview combo chains in Trick Studio via **Chain after trick**, and press `[F5]` in-game to hot-reload newly saved `assets/tricks/*.trick` files.
 - **Auto-Tune Landing:** runs a fast headless Rapier search over takeoff height, spin rate, and air-phase timing to find physically valid parameters that stick a clean upright landing on feet.
 
-Ships with three verified pure-physics starter tricks (`assets/tricks/webster.trick`, `aerial.trick`, and `gainer_flash.trick`), tested by `tests/trick_program_tests.rs`.
+Ships with five verified pure-physics starter tricks (`assets/tricks/webster.trick`, `aerial.trick`, `gainer_flash.trick`, `kong_vault.trick`, and `scoot.trick`), tested by `tests/trick_program_tests.rs`.
 
 ## What can't be edited here yet
 

@@ -24,7 +24,7 @@ const TURNING = ['turn_lean', 'turn_rate'];
 // Headings over the curves.
 const PARTS = [
   ['Hips and back', /^(hip|hips|trunk|back|chest|pelvis|bend|side|twist)_?/], ['Head', /^(head|nod|look)/],
-  ['Arms', /^(shoulder|elbow|[lr]_(arm|elbow))/], ['Legs', /^(foot|[lr]_(thigh|knee))/],
+  ['Arms', /^(shoulder|elbow|[lr]_(arm|elbow|wrist))/], ['Legs', /^(foot|[lr]_(thigh|knee|ankle))/],
 ];
 
 let setup, J, SLOTS;

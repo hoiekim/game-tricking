@@ -437,6 +437,10 @@ pub struct VisualState {
     pub(crate) ground_hand_drop: f32,
     /// Rate-limited rendered wrist orientations `[left, right]` during hand-plant approach/release.
     pub(crate) ground_hand_rot: [Option<[f32; 4]>; 2],
+    /// Optional visual wrist pitch offsets `[left, right]` (rad) from move edits or trick programs.
+    pub(crate) trick_wrist_pitch: [f32; 2],
+    /// Optional visual ankle/toe pitch offsets `[left, right]` (rad) from move edits or trick programs.
+    pub(crate) trick_ankle_pitch: [f32; 2],
 }
 
 impl Default for VisualState {
@@ -455,6 +459,8 @@ impl Default for VisualState {
             ground_hand_released: [false; 2],
             ground_hand_drop: 0.0,
             ground_hand_rot: [None; 2],
+            trick_wrist_pitch: [0.0; 2],
+            trick_ankle_pitch: [0.0; 2],
         }
     }
 }
@@ -514,6 +520,8 @@ pub struct ParkourWorld {
     pub takeoff_drive: TakeoffDrive,
     /// Foot push-off: coil, extension against the ground, free flight
     pub push: crate::push_off::PushOff,
+    /// The front or back flip under way (flip_form.rs).
+    pub flip: crate::flip_form::FlipForm,
     /// Previously applied joint targets for smooth slew-rate blending across conscious/subconscious transitions
     pub prev_pose: Option<crate::subconscious::CoordinatedPoseTargets>,
     /// Per-step tactile event flags pulsed on vault, roll, wall-kick, or touchdown
@@ -729,6 +737,7 @@ impl ParkourWorld {
             momentum: LimbMomentum::default(),
             takeoff_drive: TakeoffDrive::default(),
             push: crate::push_off::PushOff::default(),
+            flip: crate::flip_form::FlipForm::default(),
             prev_pose: None,
             step_vaulted: false,
             step_cleared: false,
@@ -1331,6 +1340,7 @@ impl ParkourWorld {
             let held = input;
             let input = self.update_fall(actual_dt, input, &pre);
             let mut input = self.finish_rotation(input);
+            self.follow_flip(actual_dt, &input);
             let pressed = input;
             // Once a vault has begun, the limbs are busy with it. Keys still held change nothing.
             if self.vault.is_active() {
@@ -1671,10 +1681,17 @@ impl ParkourWorld {
             &pose_ctx,
         );
         self.shape_vault(&mut raw_pose);
-        self.edit_aim(&mut raw_pose, &self.joint_limits);
+        self.shape_flip(&mut raw_pose, &input, telem);
+        self.visual.trick_wrist_pitch = [0.0; 2];
+        self.visual.trick_ankle_pitch = [0.0; 2];
+        self.edit_aim(&mut raw_pose);
         self.shape_cart_full(&mut raw_pose);
-        self.trick_program
-            .apply_pose(&mut raw_pose, &self.joint_limits);
+        self.trick_program.apply_pose(
+            &mut raw_pose,
+            &self.joint_limits,
+            &mut self.visual.trick_wrist_pitch,
+            &mut self.visual.trick_ankle_pitch,
+        );
 
         let in_trick_pose = input.arm_tuck
             || self.safety_roll.is_active()
@@ -2572,6 +2589,8 @@ impl ParkourWorld {
         let cmd_speed = cmd.norm();
         let mut desired_vel = if self.push.is_side_flip() && cmd_speed > 1e-3 {
             cmd * 0.72
+        } else if let Some(keeps) = self.plants_both_feet() {
+            pelvis_linvel.cap_magnitude(max_ground_speed) * keeps
         } else if cmd_speed > 1e-3 {
             let align = (cmd.dot(&heading_fwd) / cmd_speed).max(0.0);
             let sprint = ((self.gait_speed - SPRINT_TURN_FROM) / 2.0).clamp(0.0, 1.0);

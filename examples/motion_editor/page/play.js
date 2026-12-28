@@ -433,11 +433,19 @@ function jointValue(f, name) {
   }
   if (name === 'nod') { const u = up('head'); return Math.atan2(-dot3(u, axis(f, 'chest', 1)), dot3(u, up('chest'))) * DEG; }
   if (name === 'look') { const x = axis(f, 'head', 0); return Math.atan2(-dot3(x, axis(f, 'chest', 1)), dot3(x, axis(f, 'chest', 0))) * DEG; }
+  if (name === 'head_tilt') { const u = up('head'); return Math.asin(Math.max(-1, Math.min(1, dot3(u, axis(f, 'chest', 0))))) * DEG; }
   const s = name[0], b = LIMB[s], out = s === 'l' ? -1 : 1, part = name.slice(2);
   const bone = (from, to) => { const d = less(point(f, to), point(f, from)), l = Math.hypot(...d) || 1; return d.map((v) => v / l); };
   const from = (d, body) => (part.endsWith('_out')
     ? Math.asin(Math.max(-1, Math.min(1, out * dot3(d, axis(f, body, 0))))) * DEG
     : Math.atan2(-dot3(d, axis(f, body, 1)), dot3(d, minus(up(body)))) * DEG);
+  if (part === 'arm_roll') { const ax = axis(f, `${s}_arm`, 0); return Math.atan2(-dot3(ax, axis(f, 'chest', 1)), dot3(ax, axis(f, 'chest', 0))) * DEG; }
+  if (part === 'thigh_roll') { const ax = axis(f, `${s}_thigh`, 0); return Math.atan2(-dot3(ax, axis(f, 'hips', 1)), dot3(ax, axis(f, 'hips', 0))) * DEG; }
+  if (part === 'wrist') { return 0; }
+  if (part === 'ankle') {
+    const [sh, ft] = [bone(b.knee, b.ankle), bone(b.ankle, b.toe)];
+    return (Math.acos(Math.max(-1, Math.min(1, dot3(sh, ft)))) * DEG) - 90;
+  }
   if (part.startsWith('arm')) return from(bone(b.shoulder, b.elbow), 'chest');
   if (part.startsWith('thigh')) return from(bone(b.hip, b.knee), 'hips');
   const [p, q] = part === 'elbow' ? [bone(b.shoulder, b.elbow), bone(b.elbow, b.wrist)] : [bone(b.hip, b.knee), bone(b.knee, b.ankle)];
