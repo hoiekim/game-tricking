@@ -101,13 +101,15 @@ def read_video(path, args):
     hip = 0.5 * (P[:, I["l_hip"]] + P[:, I["r_hip"]])
     P = P + (hip / hip[:, 2:] * (smooth(hip[:, 2:], 10.0) - hip[:, 2:]))[:, None]
     P = np.einsum("tij,tkj->tki", turned, P) * [1, -1, -1]
-    return P, t, apart, unc.mean(1)
+    keep = (t >= args.cut[0]) & (t <= args.cut[1])
+    return P[keep], t[keep] - t[keep][0], apart[keep], unc.mean(1)[keep]
 
 
 def read_bvh(path, args):
     sys.path.insert(0, str(REPO / "scripts"))
     names, pos, ft = bvh(path)
-    m = {"pelvis": "Hips", "spine1": "Spine", "spine2": "Spine1", "neck": "Neck", "head": "Head", "nose": None}
+    # ("Spine1", "Neck" and both "Shoulder"s are one and the same spot: no direction can be taken between them.)
+    m = {"pelvis": "Hips", "spine1": "LowerBack", "spine2": "Spine", "neck": "Neck1", "head": "Head", "nose": None}
     for s, S in (("l_", "Left"), ("r_", "Right")):
         m.update({s + "hip": S + "UpLeg", s + "knee": S + "Leg", s + "ankle": S + "Foot", s + "foot": S + "ToeBase",
                   s + "toe": S + "ToeBase_end", s + "collar": S + "Shoulder", s + "shoulder": S + "Arm", s + "elbow": S + "ForeArm",
@@ -120,7 +122,9 @@ def read_bvh(path, args):
     t = np.arange(len(P)) * ft
     a, b = args.cut
     keep = (t >= a) & (t <= b)
-    return P[keep], t[keep] - t[keep][0], np.zeros((keep.sum(), len(NAMES))), np.zeros((keep.sum(), len(NAMES)))
+    # (The rest pose is the file's first frame, also when only a later part of it is used.)
+    rest = P[np.argmin(abs(t - (args.rest or 0)))]
+    return P[keep], t[keep] - t[keep][0], np.zeros((keep.sum(), len(NAMES))), rest
 
 
 def bvh(path):
@@ -176,8 +180,12 @@ def lowest(P, side):
     return np.min([p[:, 1] for p in pts], 0)
 
 
-def flight(P, t, guess=None):
+def flight(P, t, guess=None, seen=None):
     """Last frame on the floor, first frame back on it. Around the highest moment of the body."""
+    if seen:
+        low = np.minimum(lowest(P, "l_"), lowest(P, "r_"))
+        a, b = (int(np.argmin(abs(t - s))) for s in seen)
+        return a, b, (low[a - 1], low[b])
     com = center_of_mass(P)[:, 1]
     top = int(np.argmin(abs(t - guess))) if guess is not None else int(com.argmax())
     low = np.minimum(lowest(P, "l_"), lowest(P, "r_"))
@@ -205,7 +213,11 @@ def trunk_frames(P):
     """Axes of hips and chest, before the resting shape of the spine is taken out."""
     hip = 0.5 * (P[:, I["l_hip"]] + P[:, I["r_hip"]])
     pelvis = frame_of(P[:, I["spine2"]] - hip, P[:, I["r_hip"]] - P[:, I["l_hip"]])
-    wide = unit(P[:, I["r_collar"]] - P[:, I["l_collar"]]) + unit(P[:, I["r_shoulder"]] - P[:, I["l_shoulder"]])
+    wide = unit(P[:, I["r_shoulder"]] - P[:, I["l_shoulder"]])
+    collars = P[:, I["r_collar"]] - P[:, I["l_collar"]]
+    # (Recordings have both collars in one spot: that has no direction.)
+    if np.median(np.linalg.norm(collars, axis=1)) > 0.03:
+        wide = wide + unit(collars)
     chest = frame_of(P[:, I["neck"]] - P[:, I["spine2"]], wide)
     return pelvis, chest
 
@@ -293,6 +305,12 @@ def soles(J, R):
     return np.stack(out, 1)
 
 
+def palms(J, R):
+    """Height of the lowest point of each hand, laid flat or not."""
+    out = [np.minimum(J[:, b, 1], (J[:, b] + np.einsum("nij,j->ni", R[:, b], [0, -0.17, 0]))[:, 1]) - 0.02 for b in (8, 12)]
+    return np.stack(out, 1)
+
+
 def quaternion(m):
     """x, y, z, w"""
     w = np.sqrt(np.maximum(0, 1 + m[0, 0] + m[1, 1] + m[2, 2])) / 2
@@ -337,6 +355,8 @@ def main():
     p.add_argument("name", help="short name of this take")
     p.add_argument("--cut", type=float, nargs=2, default=(0, 1e9), help="part of a recording to use (s)")
     p.add_argument("--top", type=float, help="about when the body is highest (s), if it isn't the highest moment")
+    p.add_argument("--feet", type=float, nargs=2, metavar=("OFF", "ON"), help="when the feet leave the floor and come back (s after the cut), "
+                   "read off the film: for a camera that walks, whose floor seems to rise or sink")
     p.add_argument("--rest", type=float, help="a moment (s) at which the person stands straight, for recordings without a rest pose")
     p.add_argument("--clock", type=float, help="how many times slower than the file to play (default: from free fall)")
     p.add_argument("--smooth", type=float, default=1.0, help="frames of smoothing")
@@ -347,10 +367,9 @@ def main():
     args = p.parse_args()
 
     if args.joints.endswith(".bvh"):
-        P, t, apart, unc = read_bvh(args.joints, args)
-        rest = P[np.argmin(abs(t - (args.rest or 0)))]
+        P, t, apart, rest = read_bvh(args.joints, args)
     else:
-        P, t, apart, unc = read_video(args.joints, args)
+        P, t, apart, _ = read_video(args.joints, args)
         rest = np.load(args.joints)["rest"] * [-1, 1, -1]
     # In the character's size, and with the clock that makes the body fall at 9.81 m/s2: a smaller
     # person turns and lands sooner, and some files give the wrong frame rate.
@@ -359,7 +378,7 @@ def main():
     )
     size = (np.linalg.norm(OFF[14]) + np.linalg.norm(OFF[15])) / leg(P)
     P, rest = P * size, rest * size
-    off, on, ground = flight(P, t, args.top)
+    off, on, ground = flight(P, t, args.top, args.feet)
     fall, _ = free_fall(center_of_mass(smooth(P, 1.0)), t, off + 1, on - 1)
     clock = args.clock or np.sqrt(max(-fall[1], 0.1) / G)
     t = (t - t[0]) * clock
@@ -367,7 +386,7 @@ def main():
     P, apart, t = resample(P, t, to), resample(apart, t, to), to
     P = smooth(P, args.smooth)
     com = center_of_mass(P)
-    off, on, ground = flight(P, t, args.top and args.top * clock)
+    off, on, ground = flight(P, t, args.top and args.top * clock, args.feet and [s * clock for s in args.feet])
     acc, miss = free_fall(com, t, off + 1, on - 1)
     turn = np.degrees(np.arctan2(np.hypot(acc[0], acc[2]), -acc[1]))
     print(f"off the floor {t[off]:.2f} s, back {t[on]:.2f} s, in the air {t[on] - t[off]:.2f} s")
@@ -389,8 +408,16 @@ def main():
     root = hip - 0.5 * (J[:, 13] + J[:, 17])
     root -= [root[0, 0], 0, root[0, 2]]
     # Feet on the floor while they carry; in the air the correction passes from one to the other.
-    low = soles(joints(root, R), R).min(1)
-    fix = -low
+    J = joints(root, R)
+    fix = -soles(J, R).min(1)
+    # A cartwheel stands on its hands while the feet are up, and on neither for a moment.
+    feet = np.minimum(lowest(P, "l_"), lowest(P, "r_")) - ground[0]
+    air = (feet > 0.10) & (np.arange(len(P)) < off)
+    if (feet[:off] > 0.5).any():
+        on_hands = air & (feet > 0.35)
+        fix[on_hands] = -palms(J, R).min(1)[on_hands]
+        between = air & ~on_hands
+        fix[between] = np.interp(np.flatnonzero(between), np.flatnonzero(~between), fix[~between])
     fix[off:on] = np.interp(np.arange(off, on), [off - 1, on], [fix[off - 1], fix[on]])
     root[:, 1] += smooth(fix, 1.5)
     J = joints(root, R)

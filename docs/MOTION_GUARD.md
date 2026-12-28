@@ -65,7 +65,8 @@ scenes also have real people on file, in `motion_guard/person/SCENE/`, as poses 
 |---|---|
 | `back-flip` | one from a video, three motion-capture takes of two people |
 | `front-flip` | one from a video |
-| `corkscrew` | the run-up and take-off of a double cork, from a video |
+| `corkscrew` | one full corkscrew from flat ground, and two double corks for the wind-up, all from videos of one person |
+| `butterfly-twist` | a butterfly *kick*, motion capture: the same jump without the twist. Only the wind-up and take-off can be compared |
 
 - **What is compared:** the line "Like a person" in the requirement. For example `arms_up 30`: the arms may be raised at
   take-off up to 30° less than the least, or more than the most, of the people on file. The `pose_` numbers are the average

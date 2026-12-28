@@ -25,7 +25,9 @@ clip.mp4 --pose.py--> joints.npz --bake.py--> motion_guard/person/SCENE/NAME.tra
   else plainly made, such as television footage in a code repository.
 - **More people are better.** One person's habit isn't how the trick is done. The CMU recordings
   (<http://mocap.cs.cmu.edu>, free for all uses, BVH copies in `una-dinosauria/cmu-mocap` on GitHub) have back
-  flips (87_03, 87_04, 88_01), a side flip (90_08) and cartwheels (49_06 to 49_08, 90_02 to 90_04).
+  flips (87_03, 87_04, 88_01), a side flip (90_08), cartwheels (49_06 to 49_08, 90_02 to 90_04) and a butterfly kick
+  (87_01). **No butterfly twist** was found on Dec 28, 2026 that may be used: not there, not in PkVision, not in a search of GitHub,
+  Zenodo and Wikimedia. Sets that have one are made from other people's public videos.
 
 The clips used so far are in the `.csv` files, on their `source` line.
 
@@ -74,6 +76,9 @@ python3 scripts/video_reference/bake.py joints.npz back-flip gym \
 python3 scripts/video_reference/bake.py 87_03.bvh back-flip cmu-87_03 --by "..." --source "..."
 ```
 
+When there is more in the file than the trick, `--cut FROM TO` takes a part of it. When the camera walks along, the floor seems to
+rise or sink and the flight comes out wrong: read off the film when the feet leave and come back, and give it as `--feet OFF ON`.
+
 Read what it prints:
 
 | It says | Fine | Otherwise |
@@ -95,7 +100,7 @@ In `motion_guard/requirements.md`, under the scene:
 
 Each number may be that far outside what the people on file do. The numbers are in `TRAITS` in
 `examples/motion_guard/person.rs`. Leave out what the clip can't tell: the landing and the height of a trick that
-came off a box, or the turn of a double when the game does a single.
+came off a box, or the turn of a double when the game does a single. Count the turns yourself: a double cork is easily taken for a single.
 
 Don't widen a margin to make a scene pass. With three or more people on file, the margins should let each of
 them pass beside the others (`a_real_back_flip_is_like_the_other_real_ones` checks the back flip), or they

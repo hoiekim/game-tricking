@@ -1666,6 +1666,7 @@ impl ParkourWorld {
             &pose_ctx,
         );
         self.shape_vault(&mut raw_pose);
+        self.shape_twist(&mut raw_pose, &input, heading_fwd);
         self.edit_aim(&mut raw_pose, &self.joint_limits);
         self.trick_program
             .apply_pose(&mut raw_pose, &self.joint_limits);

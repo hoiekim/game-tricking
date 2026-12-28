@@ -168,9 +168,9 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 
 ### corkscrew: Corkscrew
 - **Wanted:** Off one leg with a swinging kick, over backward while twisting once round, arms wrapped, and down on the feet.
-- **Look for:** A twist without a flip or a flip without a twist, arms that open early, being stood up after a crooked landing.
+- **Look for:** A twist without a flip or a flip without a twist, arms or a leg that only come up once the body is in the air, arms that open early, being stood up after a crooked landing.
 - **Limits:** `recognised = 1`, `fell = 0`, `flip >= 200`, `twist >= 220`, `braced_going_up = 0`, `peak 1.6..2.6`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
-- **Like a person:** `wind_up_knee 25`, `arms_back 35`, `arms_up 35`, `take_off_lean 20`, `tuck_knees 30`, `pose_wind_up 18`
+- **Like a person:** `wind_up_knee 25`, `arms_back 35`, `arms_up 35`, `take_off_lean 20`, `air_time 0.12`, `early_fold 20`, `tuck_hips 40`, `tuck_knees 30`, `elbows_out 25`, `turned_quarter 25`, `turned_half 30`, `turned_three_quarters 35`, `touchdown_lean 45`, `landing_knee 25`, `arms_after 25`, `pose_wind_up 18`, `pose_air 20`, `pose_landing 27`
 - **Asked:** Dec 24, 2026: named for the guard.
 
 ### front-flip: Front flip
@@ -195,8 +195,9 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 
 ### butterfly-twist: Butterfly twist
 - **Wanted:** Out of a run with the chest dipped, a full twist with the body close to level, and down on the feet.
-- **Look for:** Going over head first instead of level (that is a corkscrew), arms that open early.
+- **Look for:** Going over head first instead of level (that is a corkscrew), a jump with the chest up that tips over later, arms that open early.
 - **Limits:** `recognised = 1`, `fell = 0`, `twist >= 220`, `braced_going_up = 0`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
+- **Like a person:** `wind_up_knee 25`, `take_off_lean 20`, `tuck_knees 30`, `elbows_out 25`, `pose_wind_up 18`
 - **Asked:** Included because the game has it.
 
 ### wall-kick-flip: Wall-kick flip

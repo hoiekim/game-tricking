@@ -18,6 +18,7 @@ use rapier3d::prelude::*;
 
 use crate::move_edits::Move;
 use crate::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
+use crate::twist_form::Twist;
 
 /// Stepping off an edge: how far ahead the next step would come down (s), how much lower the ground
 /// there has to be (m), and the most that the last push may change the speed over ground (m/s).
@@ -45,20 +46,14 @@ const MAX_LEVER: f32 = 0.138;
 const KICK_LEVER: f32 = 0.165;
 /// Same for turning about the vertical, from the friction couple between two planted feet (m).
 const MAX_TURN_LEVER: f32 = 0.06;
-/// Levers of a butterfly twist: over forward, round the vertical and to the side (m). The chest swings
-/// round low over a wide stance and the back leg swings up behind it, so much more of the push goes
-/// into turning than in a flip, about an axis halfway between lying and upright. A body that keeps
-/// `BUTTERFLY_TILT` (cosine of its angle to that axis) swings down to level and back up on its feet
-/// without ever going over its head.
-const BUTTERFLY_LEVERS: [f32; 3] = [0.145, 0.10, 0.035];
+/// Cosine of the angle that a body in a butterfly twist keeps to the axis it turns about.
 const BUTTERFLY_TILT: f32 = 0.62;
 /// Leg extension of a full coil (m).
 const FULL_STROKE: f32 = 0.25;
-/// Joint angles where a full bend, arch, side lean and kick end (radians).
+/// Joint angles where a full bend, arch and side lean end (radians).
 const BEND_ANGLE: f32 = 0.95;
 const ARCH_ANGLE: f32 = 0.45;
 const LEAN_ANGLE: f32 = 0.45;
-const KICK_ANGLE: f32 = 1.45;
 /// Sine of the body tilt a full head turn asks for in a flip, and how fast arms can tilt it (rad/s).
 const TWIST_TILT: f32 = 0.42;
 const TILT_RATE: f32 = 1.3;
@@ -167,6 +162,33 @@ impl PushOff {
     /// The last step of a run-up, which takes `coil` (s) to load, this deep.
     pub(crate) fn begin_vault(&mut self, coil: f32, depth: f32) {
         *self = Self { phase: PushPhase::Gather, gather_time: coil, depth, vaulting: true, held: self.held, ..Default::default() };
+    }
+
+    pub(crate) fn extend_time_left(&self) -> f32 {
+        (self.extend_time - self.time).max(0.0)
+    }
+
+    /// Since toe-off (s).
+    pub(crate) fn launch_age(&self) -> f32 {
+        self.launch_age
+    }
+
+    /// Whether the limbs thrown with this push make one of the twists that follow a person.
+    pub(crate) fn twist(&self) -> Option<Twist> {
+        let t = &self.throw;
+        if self.vaulting {
+            None
+        } else if t.kick_left || t.kick_right {
+            Some(Twist::Corkscrew)
+        } else {
+            t.is_butterfly().then_some(Twist::Butterfly)
+        }
+    }
+
+    /// The left leg swings up, or the head turns to the right.
+    pub(crate) fn twists_right(&self) -> bool {
+        let t = &self.throw;
+        if t.kick_left || t.kick_right { t.kick_left } else { t.turn > 0.0 }
     }
 
     /// Coil intensity `[0, 1]` for the subconscious pose.
@@ -479,14 +501,7 @@ impl ParkourWorld {
                     self.push.side_flip_yaw = None;
                     return;
                 }
-                // A leg to be kicked needs its backswing before it goes.
-                let kicks = self.push.throw.kick_left || self.push.throw.kick_right;
-                let gather_time = if kicks {
-                    self.push.gather_time.max(0.28)
-                } else {
-                    self.push.gather_time
-                };
-                let gather_time = (gather_time + self.wind_up_change()).max(if self.push.vaulting { 0.03 } else { 0.08 });
+                let gather_time = self.planned_gather();
                 if self.push.time >= gather_time
                     && (block_yaw_ready || self.push.time >= gather_time + 0.06)
                     && support.count() > 0
@@ -505,6 +520,12 @@ impl ParkourWorld {
         }
     }
 
+    /// How long the coil under way takes (s).
+    pub(crate) fn planned_gather(&self) -> f32 {
+        let wind_up = self.push.twist().map_or(0.0, Twist::wind_up);
+        (self.push.gather_time.max(wind_up) + self.wind_up_change()).max(if self.push.vaulting { 0.03 } else { 0.08 })
+    }
+
     /// How far the legs are already bent under the pelvis, `[0, 1]`.
     fn leg_coil(&self, telem: &PhysicsTelemetry) -> f32 {
         ((0.935 - telem.height_above_ground) / FULL_STROKE).clamp(0.0, 1.0)
@@ -520,9 +541,11 @@ impl ParkourWorld {
         // Legs: how much stroke is loaded, and on how many feet. Speed goes with the square root
         // of the work the legs can do.
         let running = ((telem.speed_horiz - 0.5) / 2.5).clamp(0.0, 1.0);
+        let twist = self.push.twist();
         let stroke = self.leg_coil(telem).max(0.12 + 0.38 * running);
+        let stroke = twist.map_or(stroke, |t| t.stroke(stroke, telem.speed_horiz));
         // On one leg, the free leg still helps if it is being swung up with the push.
-        let swinging = self.push.throw.kick_left || self.push.throw.kick_right;
+        let swinging = twist.is_some();
         let legs = match support.count() {
             2 => 1.0,
             _ if swinging || running > 0.5 => SWING_LEG_SHARE,
@@ -534,6 +557,7 @@ impl ParkourWorld {
         let folded = (folded_x + spine[2].abs() / 0.50 + torso_up.y.clamp(-1.0, 1.0).acos() / 1.1)
             .mul_add(0.62, -0.08)
             .clamp(0.0, 1.0);
+        let folded = twist.map_or(folded, |t| t.folded(folded));
         // A run-up planted on stiff legs turns part of its speed upward.
         let run = (telem.speed_horiz * 0.18).min(1.0);
         let speed = (FULL_PUSH_SPEED * stroke.sqrt() + run) * legs * (1.0 - 0.52 * folded) * self.push_effort();
@@ -548,6 +572,7 @@ impl ParkourWorld {
         };
         let off_sole = past(vector![from_feet.x, 0.0, from_feet.z], SOLE_REACH);
         let lean = past(vector![torso_up.x, 0.0, torso_up.z], SQUAT_LEAN);
+        let lean = twist.map_or(lean, |t| t.push_tilt(lean));
         let mut tilt = off_sole / from_feet.y.max(0.4) * still + lean * 0.50;
         let t = tilt.norm();
         if t > MAX_PUSH_TILT.tan() {
@@ -578,6 +603,7 @@ impl ParkourWorld {
             self.push.target_vel = self.vault_take_off(speed).into();
         }
         self.push.extend_time = (2.0 * stroke * FULL_STROKE / speed.max(1.0)).clamp(0.07, 0.16);
+        self.push.extend_time = twist.map_or(self.push.extend_time, |t| t.push_time(self.push.extend_time));
         self.push.phase = PushPhase::Extend;
         self.push.time = 0.0;
         self.push.throw_left = 0.18;
@@ -637,6 +663,9 @@ impl ParkourWorld {
         let moment = if self.push.vaulting {
             let tip = (self.vault_tips() - l_before) * (dt / left.max(dt)).min(1.0);
             tip.cap_magnitude(MAX_LEVER * impulse)
+        } else if let Some(spin) = self.twist_spin() {
+            let turn = (spin - l_before) * (dt / left.max(dt)).min(1.0);
+            turn.cap_magnitude(KICK_LEVER * impulse)
         } else if lever.norm() > 0.01 {
             lever * impulse
         } else {
@@ -662,39 +691,21 @@ impl ParkourWorld {
         let mut pitch = if t.pitch != 0.0 { to_go(bent, j.spine[0], 0.25) } else { 0.0 };
         let mut roll =
             if t.roll != 0.0 { to_go(-t.roll * LEAN_ANGLE, j.spine[2], 0.25) } else { 0.0 };
-        let mut turn = if t.turn != 0.0 { to_go(-t.turn, j.neck[1], 0.40) } else { 0.0 };
-        // A leg swinging up drags the hips up on its side and tips the body back.
-        for (kick, now, side) in
-            [(t.kick_left, j.l_hip[0], -1.0_f32), (t.kick_right, j.r_hip[0], 1.0)]
-        {
-            if kick {
-                let swing = to_go(KICK_ANGLE, now, 0.8).max(0.0);
-                pitch += 0.8 * swing;
-                roll += side * 0.7 * swing;
-                if turn == 0.0 {
-                    turn = side * 0.6 * swing;
-                }
-            }
-        }
+        let turn = if t.turn != 0.0 { to_go(-t.turn, j.neck[1], 0.40) } else { 0.0 };
         let flat = (pitch * pitch + roll * roll).sqrt();
         if flat > 1.0 {
             pitch /= flat;
             roll /= flat;
         }
-        if t.is_butterfly() {
-            let [over, round, side] = BUTTERFLY_LEVERS;
-            return right * (pitch * over) + Vector::y() * (turn * round) - fwd * (turn * side);
-        }
         // Forward bend-tucks ball up far tighter (~25% lower inertia) than open flips, so a real frontflip
         // sets high with moderated forward takeoff torque and finishes rotation cleanly inside the deep tuck.
-        if t.pitch > 0.0 && !t.kick_left && !t.kick_right && t.roll.abs() <= t.pitch.abs() {
+        if t.pitch > 0.0 && t.roll.abs() <= t.pitch.abs() {
             pitch *= 0.75;
         }
         if self.push.side_flip_dir != 0.0 {
             roll *= 0.91;
         }
-        let lever = if t.kick_left || t.kick_right { KICK_LEVER } else { MAX_LEVER };
-        (right * pitch - fwd * roll) * lever + Vector::y() * (turn * MAX_TURN_LEVER)
+        (right * pitch - fwd * roll) * MAX_LEVER + Vector::y() * (turn * MAX_TURN_LEVER)
     }
 
     fn toe_off(&mut self) {
@@ -808,6 +819,9 @@ impl ParkourWorld {
         let size = l.norm();
         if size < 12.0 {
             return false;
+        }
+        if self.push.twist() == Some(Twist::Butterfly) {
+            return self.butterfly_opens();
         }
         let axis = l / size;
         let pelvis = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
