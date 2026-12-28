@@ -463,11 +463,11 @@ pub const SCENARIOS: &[Scenario] = &[
         place: MIDDLE,
         throw: None,
         warm: 0.0,
-        seconds: 3.0,
+        seconds: 3.6,
         keys: |m| DemoSequence::CartFull.sample_input(m.t),
         kind: Kind::Trick(Name::CartFull),
         view: TRICK_SIDE,
-        focus: (0.35, 1.8),
+        focus: (0.35, 2.6),
     },
     Scenario {
         id: "corkscrew",

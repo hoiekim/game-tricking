@@ -1,6 +1,7 @@
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::cart_full::CartFullStage;
 use crate::cartwheel::{CartwheelPhase, CartwheelState};
 use crate::motion_edits::Number;
 use crate::move_edits::Move;
@@ -1358,6 +1359,8 @@ impl ParkourWorld {
                     ..Default::default()
                 };
             }
+            self.hold_the_twist(&mut input);
+            self.follow_landing(actual_dt);
             self.momentum.update(actual_dt, &input);
             if pre.hands_grounded {
                 self.cartwheel.recent_hand_plant_timer = 0.22;
@@ -1392,15 +1395,20 @@ impl ParkourWorld {
             // (On the hand in a vault, in a safety roll or a cartwheel entry the body is held up by something.)
             let cartwheel_entry = !self.push.launched
                 && ((pre.height_above_ground < 1.15 && input.wants_hand_plant())
-                    || self.cartwheel.is_supported());
+                    || (self.cartwheel.is_supported()
+                        && (self.cartwheel.full == CartFullStage::None || self.has_a_hold())));
             let airborne = self.takeoff_drive.remaining <= 0.0
                 && self.fall.phase != crate::falling::FallPhase::GettingUp
                 && self.vault.phase != crate::vault::VaultPhase::OnHand
                 && !self.safety_roll.is_active()
                 && !cartwheel_entry
                 && self.push.phase != PushPhase::Extend
-                && (self.push.launched || (!pre.feet_grounded && !pre.hands_grounded));
-            self.hold_flight_momentum(airborne, actual_dt, input.head_turn);
+                && (self.push.launched
+                    || matches!(self.cartwheel.full, CartFullStage::Twist(_))
+                    || (!pre.feet_grounded && !pre.hands_grounded));
+            // (Coming down from the hands onto the feet, nothing twists the body yet.)
+            let turns_head = if self.cartwheel.full == CartFullStage::Down { 0.0 } else { input.head_turn };
+            self.hold_flight_momentum(airborne, actual_dt, turns_head);
             self.step_get_up(actual_dt);
             let on_feet = pre.feet_grounded || self.visual.foot_lock_grace > 0.0;
             self.feel_collisions(actual_dt, velocity_before, on_feet);
@@ -1691,6 +1699,7 @@ impl ParkourWorld {
         self.visual.trick_wrist_pitch = [0.0; 2];
         self.visual.trick_ankle_pitch = [0.0; 2];
         self.edit_aim(&mut raw_pose);
+        self.shape_cart_full(&mut raw_pose);
         self.trick_program.apply_pose(
             &mut raw_pose,
             &self.joint_limits,
@@ -1787,6 +1796,7 @@ impl ParkourWorld {
             && !continue_cartwheel
             && !trick_hand_contact
             && self.cartwheel.punch_timer <= 0.0
+            && !self.cart_full_is_busy()
             && self.takeoff_drive.remaining <= 0.0
             && self.push.phase != PushPhase::Extend
             && !self.safety_roll.is_active()
@@ -2354,6 +2364,7 @@ impl ParkourWorld {
             (sh_stiff * g, sh_damp * g.sqrt(), el_stiff * g, el_damp * g.sqrt())
         };
         let torso_rot_inv = self.rigid_body_set[torso_h].rotation().inverse();
+        let cart_full = self.cart_full_arms();
         let apply_shoulder = |joint_h: ImpulseJointHandle,
                               uarm_h: RigidBodyHandle,
                               euler: [f32; 3],
@@ -2365,7 +2376,7 @@ impl ParkourWorld {
                 && !self.safety_roll.is_active()
                 && !parkour_roll_prep
                 && input.arm_raise <= 0.1;
-            let overhead_vel_motor = euler[0] > 1.65
+            let overhead_vel_motor = cart_full.is_some() || euler[0] > 1.65
                 && !plain_air_attempt
                 && (!input.arm_tuck || self.safety_roll.is_active() || parkour_roll_prep);
             if overhead_vel_motor {
@@ -2373,7 +2384,9 @@ impl ParkourWorld {
                 let q_des_rel = Rotation::from_euler_angles(euler[0], euler[1], euler[2]);
                 let q_err_local = q_des_rel * q_cur_rel.inverse();
                 let err_axis = q_err_local.scaled_axis();
-                let (sh_kp, sh_max_w, sh_factor) = if in_cartwheel_motor
+                let (sh_kp, sh_max_w, sh_factor) = if let Some(m) = cart_full {
+                    m
+                } else if in_cartwheel_motor
                     || self.cartwheel.punch_timer > 0.0
                     || self.safety_roll.is_active()
                     || input.arm_raise > 0.1
@@ -2458,6 +2471,8 @@ impl ParkourWorld {
         let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) =
             if self.safety_roll.is_active() {
                 (7400.0, 142.0, 5200.0, 7400.0, 140.0)
+            } else if let Some([k, d]) = self.cart_full_legs() {
+                (k, d, k, 5200.0, 120.0)
             } else if input.arm_tuck && !telem.feet_grounded && !telem.hands_grounded {
                 (5200.0, 122.0, 4800.0, 4400.0, 110.0)
             } else if wall_kick_legs {
@@ -2499,14 +2514,18 @@ impl ParkourWorld {
                 knee_damp * g.sqrt(),
             )
         };
-        let hip_y_stiff = if wall_kick_legs {
+        let hip_y_stiff = if let Some([k, _]) = self.cart_full_legs() {
+            k
+        } else if wall_kick_legs {
             4200.0
         } else if self.safety_roll.is_active() {
             3200.0
         } else {
             1400.0
         };
-        let hip_y_damp = if wall_kick_legs {
+        let hip_y_damp = if let Some([_, d]) = self.cart_full_legs() {
+            d
+        } else if wall_kick_legs {
             108.0
         } else if self.safety_roll.is_active() {
             96.0

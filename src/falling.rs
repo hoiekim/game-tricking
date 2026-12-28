@@ -490,7 +490,7 @@ const FEET_SLIDE: f32 = 0.85;
 pub(crate) const STUMBLES_WITHIN: f32 = 0.95;
 
 /// Shoulder angles that point a straight arm along `dir` (unit vector in the torso frame).
-fn aim_arm(dir: Vector<Real>) -> [f32; 3] {
+pub(crate) fn aim_arm(dir: Vector<Real>) -> [f32; 3] {
     let s = (-dir.z).clamp(-1.0, 1.0).asin();
     if dir.y <= 0.0 {
         [s, 0.0, dir.x.atan2(-dir.y)]
@@ -784,7 +784,7 @@ impl ParkourWorld {
                     (self.fall.tilt + self.fall.tilt_rate * t * f).cos().max((turned * Vector::y()).y - 0.2)
                 })
                 .into_iter()
-                .fold(-1.0, f32::max),
+                .fold(self.cart_full_comes_round(t).unwrap_or(-1.0), f32::max),
             tucked,
             spin: spin.norm(),
             fall_speed: -com_vel.y,

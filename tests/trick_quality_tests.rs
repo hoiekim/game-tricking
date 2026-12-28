@@ -57,7 +57,7 @@ fn cart_full(t: f32) -> LimbInput {
 fn play(keys: fn(f32) -> LimbInput, mut look: impl FnMut(f32, &ParkourWorld, &PhysicsTelemetry)) -> Vec<RecognizedTrick> {
     let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
     let mut d = TrickDetector::new(55.0);
-    for i in 0..170 {
+    for i in 0..210 {
         let t = i as f32 * DT;
         let now = w.step(DT, keys(t));
         d.update(DT, DT, &now, &keys(t));
@@ -111,20 +111,47 @@ fn the_cartwheel_shows() {
 }
 
 /// The twist and the turn over have to be done when the feet come down, or the ground would have to
-/// pull the body upright.
+/// pull the body upright. The chest comes down bent forward over them, as it does in people (a recorded one
+/// has it lower than the hips), and never leans back.
 #[test]
 fn a_cart_full_comes_round_to_its_feet() {
-    let (mut flown, mut lean) = (0, None);
+    let (mut flown, mut lean, mut ahead) = (0, None, 0.0);
     play(cart_full, |t, w, now| {
         if t > 1.0 && !now.feet_grounded && !now.hands_grounded {
             flown += 1;
         } else if flown > 10 && lean.is_none() {
             lean = Some(visible_trunk(w).angle_between(Vec3::Y).to_degrees());
+            ahead = visible_trunk(w).dot(Vec3::new(-w.facing_yaw.sin(), 0.0, -w.facing_yaw.cos()));
         }
     });
     let lean = lean.expect("it lands");
     println!("[landing] the Cart-Full touches down leaning {lean:.0} degrees");
-    assert!(lean < 35.0, "touches down leaning {lean:.0} degrees");
+    assert!((15.0..50.0).contains(&lean) && ahead > 0.0, "touches down leaning {lean:.0} degrees, {ahead:.2} forward");
+}
+
+/// The jump is no higher than a person's, so there is little time to spare. It still has to come round on slow
+/// and fast screens, and with the slow motion that more or less experience brings.
+#[test]
+fn a_cart_full_lands_at_any_frame_rate() {
+    for experience in [0.0, 55.0, 100.0] {
+        for rate in [24.0, 30.0, 45.0, 60.0, 75.0, 120.0, 144.0f32] {
+            let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+            let mut d = TrickDetector::new(experience);
+            let mut t = 0.0f32;
+            let mut quiet = true;
+            while t < 4.8 {
+                let dt = d.time_scale / rate;
+                let now = w.step(dt, cart_full(t));
+                d.update(1.0 / rate, dt, &now, &cart_full(t));
+                assert!(!now.fall_phase.is_down(), "falls at {t:.2} s, {rate} fps, experience {experience}");
+                quiet &= d.completed_history.is_empty() || now.fall_phase == game_tricking::falling::FallPhase::None;
+                t += dt;
+            }
+            let named = d.completed_history.iter().any(|c| c.trick == RecognizedTrick::CartFull && c.clean_landing);
+            assert!(named, "{rate} fps, experience {experience}");
+            assert!(quiet, "has to catch itself again after it stood, {rate} fps, experience {experience}");
+        }
+    }
 }
 
 #[test]
@@ -1353,7 +1380,7 @@ fn cart_full_completes_reliably_across_41_perturbed_starts() {
         let mut snap_started = false;
         let mut inverted = false;
         let mut peak_y = 0.0_f32;
-        for f in 0..180 {
+        for f in 0..210 {
             let t = f as f32 * DT;
             let inp = DemoSequence::CartFull.sample_input(t);
             let now = w.step(DT, inp);

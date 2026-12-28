@@ -836,8 +836,11 @@ impl ParkourWorld {
 
         // Knocked back, the body stays low and leans against the way it is thrown.
         let (toward, low) = self.leans_into_knock(m.vel);
-        // Out of a flip it comes down folded over the feet, sinks, and only then stands up.
-        let (toward, low) = self.flip_landing().or_else(|| self.side_flip_landing()).unwrap_or((toward, low));
+        // Out of a flip or a twist it comes down folded over the feet, sinks, and only then stands up.
+        let (toward, low) = self
+            .flip_landing()
+            .or_else(|| self.side_flip_landing())
+            .or_else(|| self.cart_full_landing()).unwrap_or((toward, low));
 
         // Push of the ground through the planted soles.
         let planted =
@@ -979,10 +982,11 @@ impl ParkourWorld {
         if planted > 0 {
             // Two feet apart hold much more than one.
             let grip = FRICTION * self.ground_assist_force[1] * if planted == 2 { 0.12 } else { 0.05 };
+            let turn = self.cart_full_turns_back();
             for h in [pelvis_h, torso_h] {
                 let rb = &mut self.rigid_body_set[h];
                 let w = rb.angvel().y;
-                rb.add_torque(vector![0.0, (-w * 12.0).clamp(-0.5 * grip, 0.5 * grip), 0.0], true);
+                rb.add_torque(vector![0.0, (turn - w * 12.0).clamp(-0.5 * grip, 0.5 * grip), 0.0], true);
             }
         }
 
@@ -1075,7 +1079,7 @@ impl ParkourWorld {
             knee,
         };
         let mut pose = pose;
-        let out_of_a_flip = self.shape_flip_landing(&mut pose, trouble);
+        let out_of_a_flip = self.shape_flip_landing(&mut pose, trouble) || self.shape_cart_full_landing(&mut pose, trouble);
         if let Some((share, arms)) = self.corkscrew_landing_arms() {
             let share = share * (1.0 - 0.6 * ((trouble - 0.6) / 0.4).clamp(0.0, 1.0));
             for (side, to) in arms.into_iter().enumerate() {

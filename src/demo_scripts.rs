@@ -20,7 +20,7 @@ impl DemoSequence {
         match self {
             DemoSequence::RunOnly => 1.5,
             DemoSequence::Corkscrew => 2.1,
-            DemoSequence::CartFull => 2.7,
+            DemoSequence::CartFull => 3.3,
         }
     }
 
@@ -89,7 +89,7 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 3 (0.72..1.01s): Small hand push -> snap-down onto BOTH feet -> explosive two-foot Full launch!
+                // Phase 3 (0.72..1.01s): Push on the hands -> down onto BOTH feet -> the jump follows by itself
                 else if t < 1.010 {
                     LimbInput {
                         move_dir: [0.0, 0.5],
@@ -102,8 +102,8 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 4 (1.00..1.46s): Airborne slow-mo! Tight chest-wrap + pinched legs + 360+ Full twist
-                else if t < 1.460 {
+                // Phase 4 (1.01..1.90s): Turn the head and tuck, early: the twist waits for the jump (1.40s)
+                else if t < 1.900 {
                     LimbInput {
                         head_turn: -1.0,
                         arm_tuck: true,
@@ -112,7 +112,7 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 5 (1.46..2.40s): Open early, spot concrete tiles, absorb impact & stick upright landing!
+                // Phase 5 (1.90..3.30s): Open, look for the floor, land and stand
                 else {
                     LimbInput::default()
                 }

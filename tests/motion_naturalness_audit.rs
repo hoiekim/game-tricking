@@ -422,7 +422,7 @@ fn natural_04_corkscrew_and_cartfull_silhouette_and_landing_quality() {
     let mut peak_cart_v_split_deg = 0.0_f32;
     let mut vels_cart = Vec::new();
 
-    for i in 0..180 {
+    for i in 0..210 {
         let t = i as f32 * DT;
         let input = DemoSequence::CartFull.sample_input(t);
         let telem = world.step(DT, input);

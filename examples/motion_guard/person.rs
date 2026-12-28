@@ -13,6 +13,7 @@ use game_tricking::get_up::BonePose;
 
 use super::list::Requirement;
 use super::measure::hips;
+use super::on_hands::{self, Hands};
 use super::track::*;
 
 /// A number that both a person's and the game's flight give: key, name, unit, decimals.
@@ -54,6 +55,22 @@ pub const TRAITS: &[Trait] = &[
     t("pose_wind_up", "Joints off the nearest person's before take-off", "cm", 1),
     t("pose_air", "Joints off the nearest person's in the air", "cm", 1),
     t("pose_landing", "Joints off the nearest person's after touchdown", "cm", 1),
+    // Out of a cartwheel (on_hands.rs).
+    t("hands_time", "Time on the hands", "s", 2),
+    t("split", "Legs furthest apart over the hands", "°", 0),
+    t("elbows_give", "Elbows bent the most under the weight", "°", 0),
+    t("legs_down", "Legs furthest apart on the way down from the hands", "°", 0),
+    t("snap_time", "Time from the hands onto both feet", "s", 2),
+    t("snap_fold", "Hips folded the most on the way from the hands to the feet", "°", 0),
+    t("one_foot_first", "One foot lands before the other", "s", 2),
+    t("both_feet_time", "Time on both feet before the jump", "s", 2),
+    t("legs_apart", "Legs furthest apart in the twist", "°", 0),
+    t("hands_to_chest", "Hands away from the chest in the middle of the twist", "cm", 0),
+    t("twisted_quarter", "Chest twisted after 1/4 of the flight", "°", 0),
+    t("twisted_half", "Chest twisted after 1/2 of the flight", "°", 0),
+    t("twisted_three_quarters", "Chest twisted after 3/4 of the flight", "°", 0),
+    t("twisted_whole", "Chest twisted by touchdown", "°", 0),
+    t("pose_hands", "Joints off the nearest person's over the hands and onto the feet", "cm", 1),
 ];
 
 pub fn find(key: &str) -> Option<&'static Trait> {
@@ -64,13 +81,21 @@ pub fn find(key: &str) -> Option<&'static Trait> {
 const WIND_UP: f32 = 0.7;
 const SETTLE: f32 = 0.4;
 /// Feet higher than this are in the air (m): the skin's lowest point, so a toe that still drags isn't.
-const LIFTED: f32 = 0.04;
+pub const LIFTED: f32 = 0.04;
 
-/// Take-off and touchdown (s): the longest time both feet are off the floor.
+/// Take-off and touchdown (s): the longest time both feet are off the floor, and not over a hand on it.
 #[derive(Clone, Copy, Debug)]
 pub struct Flight {
     pub off: f32,
     pub on: f32,
+    /// On the hands before it, out of a cartwheel.
+    pub hands: Option<Hands>,
+}
+
+impl Flight {
+    pub fn new(off: f32, on: f32) -> Self {
+        Self { off, on, hands: None }
+    }
 }
 
 pub fn flight(track: &Track) -> Option<Flight> {
@@ -79,7 +104,7 @@ pub fn flight(track: &Track) -> Option<Flight> {
         .iter()
         .map(|f| {
             let skin = f.pose.skin_heights();
-            [ANKLE[0], TOE[0], ANKLE[1], TOE[1]].iter().all(|&b| skin[b] > LIFTED)
+            [ANKLE[0], TOE[0], ANKLE[1], TOE[1]].iter().all(|&b| skin[b] > LIFTED) && !on_hands::holds(f)
         })
         .collect();
     let (mut best, mut from) = ((0, 0), None);
@@ -96,7 +121,10 @@ pub fn flight(track: &Track) -> Option<Flight> {
         }
     }
     // (Shorter ones are strides.)
-    (best.1 - best.0 >= 15 && best.1 < up.len()).then(|| Flight { off: best.0 as f32 / FPS, on: best.1 as f32 / FPS })
+    (best.1 - best.0 >= 15 && best.1 < up.len()).then(|| {
+        let f = Flight::new(best.0 as f32 / FPS, best.1 as f32 / FPS);
+        Flight { hands: on_hands::before(track, f.off), ..f }
+    })
 }
 
 /// One recorded take.
@@ -109,6 +137,8 @@ pub struct Take {
     pub source: String,
     /// What made 3D out of a video; empty for motion capture.
     pub model: String,
+    /// The first half comes from one recording and the second from another.
+    pub joined: bool,
     /// How many times slower than the file the take plays.
     pub clock: f32,
     /// How far different views of the same frame disagree, on average (cm).
@@ -138,6 +168,7 @@ pub fn load(dir: &Path, scene: &str) -> Result<Vec<Take>, String> {
             by: line("by"),
             source: line("source"),
             model: line("model"),
+            joined: !line("joined").is_empty(),
             clock: line("clock").parse().unwrap_or(1.0),
             error: errors.iter().sum::<f32>() / errors.len().max(1) as f32,
         });
@@ -146,7 +177,7 @@ pub fn load(dir: &Path, scene: &str) -> Result<Vec<Take>, String> {
     Ok(out)
 }
 
-fn bend(j: &[Vec3; N], a: usize, b: usize, c: usize) -> f32 {
+pub fn bend(j: &[Vec3; N], a: usize, b: usize, c: usize) -> f32 {
     (j[b] - j[a]).angle_between(j[c] - j[b]).to_degrees()
 }
 
@@ -175,7 +206,7 @@ fn arms(j: &[Vec3; N]) -> f32 {
 }
 
 /// How far the hips are folded, both together: 0 standing straight, 90 sitting, below 0 arched.
-fn folded(j: &[Vec3; N]) -> f32 {
+pub fn folded(j: &[Vec3; N]) -> f32 {
     let up = trunk(j).normalize_or(Vec3::Y);
     let front = up.cross(right(j)).normalize_or(Vec3::NEG_Z);
     let each = [0, 1].map(|s| {
@@ -191,7 +222,7 @@ fn elbows(j: &[Vec3; N]) -> f32 {
     0.5 * [0, 1].iter().map(|&s| down.angle_between(j[ELBOW[s]] - j[SHOULDER[s]]).to_degrees()).sum::<f32>()
 }
 
-fn trunk(j: &[Vec3; N]) -> Vec3 {
+pub fn trunk(j: &[Vec3; N]) -> Vec3 {
     j[NECK] - hips(j)
 }
 
@@ -299,7 +330,7 @@ pub fn traits(track: &Track, f: Flight) -> Vec<(&'static str, f32)> {
         path.windows(2).map(|w| turn_between(&w[0], &w[1], own)).sum::<f32>().to_degrees()
     };
     let part = |share: f32| f.off + share * (f.on - f.off);
-    vec![
+    let mut all = vec![
         ("wind_up_knee", most(&mut over(f.off - WIND_UP, f.off).map(knees))),
         ("arms_back", most(&mut over(f.off - WIND_UP, f.off).map(|j| -arms(&j)))),
         ("arms_up", most(&mut over(f.off - 0.1, f.off + 0.1).map(|j| arms(&j)))),
@@ -323,12 +354,22 @@ pub fn traits(track: &Track, f: Flight) -> Vec<(&'static str, f32)> {
         ("touchdown_lean", lean(&at(f.on))),
         ("landing_knee", most(&mut over(f.on, f.on + SETTLE).map(knees))),
         ("arms_after", most(&mut over(f.on, f.on + SETTLE).map(|j| -arms(&j))).max(0.0)),
-    ]
+    ];
+    if let Some(h) = f.hands {
+        all.extend(on_hands::traits(track, f, h));
+    }
+    all
 }
 
 /// The person's time that belongs to time `t` of the game: the wind-up and the landing by the
-/// clock, the flight in step from take-off to touchdown.
+/// clock, the flight in step from take-off to touchdown. So is a cartwheel before it, from hand to hand to foot.
 pub fn matching(t: f32, game: Flight, person: Flight) -> f32 {
+    let steps = |f: Flight, h: Hands| [h.down, h.up, h.feet, f.off];
+    if let (Some(a), Some(b), true) = (game.hands, person.hands, t <= game.off) {
+        let (a, b) = (steps(game, a), steps(person, b));
+        let Some(k) = (0..3).find(|&k| t >= a[k] && t <= a[k + 1]) else { return b[0] + (t - a[0]) };
+        return b[k] + (t - a[k]) * (b[k + 1] - b[k]) / (a[k + 1] - a[k]).max(1e-3);
+    }
     if t <= game.off {
         person.off + (t - game.off)
     } else if t >= game.on {
@@ -446,6 +487,7 @@ pub fn compare(req: &Requirement, track: &Track, takes: &[Take], gaps: &Gaps) ->
                 "pose_wind_up" => Some((game.off - WIND_UP, game.off)),
                 "pose_air" => Some((game.off, game.on)),
                 "pose_landing" => Some((game.on, game.on + SETTLE)),
+                "pose_hands" => Some(game.hands.map_or((0.0, 0.0), |h| (h.down - 0.2, game.off))),
                 _ => None,
             };
             let noted = gaps.of(&req.id, key);
@@ -629,7 +671,7 @@ mod tests {
             let height = |t: f32| 3.0 * t - 0.5 * 9.81 * t * t + if t > 0.3 { 0.5 * pull * (t - 0.3) * (t - 0.3) } else { 0.0 };
             let frame = |i: usize| Frame { pose: BonePose { pelvis: Vec3::Y * height(i as f32 / FPS), ..pose }, planted: [false; 2], phase: 0 };
             let track = Track { frames: (0..40).map(frame).collect(), eyes: Vec::new() };
-            free_fall(&track, Flight { off: 0.0, on: 39.0 / FPS })
+            free_fall(&track, Flight::new(0.0, 39.0 / FPS))
         };
         let (fall, off) = play(0.0);
         assert!((fall - 9.81).abs() < 0.05 && off < 0.05, "{fall} {off}");
