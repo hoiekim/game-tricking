@@ -107,7 +107,8 @@ def read_video(path, args):
 def read_bvh(path, args):
     sys.path.insert(0, str(REPO / "scripts"))
     names, pos, ft = bvh(path)
-    m = {"pelvis": "Hips", "spine1": "Spine", "spine2": "Spine1", "neck": "Neck", "head": "Head", "nose": None}
+    # ("Spine1", "Neck" and both "Shoulder"s are one and the same spot: no direction can be taken between them.)
+    m = {"pelvis": "Hips", "spine1": "LowerBack", "spine2": "Spine", "neck": "Neck1", "head": "Head", "nose": None}
     for s, S in (("l_", "Left"), ("r_", "Right")):
         m.update({s + "hip": S + "UpLeg", s + "knee": S + "Leg", s + "ankle": S + "Foot", s + "foot": S + "ToeBase",
                   s + "toe": S + "ToeBase_end", s + "collar": S + "Shoulder", s + "shoulder": S + "Arm", s + "elbow": S + "ForeArm",
@@ -120,7 +121,9 @@ def read_bvh(path, args):
     t = np.arange(len(P)) * ft
     a, b = args.cut
     keep = (t >= a) & (t <= b)
-    return P[keep], t[keep] - t[keep][0], np.zeros((keep.sum(), len(NAMES))), np.zeros((keep.sum(), len(NAMES)))
+    # (The rest pose is the file's first frame, also when only a later part of it is used.)
+    rest = P[np.argmin(abs(t - (args.rest or 0)))]
+    return P[keep], t[keep] - t[keep][0], np.zeros((keep.sum(), len(NAMES))), rest
 
 
 def bvh(path):
@@ -205,7 +208,11 @@ def trunk_frames(P):
     """Axes of hips and chest, before the resting shape of the spine is taken out."""
     hip = 0.5 * (P[:, I["l_hip"]] + P[:, I["r_hip"]])
     pelvis = frame_of(P[:, I["spine2"]] - hip, P[:, I["r_hip"]] - P[:, I["l_hip"]])
-    wide = unit(P[:, I["r_collar"]] - P[:, I["l_collar"]]) + unit(P[:, I["r_shoulder"]] - P[:, I["l_shoulder"]])
+    wide = unit(P[:, I["r_shoulder"]] - P[:, I["l_shoulder"]])
+    collars = P[:, I["r_collar"]] - P[:, I["l_collar"]]
+    # (Recordings have both collars in one spot: that has no direction.)
+    if np.median(np.linalg.norm(collars, axis=1)) > 0.03:
+        wide = wide + unit(collars)
     chest = frame_of(P[:, I["neck"]] - P[:, I["spine2"]], wide)
     return pelvis, chest
 
@@ -293,6 +300,12 @@ def soles(J, R):
     return np.stack(out, 1)
 
 
+def palms(J, R):
+    """Height of the lowest point of each hand, laid flat or not."""
+    out = [np.minimum(J[:, b, 1], (J[:, b] + np.einsum("nij,j->ni", R[:, b], [0, -0.17, 0]))[:, 1]) - 0.02 for b in (8, 12)]
+    return np.stack(out, 1)
+
+
 def quaternion(m):
     """x, y, z, w"""
     w = np.sqrt(np.maximum(0, 1 + m[0, 0] + m[1, 1] + m[2, 2])) / 2
@@ -347,10 +360,9 @@ def main():
     args = p.parse_args()
 
     if args.joints.endswith(".bvh"):
-        P, t, apart, unc = read_bvh(args.joints, args)
-        rest = P[np.argmin(abs(t - (args.rest or 0)))]
+        P, t, apart, rest = read_bvh(args.joints, args)
     else:
-        P, t, apart, unc = read_video(args.joints, args)
+        P, t, apart, _ = read_video(args.joints, args)
         rest = np.load(args.joints)["rest"] * [-1, 1, -1]
     # In the character's size, and with the clock that makes the body fall at 9.81 m/s2: a smaller
     # person turns and lands sooner, and some files give the wrong frame rate.
@@ -389,8 +401,16 @@ def main():
     root = hip - 0.5 * (J[:, 13] + J[:, 17])
     root -= [root[0, 0], 0, root[0, 2]]
     # Feet on the floor while they carry; in the air the correction passes from one to the other.
-    low = soles(joints(root, R), R).min(1)
-    fix = -low
+    J = joints(root, R)
+    fix = -soles(J, R).min(1)
+    # A cartwheel stands on its hands while the feet are up, and on neither for a moment.
+    feet = np.minimum(lowest(P, "l_"), lowest(P, "r_")) - ground[0]
+    air = (feet > 0.10) & (np.arange(len(P)) < off)
+    if (feet[:off] > 0.5).any():
+        on_hands = air & (feet > 0.35)
+        fix[on_hands] = -palms(J, R).min(1)[on_hands]
+        between = air & ~on_hands
+        fix[between] = np.interp(np.flatnonzero(between), np.flatnonzero(~between), fix[~between])
     fix[off:on] = np.interp(np.arange(off, on), [off - 1, on], [fix[off - 1], fix[on]])
     root[:, 1] += smooth(fix, 1.5)
     J = joints(root, R)
