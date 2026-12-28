@@ -252,7 +252,7 @@ impl Editor {
                 tricks::list_json(&self.repo).map_or_else(|e| refuse("500 Internal Server Error", &e), json)
             }
             ("POST", "/api/tricks/play", _) => {
-                let played = body().map_err(String::from).and_then(tricks::play_json);
+                let played = body().map_err(String::from).and_then(|t| tricks::play_json(&self.repo, t));
                 played.map_or_else(|e| refuse("400 Bad Request", &e), json)
             }
             ("POST", "/api/tricks/autotune", _) => {

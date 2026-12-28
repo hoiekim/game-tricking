@@ -29,8 +29,8 @@ game-tricking/
 │   ├── gait_metrics.rs        # Foot-contact, skate, duty-factor, flight-time, and assist-share scoring
 │   ├── foot_lock.rs           # Visual foot planting, step clearance, and 2-bone analytical leg IK
 │   ├── motion_edits.rs        # Cyclic gait curve/number offsets loaded from assets/motion/run_edits.csv
-│   ├── move_edits.rs          # One-shot move joint-aim & timing offsets (jumps, tricks, falls, walls)
-│   ├── trick_program.rs       # Data-driven multi-phase physics trick engine (.trick parser, runner, auto-tuner)
+│   ├── move_edits.rs          # One-shot move joint-aim (27 channels: 22 physics + 4 visual distal + hips_height) & timing offsets
+│   ├── trick_program.rs       # Data-driven 26-DOF multi-phase physics trick engine (.trick parser, in-phase curves, TrickLibrary hotkeys/combos, auto-tuner)
 │   ├── tricks.rs              # Motion-based slow-mo detector, 12-trick classifier, XP/combo/grading
 │   ├── character.rs           # 21-bone glTF skeleton binder, visual sync, trails, wind ribbons, shadows
 │   ├── character_mesh.rs      # Fallback procedural capsule/mesh helpers
@@ -54,7 +54,7 @@ game-tricking/
 │   ├── models/                # 76k-triangle dual-PBR rigged 21-bone glTF character + raw sculpts
 │   ├── motion/                # Hand-edited motion offsets (run_edits.csv)
 │   ├── shaders/               # WGSL custom painterly shader
-│   └── tricks/                # Data-driven multi-phase physics tricks (webster, aerial, gainer_flash .trick)
+│   └── tricks/                # Data-driven multi-phase physics tricks (webster, aerial, gainer_flash, kong_vault, scoot .trick)
 ├── examples/
 │   ├── motion_editor/         # Local web motion editor (`cargo motion-editor`)
 │   ├── motion_guard/          # Motion regression runner & video comparator (`cargo motion-guard`)

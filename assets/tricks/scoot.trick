@@ -1,0 +1,23 @@
+# Physics trick program
+id,scoot
+title,Scoot-Turn Pop (Quarter-Turn Setup)
+description,Low crouch with a contact-gated 90-degree yaw turn and in-phase leg whip curve into an upright landing
+approach,jog,0.80,flat
+trigger,key=7,from=run,min_speed=1.00
+
+phase,low_turn,until=time:0.16,contact=both_feet,stiffness=1.15,blend=0.06,pelvis_h=0.68,yaw_turn=90.0
+  pose,bend=38.0,side_lean=12.0,twist=24.0,head_tilt=10.0,l_arm=82.0,r_arm=-24.0,l_arm_out=32.0,r_arm_out=28.0,l_elbow=24.0,r_elbow=28.0,l_wrist=-45.0,r_wrist=-20.0,l_thigh=52.0,r_thigh=38.0,l_knee=74.0,r_knee=58.0
+
+phase,pop,until=airborne_or:0.11,contact=both_feet,stiffness=1.28,blend=0.05,pelvis_h=0.94
+  push,up=4.60,fwd=1.80,side=0.00,flip=0.00,twist=5.60,roll=0.00,duration=0.085
+  pose,bend=12.0,twist=32.0,look=38.0,l_arm=95.0,r_arm=72.0,l_arm_out=40.0,r_arm_out=40.0,l_elbow=32.0,r_elbow=32.0,l_thigh=24.0,r_thigh=-16.0,l_knee=22.0,r_knee=16.0,l_ankle=-30.0,r_ankle=-30.0
+
+phase,air_whip,until=time:0.36,contact=none,stiffness=1.20,blend=0.07
+  pose,bend=10.0,twist=18.0,look=25.0,l_arm=42.0,r_arm=42.0,l_arm_out=36.0,r_arm_out=36.0,l_elbow=68.0,r_elbow=68.0,l_thigh=22.0,r_thigh=22.0,l_knee=34.0,r_knee=34.0,l_ankle=-35.0,r_ankle=-35.0
+  curve,r_thigh,linear
+  key,r_thigh,0.00,20.0
+  key,r_thigh,0.45,78.0
+  key,r_thigh,1.00,14.0
+
+phase,land_set,until=grounded_or:0.65,contact=none,stiffness=1.05,blend=0.08
+  pose,bend=10.0,l_arm=24.0,r_arm=24.0,l_arm_out=26.0,r_arm_out=26.0,l_elbow=20.0,r_elbow=20.0,l_thigh=14.0,r_thigh=14.0,l_knee=20.0,r_knee=20.0

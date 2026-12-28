@@ -106,18 +106,27 @@ named! {
         Twist "twist" "deg" "Chest turn" "left";
         Nod "nod" "deg" "Head nod" "down";
         Look "look" "deg" "Head turn" "left";
+        HeadTilt "head_tilt" "deg" "Head tilt" "to the right";
         LeftArm "l_arm" "deg" "Left arm, forward and up" "forward";
         RightArm "r_arm" "deg" "Right arm, forward and up" "forward";
         LeftArmOut "l_arm_out" "deg" "Left arm, away from the body" "outward";
         RightArmOut "r_arm_out" "deg" "Right arm, away from the body" "outward";
+        LeftArmRoll "l_arm_roll" "deg" "Left arm, axial twist" "outward";
+        RightArmRoll "r_arm_roll" "deg" "Right arm, axial twist" "outward";
         LeftElbow "l_elbow" "deg" "Left elbow" "more bent";
         RightElbow "r_elbow" "deg" "Right elbow" "more bent";
+        LeftWrist "l_wrist" "deg" "Left wrist" "bent forward";
+        RightWrist "r_wrist" "deg" "Right wrist" "bent forward";
         LeftThigh "l_thigh" "deg" "Left thigh, forward and up" "forward";
         RightThigh "r_thigh" "deg" "Right thigh, forward and up" "forward";
         LeftThighOut "l_thigh_out" "deg" "Left thigh, away from the other" "outward";
         RightThighOut "r_thigh_out" "deg" "Right thigh, away from the other" "outward";
+        LeftThighRoll "l_thigh_roll" "deg" "Left thigh, axial twist" "outward";
+        RightThighRoll "r_thigh_roll" "deg" "Right thigh, axial twist" "outward";
         LeftKnee "l_knee" "deg" "Left knee" "more bent";
         RightKnee "r_knee" "deg" "Right knee" "more bent";
+        LeftAnkle "l_ankle" "deg" "Left ankle / toes" "toes up";
+        RightAnkle "r_ankle" "deg" "Right ankle / toes" "toes up";
     }
     unit 0
     label 1
@@ -199,7 +208,19 @@ impl Move {
 impl Joint {
     fn is_arm(self) -> bool {
         use Joint as J;
-        matches!(self, J::LeftArm | J::RightArm | J::LeftArmOut | J::RightArmOut | J::LeftElbow | J::RightElbow)
+        matches!(
+            self,
+            J::LeftArm
+                | J::RightArm
+                | J::LeftArmOut
+                | J::RightArmOut
+                | J::LeftArmRoll
+                | J::RightArmRoll
+                | J::LeftElbow
+                | J::RightElbow
+                | J::LeftWrist
+                | J::RightWrist
+        )
     }
 }
 
@@ -587,7 +608,7 @@ impl ParkourWorld {
     }
 
     /// Shifts what the joints aim for by the edits of the move under way.
-    pub(crate) fn edit_aim(&self, pose: &mut CoordinatedPoseTargets, limits: &AnatomicalJointLimits) {
+    pub(crate) fn edit_aim(&mut self, pose: &mut CoordinatedPoseTargets) {
         let Some(m) = self.move_clock.now else { return };
         if self.run_edits.moves.get(m.what).is_none() {
             return;
@@ -604,12 +625,19 @@ impl ParkourWorld {
             hip: [pose.l_hip, pose.r_hip],
             knee: [pose.l_knee_x, pose.r_knee_x],
         };
-        self.edit_joints(m, &mut p, limits);
+        let limits = self.joint_limits;
+        self.edit_joints(m, &mut p, &limits);
         (pose.spine, pose.neck) = (p.spine, p.neck);
         [pose.l_shoulder, pose.r_shoulder] = p.shoulder;
         [pose.l_elbow_x, pose.r_elbow_x] = p.elbow;
         [pose.l_hip, pose.r_hip] = p.hip;
         [pose.l_knee_x, pose.r_knee_x] = p.knee;
+        let lw = self.run_edits.moves.at_moment(m, Joint::LeftWrist, LEAD).clamp(-75.0, 75.0).to_radians();
+        let rw = self.run_edits.moves.at_moment(m, Joint::RightWrist, LEAD).clamp(-75.0, 75.0).to_radians();
+        let la = self.run_edits.moves.at_moment(m, Joint::LeftAnkle, LEAD).clamp(-55.0, 45.0).to_radians();
+        let ra = self.run_edits.moves.at_moment(m, Joint::RightAnkle, LEAD).clamp(-55.0, 45.0).to_radians();
+        self.visual.trick_wrist_pitch = [lw, rw];
+        self.visual.trick_ankle_pitch = [la, ra];
     }
 
     /// The same for the pose that instinct aims for in a fall.
@@ -636,12 +664,17 @@ impl ParkourWorld {
         shift(&mut pose.spine[2], -deg(J::SideLean), l.spine_z);
         shift(&mut pose.neck[0], -deg(J::Nod), l.neck_x);
         shift(&mut pose.neck[1], deg(J::Look), l.neck_y);
+        shift(&mut pose.neck[2], -deg(J::HeadTilt), l.neck_z);
         shift(&mut pose.shoulder[0][0], deg(J::LeftArm), l.l_shoulder_x);
         shift(&mut pose.shoulder[1][0], deg(J::RightArm), l.r_shoulder_x);
+        shift(&mut pose.shoulder[0][1], deg(J::LeftArmRoll), l.l_shoulder_y);
+        shift(&mut pose.shoulder[1][1], deg(J::RightArmRoll), l.r_shoulder_y);
         shift(&mut pose.elbow[0], deg(J::LeftElbow), l.elbow_x);
         shift(&mut pose.elbow[1], deg(J::RightElbow), l.elbow_x);
         shift(&mut pose.hip[0][0], deg(J::LeftThigh), l.l_hip_x);
         shift(&mut pose.hip[1][0], deg(J::RightThigh), l.r_hip_x);
+        shift(&mut pose.hip[0][1], deg(J::LeftThighRoll), l.l_hip_y);
+        shift(&mut pose.hip[1][1], deg(J::RightThighRoll), l.r_hip_y);
         shift(&mut pose.knee[0], -deg(J::LeftKnee), l.knee_x);
         shift(&mut pose.knee[1], -deg(J::RightKnee), l.knee_x);
         let shoulders = [[l.l_shoulder_x, l.l_shoulder_y, l.l_shoulder_z], [l.r_shoulder_x, l.r_shoulder_y, l.r_shoulder_z]];
@@ -804,19 +837,27 @@ impl Joint {
     fn mirrored(self) -> (Joint, f32) {
         use Joint as J;
         match self {
-            J::SideLean | J::Twist | J::Look => (self, -1.0),
+            J::SideLean | J::Twist | J::Look | J::HeadTilt => (self, -1.0),
             J::LeftArm => (J::RightArm, 1.0),
             J::RightArm => (J::LeftArm, 1.0),
             J::LeftArmOut => (J::RightArmOut, 1.0),
             J::RightArmOut => (J::LeftArmOut, 1.0),
+            J::LeftArmRoll => (J::RightArmRoll, -1.0),
+            J::RightArmRoll => (J::LeftArmRoll, -1.0),
             J::LeftElbow => (J::RightElbow, 1.0),
             J::RightElbow => (J::LeftElbow, 1.0),
+            J::LeftWrist => (J::RightWrist, 1.0),
+            J::RightWrist => (J::LeftWrist, 1.0),
             J::LeftThigh => (J::RightThigh, 1.0),
             J::RightThigh => (J::LeftThigh, 1.0),
             J::LeftThighOut => (J::RightThighOut, 1.0),
             J::RightThighOut => (J::LeftThighOut, 1.0),
+            J::LeftThighRoll => (J::RightThighRoll, -1.0),
+            J::RightThighRoll => (J::LeftThighRoll, -1.0),
             J::LeftKnee => (J::RightKnee, 1.0),
             J::RightKnee => (J::LeftKnee, 1.0),
+            J::LeftAnkle => (J::RightAnkle, 1.0),
+            J::RightAnkle => (J::LeftAnkle, 1.0),
             _ => (self, 1.0),
         }
     }

@@ -3,6 +3,7 @@ id,aerial
 title,Aerial (No-Hands Cartwheel)
 description,No-hands cartwheel launched from a single-foot dip with a wide straddle split over the apex
 approach,jog,0.85,flat
+trigger,key=4,from=run,min_speed=1.00,combo_from=any
 
 phase,dip,until=time:0.12,contact=single_foot_left,stiffness=1.10,blend=0.07,pelvis_h=0.80
   pose,bend=14.0,side_lean=20.0,l_arm=36.0,r_arm=20.0,l_arm_out=48.0,r_arm_out=48.0,l_elbow=22.0,r_elbow=22.0,l_thigh=24.0,r_thigh=-18.0,l_knee=30.0,r_knee=16.0
