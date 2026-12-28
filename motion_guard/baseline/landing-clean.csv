@@ -2,9 +2,9 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-24
-commit,f6b9889
-note,The motion in the videos of f6b9889; Dec 24, 2026
+date,2026-12-28
+commit,3098f5d
+note,Approved current baselines; will rework later
 wobble,0.0001,0.0001,0.0000,0.0001,0.0000,0.0000,0.0001,0.0002,0.0002,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0000,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001
 path_wobble,0.0005
 crouch,6.2782,0.0002
@@ -16,7 +16,9 @@ landing_tilt,12.3929,0.0087
 fell,0.0000,0.0000
 balance_time,0.0000,0.0000
 righted_from,16.2063,0.0028
+falls_at,7.5345,0.0001
+off_free_fall,7.1524,0.0001
 end_tilt,1.7125,0.0008
 limb_gap,0.6004,0.0009
-into_floor,6.1456,0.0039
-worst_jolt,19.2119,0.0125
+into_floor,6.1856,0.0039
+worst_jolt,12.2382,0.0036
