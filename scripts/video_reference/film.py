@@ -9,7 +9,7 @@ character, and both over each other, at normal speed and then slowed 4x.
 Keep the result to yourself unless the film's licence, and the people in it, let you share it.
 """
 
-import argparse, json, subprocess
+import argparse, functools, json, subprocess
 from pathlib import Path
 import cv2, numpy as np
 
@@ -46,7 +46,10 @@ def main():
 
     def filmed(t):
         own = own_off + (t - off) if t <= off else own_on + (t - on) if t >= on else own_off + (t - off) * (own_on - own_off) / (on - off)
-        i = int(np.argmin(abs(d["times"] - a.cut - own / who["clock"])))
+        return picture(int(np.argmin(abs(d["times"] - a.cut - own / who["clock"]))))
+
+    @functools.lru_cache(None)
+    def picture(i):
         x, y, _ = d["boxes"][i]
         k = STICKS / side
         M = np.float32([[k, 0, panel / 2 - k * x], [0, k, STICKS / 2 - k * y]])
