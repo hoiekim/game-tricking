@@ -106,16 +106,16 @@ pub const BACK: Form = Form {
 };
 
 pub const FRONT: Form = Form {
-    lean: 1.04, lean_at: 0.57, lean_out: 0.84, crouch: 0.28, deeper: 0.00,
-    run_in: Some(RunIn { swing_hip: 1.91, swing_knee: 0.54, plant_hip: 1.31, plant_knee: 1.15, plant_at: 0.22, keeps: 0.62 }),
-    arms_back: 1.55, arms_go: -0.22, arms_up: 2.10, elbows_up: 0.47,
-    push: 1.05, spin: 0.72, push_spine: 0.40, push_hip: 1.45,
-    rise: 0.12, rise_spine: 0.39, rise_hip: 1.71, rise_knee: 0.20, rise_arm: 0.91,
-    tuck_spine: 1.25, tuck_hip: 1.89, tuck_knee: 1.96, tuck_arm: 0.29, tuck_out: 0.51, tuck_elbow: 1.61,
-    open_spine: 0.45, open_hip: 1.47, open_knee: 0.98, open_arm: -0.17, open_out: 0.52, open_elbow: 0.76,
-    open_inertia: 6.64, lands_at: 0.06,
-    stands_lean: 0.75, stands_in: 0.81, gives: 0.63, gives_for: 0.55, land_spine: 0.81,
-    land_arm: 0.72, land_out: 0.09, land_elbow: 0.49, arms_down_in: 1.06,
+    lean: 1.20, lean_at: 0.84, lean_out: 1.29, crouch: 0.30, deeper: 0.02,
+    run_in: Some(RunIn { swing_hip: 1.73, swing_knee: 0.31, plant_hip: 0.93, plant_knee: 0.82, plant_at: 0.18, keeps: 0.62 }),
+    arms_back: 2.01, arms_go: -0.28, arms_up: 1.72, elbows_up: 0.66,
+    push: 0.71, spin: 0.98, push_spine: 0.47, push_hip: 1.73,
+    rise: 0.07, rise_spine: 0.90, rise_hip: 2.08, rise_knee: 0.22, rise_arm: 0.11,
+    tuck_spine: 1.73, tuck_hip: 2.44, tuck_knee: 2.22, tuck_arm: 0.31, tuck_out: -0.17, tuck_elbow: 1.08,
+    open_spine: 1.34, open_hip: 1.23, open_knee: 1.84, open_arm: 0.42, open_out: 0.47, open_elbow: -0.07,
+    open_inertia: 5.78, lands_at: -0.50,
+    stands_lean: 0.80, stands_in: 1.00, gives: 0.29, gives_for: 0.56, land_spine: 0.57,
+    land_arm: 0.29, land_out: 0.31, land_elbow: 1.16, arms_down_in: 1.12,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
