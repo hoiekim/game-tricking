@@ -4,8 +4,6 @@
 corkscrew,arms_back,61.25
 corkscrew,tuck_knees,39.02
 corkscrew,pose_wind_up,29.81
-front-flip,arms_back,66.45
-front-flip,air_time,0.23
-front-flip,hips_rise,83.32
-front-flip,pose_wind_up,18.15
 back-flip,hips_rise,46.32
+front-flip,arms_back,66.45
+front-flip,pose_wind_up,18.03
