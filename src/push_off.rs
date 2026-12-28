@@ -600,7 +600,7 @@ impl ParkourWorld {
             let horiz_keep = 0.78;
             [
                 com_vel.x * horiz_keep + dir.x * speed * 0.45,
-                (dir.y * speed + block_pop + com_vel.y.max(0.0) * 0.4).min(6.45),
+                (dir.y * speed + block_pop + com_vel.y.max(0.0) * 0.4).min(self.side_style.rise),
                 com_vel.z * horiz_keep + dir.z * speed * 0.45,
             ]
         } else {
@@ -675,9 +675,9 @@ impl ParkourWorld {
             let tip = (self.vault_tips() - l_before) * (dt / left.max(dt)).min(1.0);
             tip.cap_magnitude(MAX_LEVER * impulse)
         } else if self.push.side_flip_dir != 0.0 {
-            // The body throws itself round only as hard as the time in the air asks for.
+            // The body throws itself round only as hard as the time in the air asks for, with the other leg.
             let turn = (self.side_flip_turn(target.y) - l_before) * (dt / left.max(dt)).min(1.0);
-            turn.cap_magnitude(MAX_LEVER * impulse) + Vector::y() * (lever.y * impulse)
+            turn.cap_magnitude(KICK_LEVER * impulse) + Vector::y() * (lever.y * impulse)
         } else if lever.norm() > 0.01 {
             lever * impulse
         } else {
