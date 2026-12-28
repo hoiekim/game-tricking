@@ -1351,6 +1351,7 @@ impl ParkourWorld {
                 };
             }
             self.hold_the_twist(&mut input);
+            self.follow_landing(actual_dt);
             self.momentum.update(actual_dt, &input);
             if pre.hands_grounded {
                 self.cartwheel.recent_hand_plant_timer = 0.22;
@@ -1393,7 +1394,9 @@ impl ParkourWorld {
                 && !self.safety_roll.is_active()
                 && !cartwheel_entry
                 && self.push.phase != PushPhase::Extend
-                && (self.push.launched || (!pre.feet_grounded && !pre.hands_grounded));
+                && (self.push.launched
+                    || matches!(self.cartwheel.full, CartFullStage::Twist(_))
+                    || (!pre.feet_grounded && !pre.hands_grounded));
             // (Coming down from the hands onto the feet, nothing twists the body yet.)
             let turns_head = if self.cartwheel.full == CartFullStage::Down { 0.0 } else { input.head_turn };
             self.hold_flight_momentum(airborne, actual_dt, turns_head);

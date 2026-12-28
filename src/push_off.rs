@@ -61,7 +61,7 @@ const ARCH_ANGLE: f32 = 0.45;
 const LEAN_ANGLE: f32 = 0.45;
 const KICK_ANGLE: f32 = 1.45;
 /// Sine of the body tilt a full head turn asks for in a flip, and how fast arms can tilt it (rad/s).
-const TWIST_TILT: f32 = 0.42;
+pub(crate) const TWIST_TILT: f32 = 0.42;
 const TILT_RATE: f32 = 1.3;
 /// Rotational inertia of the stretched-out body about a flip axis (kg m^2).
 const OPEN_INERTIA: f32 = 10.6;
@@ -123,7 +123,7 @@ pub struct PushOff {
     pub launched: bool,
     launch_age: f32,
     /// Whole-body angular momentum held constant in free flight.
-    flight_l: Option<[f32; 3]>,
+    pub(crate) flight_l: Option<[f32; 3]>,
     /// How much of a run the push starts from `[0, 1]`.
     pub(crate) running: f32,
     /// This is the last step before a vault.
@@ -787,7 +787,7 @@ impl ParkourWorld {
         }
         if let Some(l) = self.push.flight_l {
             let l = Vector::from(l);
-            self.push.opening |= self.should_open(l) && self.cart_full_may_open();
+            self.push.opening |= self.cart_full_opens().unwrap_or_else(|| self.should_open(l));
             let pelvis = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
             let nearly_up = (pelvis.rotation * Vector::y()).y > 0.3;
             let head_turn = if self.push.opening && nearly_up { 0.0 } else { head_turn };

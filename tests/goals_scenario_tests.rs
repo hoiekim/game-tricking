@@ -981,8 +981,8 @@ fn test_biomechanical_realism_corkscrew_and_cartfull() {
             min_pelvis_y_cart
         );
         assert!(
-            peak_pelvis_y >= 1.75 && peak_pelvis_y <= 2.45,
-            "Cart-Full apex must be human-scale [1.75..2.45m] (got {:.2}m)",
+            peak_pelvis_y >= 1.60 && peak_pelvis_y <= 2.00,
+            "Cart-Full apex must be human-scale [1.60..2.00m] (got {:.2}m)",
             peak_pelvis_y
         );
         assert!(
@@ -1002,7 +1002,8 @@ fn test_biomechanical_realism_corkscrew_and_cartfull() {
             min_wrap_foot_spread
         );
         assert!(
-            min_landing_y >= 0.68 && end_t.torso_up_dot >= 0.90,
+            // (Hips and knees take it in a deep squat. A recorded person's hips go down to 0.50 m.)
+            min_landing_y >= 0.45 && end_t.torso_up_dot >= 0.90,
             "Cart-Full landing must absorb athletically without knee collapse (min_land_y={:.2}m, end_up={:.2})",
             min_landing_y,
             end_t.torso_up_dot

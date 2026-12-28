@@ -7,6 +7,7 @@
 
 use rapier3d::prelude::*;
 
+use crate::falling::{FallPhase, JointPose};
 use crate::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
 use crate::subconscious::CoordinatedPoseTargets;
 
@@ -15,22 +16,32 @@ type V = Vector<Real>;
 /// How long both feet push at the floor (s). The recorded pushes last 0.15 to 0.17 s.
 const PUSH_TIME: f32 = 0.16;
 /// Speed the jump leaves the floor with, up and along the run (m/s).
-const JUMP: f32 = 5.28;
-const JUMP_ALONG: f32 = 1.5;
+const JUMP: f32 = 4.22;
+const JUMP_ALONG: f32 = 0.59;
+/// The toes leave the floor this long after the legs are straight (s), and reach this far below the soles (m).
+const TOES_LEAVE: f32 = 0.01;
+const TOES_REACH: f32 = 0.09;
 /// How much of a turn over and of a twist the feet get out of the floor.
-const TURN_OVER: f32 = 0.159;
-const TURN_ROUND: f32 = 14.0;
+const TURN_OVER: f32 = 0.1434;
+const TURN_ROUND: f32 = 23.0;
 /// How far the arms and head steer the twist on in the air (1 is all the way).
-const STEER: f32 = 0.87;
+const STEER: f32 = 1.0;
+/// How far the hips twist before the floor comes (deg), and how long before that they should be round (s): then the
+/// arms bring the body back in line, and it comes down square to the way it goes.
+const TWISTS: f32 = 380.0;
+const TWISTED_BY: f32 = 0.2;
 /// How far the trunk has turned over when the feet leave the floor (deg).
-const TAKEOFF_LEAN: f32 = 352.0;
+const TAKEOFF_LEAN: f32 = 342.7;
 /// The hands leave the floor when the trunk has turned over this far (deg)...
 const HANDS_LEAVE: f32 = 242.0;
 /// ...with a push that sends the shoulders up at no more than this (m/s).
 const HAND_PUSH: f32 = 0.3;
-/// The body stays wrapped for this share of the flight, and then takes this long to open (s).
-const OPENS_AFTER: f32 = 0.6;
-const OPENING_TIME: f32 = 0.18;
+/// The body stays wrapped until this long before the feet come down, the middle of it this high (s, m), and then takes
+/// this long to open (s). What it turns over with then is held against the inertia of the opened body (kg m2).
+const OPENS_BEFORE: f32 = 0.10;
+const LANDS_AT: f32 = 0.85;
+const OPEN_INERTIA: f32 = 9.0;
+const OPENING_TIME: f32 = 0.12;
 /// How fast a run tips into the hands before the table starts (deg/s).
 const DIVE_RATE: f32 = 330.0;
 /// The game's gravity is stronger than ours, and everything on the hands goes this much faster.
@@ -46,7 +57,28 @@ const HEEL_RISES: f32 = 0.80;
 const ELBOWS_GIVE: f32 = 1.2;
 const ELBOWS_GIVE_FROM: f32 = 135.0;
 /// Hip and knee that reach for the floor at the end.
-const LANDING_LEGS: [f32; 2] = [0.30, -0.25];
+const LANDING_HIP: f32 = 1.77;
+/// The legs reach further ahead by this much for every degree the hips will lean more than this (deg) at touchdown,
+/// so the feet come down under the body.
+const REACHES: f32 = 1.29;
+const REACHES_FROM: f32 = 20.0;
+const LANDING_KNEE: f32 = -0.5;
+/// Spine and neck on the way down to the floor: the chest comes over the thighs and the eyes find the spot.
+const LANDING_SPINE: f32 = -0.5;
+const LANDING_NECK: f32 = -0.10;
+/// How firmly the soles hold the hips in line with the way the body faces (Nm/rad).
+const TURNS_BACK: f32 = 160.0;
+/// On the feet: how far the trunk leans over them (rad) and how much lower the hips go (m), and how long it takes
+/// until the legs and back have pushed the body up again (s).
+const STANDS_LEAN: f32 = 0.64;
+const LEAN_GONE: f32 = 0.75;
+const GIVES: f32 = 0.48;
+const GIVES_GONE: f32 = 1.05;
+const LANDED_SPINE: f32 = -0.82;
+/// Arms ahead of the chest for it: up and out from hanging along the trunk, and the elbow (rad).
+const LANDED_ARM: f32 = 0.49;
+const LANDED_OUT: f32 = 0.35;
+const LANDED_ELBOW: f32 = 0.70;
 /// How hard the floor turns the trunk through a palm or a sole: its inertia (kg m2), the time to match the rate (s) and the most it can do (Nm).
 const TRUNK_INERTIA: f32 = 9.0;
 const RATE_IN: f32 = 0.04;
@@ -500,9 +532,56 @@ impl ParkourWorld {
         }
     }
 
-    /// A Cart-Full twists for the first part of its flight, however fast it turns over.
-    pub(crate) fn cart_full_may_open(&self) -> bool {
-        !matches!(self.cartwheel.full, CartFullStage::Twist(t) if t < self.cartwheel.flight * OPENS_AFTER)
+    /// A Cart-Full stays wrapped until just before the feet come down.
+    pub(crate) fn cart_full_opens(&self) -> Option<bool> {
+        let CartFullStage::Twist(t) = self.cartwheel.full else {
+            return None;
+        };
+        Some(t > 0.4 * self.cartwheel.flight && self.time_to_the_feet() < OPENS_BEFORE)
+    }
+
+    pub(crate) fn cart_full_comes_round(&self, time: f32) -> Option<f32> {
+        matches!(self.cartwheel.full, CartFullStage::Twist(_)).then(|| {
+            let turns = self.turns_over() * time;
+            (self.cartwheel_turned().to_radians() + turns).cos()
+        })
+    }
+
+    /// Time until the feet come down (s).
+    fn time_to_the_feet(&self) -> f32 {
+        let (com, vel) = self.compute_com_state();
+        let g = self.gravity.norm();
+        let drop = (com.y - self.sample_surface_y(com.x, com.y, com.z, 8.0) - LANDS_AT).max(0.0);
+        (vel.y + (vel.y * vel.y + 2.0 * g * drop).max(0.0).sqrt()) / g
+    }
+
+    /// Which way the hips face around the long axis of the body, from the way of the run (rad).
+    fn hips_face(&self) -> f32 {
+        let q = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position().rotation;
+        let way = V::from(self.cartwheel.travel_dir);
+        let (up, front) = (q * V::y(), q * -V::z());
+        let ahead = facing(self.cartwheel_turned(), 0.0, way, V::y().cross(&way)) * -V::z();
+        up.dot(&ahead.cross(&front)).atan2(front.dot(&ahead))
+    }
+
+    /// How far the arms tilt the body for the twist (1 is all the way): as far as it takes to come round in time, and
+    /// back in line after that.
+    fn steers_the_twist(&self) -> f32 {
+        let l = self.compute_angular_momentum_com();
+        let rb = &self.rigid_body_set[self.part_handle(BodyPart::Pelvis)];
+        let up = rb.position().rotation * V::y();
+        let around = -self.cartwheel.queued_twist.signum();
+        let rate = (rb.angvel().dot(&up) * around).max(1.0);
+        let left = TWISTS.to_radians() - self.cartwheel.twist[1];
+        let need = left / (self.time_to_the_feet() - TWISTED_BY).max(0.02);
+        let tilt = up.dot(&l) / l.norm().max(1.0) * around / crate::push_off::TWIST_TILT;
+        (tilt.max(0.05) * need / rate).clamp(0.0, STEER)
+    }
+
+    /// How fast the opened body turns over (rad/s).
+    fn turns_over(&self) -> f32 {
+        let wheel = V::y().cross(&V::from(self.cartwheel.travel_dir));
+        self.compute_angular_momentum_com().dot(&wheel) / OPEN_INERTIA
     }
 
     /// How firmly the hips hold the legs, and their damping. In the twist they have to hold them together.
@@ -537,11 +616,7 @@ impl ParkourWorld {
         } else if let CartFullStage::Twist(_) = self.cartwheel.full {
             // From then on it takes a set time, however long the keys are held.
             let turning = !self.push.opening;
-            input.head_turn = if turning {
-                self.cartwheel.queued_twist.signum() * STEER
-            } else {
-                0.0
-            };
+            input.head_turn = self.cartwheel.queued_twist.signum() * self.steers_the_twist();
             input.arm_tuck = turning;
         }
     }
@@ -679,11 +754,24 @@ impl ParkourWorld {
                     self.cartwheel.recent_hand_plant_timer = 0.25;
                     self.cartwheel.full = CartFullStage::Twist(0.0);
                     self.cartwheel.open = 0.0;
+                    self.cartwheel.twist = [self.hips_face(), 0.0];
                     self.cartwheel.flight = self.jump_time(self.compute_com_state().1.y);
                 }
             }
             CartFullStage::Twist(t) => {
                 let landed = t > 0.25 && telem.feet_grounded;
+                if t < TOES_LEAVE && soles.iter().any(|c| *c < TOES_REACH) {
+                    // The toes are the last to leave the floor, and what they do there still counts.
+                    let short = V::from(self.cartwheel.spin) - self.compute_angular_momentum_com();
+                    self.add_angular_momentum(short);
+                    self.push.flight_l = None;
+                }
+                let (face, [was, twisted]) = (self.hips_face(), self.cartwheel.twist);
+                let around = -self.cartwheel.queued_twist.signum();
+                self.cartwheel.twist = [face, twisted + crate::physics::wrap_pi(face - was) * around];
+                if self.push.opening && self.cartwheel.landing.is_none() {
+                    self.cartwheel.landing = Some(0.0);
+                }
                 self.cartwheel.full = if self.cartwheel.full_flight && !landed {
                     CartFullStage::Twist(t + dt)
                 } else {
@@ -758,12 +846,14 @@ impl ParkourWorld {
         let around = 340.0 + (360.0 - turned).clamp(-20.0, 20.0);
         let spin = wheel * (TURN_OVER * around / self.jump_time(up)) + V::y() * (twist * TURN_ROUND);
         self.add_angular_momentum((spin - now) * share);
+        self.cartwheel.spin = [spin.x, spin.y, spin.z];
         self.grip_soles();
     }
 
     /// The limbs of a Cart-Full, over what they would do otherwise.
     pub(crate) fn shape_cart_full(&self, pose: &mut CoordinatedPoseTargets) {
         match self.cartwheel.full {
+            CartFullStage::None if self.cartwheel.landing.is_some() => self.stand_out_of_it(pose),
             CartFullStage::None
                 if !self.cartwheel.running
                     || !self.cartwheel.active
@@ -805,7 +895,9 @@ impl ParkourWorld {
                 let (a, b) = (AIR[k - 1], AIR[k]);
                 let s = ((u - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
                 let open = self.cartwheel.open;
-                let land = LANDING_LEGS;
+                let lean = (360.0 - self.cartwheel_turned()).to_radians() - self.turns_over() * self.time_to_the_feet();
+                let ahead = REACHES * (lean - REACHES_FROM.to_radians()).clamp(-0.7, 0.7);
+                let land = [LANDING_HIP + ahead, LANDING_KNEE];
                 let leg: [f32; 2] = std::array::from_fn(|i| {
                     let tucked = a.1[i] + (b.1[i] - a.1[i]) * s;
                     tucked + (land[i] - tucked) * open
@@ -818,18 +910,101 @@ impl ParkourWorld {
                 let open = self.cartwheel.open;
                 let open = open * open * (3.0 - 2.0 * open);
                 let ready = [-1.0, 1.0].map(|side: f32| {
-                    let (up, out) = (0.80_f32, 0.60_f32);
-                    let [x, y, z] = crate::falling::aim_arm(vector![side * out.sin(), -up.cos() * out.cos(), -up.sin() * out.cos()]);
-                    [x, y, z, 0.6]
+                    let [x, y, z] = landed_arm(side);
+                    [x, y, z, LANDED_ELBOW]
                 });
                 let m = |i: usize, j: usize| WRAP[i][j] + (ready[i][j] - WRAP[i][j]) * open;
                 (pose.l_shoulder, pose.l_elbow_x) = ([m(0, 0), m(0, 1), m(0, 2)], m(0, 3));
                 (pose.r_shoulder, pose.r_elbow_x) = ([m(1, 0), m(1, 1), m(1, 2)], m(1, 3));
-                pose.spine = [-0.08 - 0.22 * open, 0.0, 0.0];
-                pose.neck[0] = 0.15 - 0.45 * open;
+                pose.spine = [-0.08 + (LANDING_SPINE + 0.08) * open, 0.0, 0.0];
+                pose.neck[0] = 0.15 + (LANDING_NECK - 0.15) * open;
             }
         }
     }
+}
+
+/// 1 at touchdown, 0 once `gone` (s) has passed.
+fn fades(t: f32, gone: f32) -> f32 {
+    let u = (1.0 - t / gone).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// The landing: chest over the thighs, eyes on the floor, hips and knees give way, and then the legs and the back
+/// push the body up. It only sets aims. Whoever keeps the body on its feet does the pushing, through the soles.
+impl ParkourWorld {
+    pub(crate) fn follow_landing(&mut self, dt: f32) {
+        let Some(t) = self.cartwheel.landing else { return };
+        let over = t > LEAN_GONE.max(GIVES_GONE)
+            || self.fall.phase.is_down()
+            || self.push.is_pushing()
+            || self.cartwheel.active
+            || self.safety_roll.is_active()
+            || self.vault.is_active();
+        let landed = t > 0.0 || self.foot_support().clearance.iter().any(|c| *c < 0.02);
+        if landed && self.fall.phase == FallPhase::Recovering {
+            // The flight is over, also for whoever takes the body back once it stands.
+            (self.cartwheel.full, self.cartwheel.full_flight) = (CartFullStage::None, false);
+        }
+        self.cartwheel.landing = (!over).then_some(if landed { t + dt } else { 0.0 });
+    }
+
+    /// Which way is up for the trunk, and how much lower the hips stay.
+    pub(crate) fn cart_full_landing(&self) -> Option<(V, f32)> {
+        let t = self.cartwheel.landing?;
+        let ahead = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
+        let lean = STANDS_LEAN * fades(t, LEAN_GONE);
+        Some((V::y() * lean.cos() + ahead * lean.sin(), GIVES * fades(t, GIVES_GONE)))
+    }
+
+    /// What is left of the twist at touchdown would turn the hips on over the feet. The soles turn them back in line (Nm).
+    pub(crate) fn cart_full_turns_back(&self) -> f32 {
+        if self.cartwheel.landing.is_none() {
+            return 0.0;
+        }
+        let front = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position().rotation * -V::z();
+        let off = crate::physics::wrap_pi(self.facing_yaw - (-front.x).atan2(-front.z));
+        off * TURNS_BACK
+    }
+
+    /// Arms, back and head while it fights for its balance. Arms that have to save it do that.
+    pub(crate) fn shape_cart_full_landing(&self, pose: &mut JointPose, trouble: f32) -> bool {
+        let Some(t) = self.cartwheel.landing else { return false };
+        let w = fades(t, LEAN_GONE);
+        let arms = w * (1.0 - 0.6 * ((trouble - 0.6) / 0.4).clamp(0.0, 1.0));
+        let m = |a: f32, b: f32, w: f32| a + (b - a) * w;
+        for (i, side) in [-1.0, 1.0].into_iter().enumerate() {
+            let to = landed_arm(side);
+            pose.shoulder[i] = std::array::from_fn(|k| m(pose.shoulder[i][k], to[k], arms));
+            pose.elbow[i] = m(pose.elbow[i], LANDED_ELBOW, arms);
+        }
+        pose.spine[0] = m(pose.spine[0], LANDED_SPINE, w);
+        pose.neck[0] = m(pose.neck[0], LANDING_NECK, w);
+        true
+    }
+
+    /// The same, when nothing had to be saved.
+    fn stand_out_of_it(&self, pose: &mut CoordinatedPoseTargets) {
+        let (Some(t), Some((up, low))) = (self.cartwheel.landing, self.cart_full_landing()) else {
+            return;
+        };
+        if self.fall.phase != FallPhase::None {
+            return;
+        }
+        let w = fades(t, LEAN_GONE);
+        let m = |a: f32, b: f32| a + (b - a) * w;
+        pose.target_torso_up = [up.x, up.y, up.z];
+        pose.target_pelvis_height -= low;
+        (pose.spine[0], pose.neck[0]) = (m(pose.spine[0], LANDED_SPINE), m(pose.neck[0], LANDING_NECK));
+        let (l, r) = (landed_arm(-1.0), landed_arm(1.0));
+        pose.l_shoulder = std::array::from_fn(|k| m(pose.l_shoulder[k], l[k]));
+        pose.r_shoulder = std::array::from_fn(|k| m(pose.r_shoulder[k], r[k]));
+        (pose.l_elbow_x, pose.r_elbow_x) = (m(pose.l_elbow_x, LANDED_ELBOW), m(pose.r_elbow_x, LANDED_ELBOW));
+    }
+}
+
+fn landed_arm(side: f32) -> [f32; 3] {
+    let (up, out) = (LANDED_ARM, LANDED_OUT);
+    crate::falling::aim_arm(vector![side * out.sin(), -up.cos() * out.cos(), -up.sin() * out.cos()])
 }
 
 fn p_leg(hip: &mut [f32; 3], knee: &mut f32, leg: [f32; 2], out: f32) {

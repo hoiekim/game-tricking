@@ -162,10 +162,10 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 
 ### cart-full: Cart-Full
 - **Wanted:** A cartwheel over straight arms (no foot slide on entry) with a light push off the hands snapping onto both feet, an explosive two-foot jump into a full twist with arms wrapped and legs together, and a landing on the feet looking down with forward spine bend.
-- **Look for:** Feet sliding on entry, a big rocket jump straight off the hands instead of off both feet, legs or knees that snap to another pose, a twist that starts or stops in mid-air without a cause, a dangling head on landing, being stood up after a crooked landing.
-- **Limits:** `recognised = 1`, `fell = 0`, `flip >= 210`, `twist >= 165`, `braced_going_up = 0`, `peak 1.6..2.6`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
+- **Look for:** Feet sliding on entry, a big rocket jump straight off the hands instead of off both feet, legs or knees that snap to another pose, a twist that starts or stops in mid-air without a cause, a dangling head on landing, being stood up after a crooked landing, a jump much higher than a person's, a landing bolt upright.
+- **Limits:** `recognised = 1`, `fell = 0`, `flip >= 210`, `twist >= 165`, `braced_going_up = 0`, `peak 1.5..2.0`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
 - **Like a person:** `hands_time 0.2`, `split 40`, `legs_down 20`, `elbows_give 35`, `snap_time 0.08`, `snap_fold 30`, `one_foot_first 0.05`, `both_feet_time 0.06`, `legs_apart 20`, `hands_to_chest 10`, `twisted_quarter 50`, `twisted_half 70`, `twisted_three_quarters 70`, `twisted_whole 60`, `arms_up 35`, `take_off_lean 15`, `air_time 0.12`, `hips_rise 20`, `tuck_hips 40`, `tuck_knees 30`, `turned_half 40`, `touchdown_lean 35`, `landing_knee 30`, `arms_after 30`, `pose_hands 15`, `pose_air 18`, `pose_landing 25`
-- **Asked:** Dec 24, 2026; updated Dec 25, 2026 (light hand push, explosive jump off both feet).
+- **Asked:** Dec 24, 2026; updated Dec 25, 2026 (light hand push, explosive jump off both feet). Dec 28, 2026: a lower jump, and the landing bent forward.
 
 ### corkscrew: Corkscrew
 - **Wanted:** Off one leg with a swinging kick, over backward while twisting once round, arms wrapped, and down on the feet.

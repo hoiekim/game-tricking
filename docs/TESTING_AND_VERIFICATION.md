@@ -133,14 +133,15 @@ Plays `ROOM_CASES` in the warehouse with the real physics, steering and camera, 
 4. `an_unstable_landing_falls_at_once_and_stays_down`: fall mode within 0.1 s of touchdown, no support from then on, and only the get up raises the body.
 5. `a_shaky_landing_is_saved_by_the_legs`: steps bring it back; every push goes through a foot on the floor, never pulls and stays within the grip of shoes.
 
-### `tests/trick_quality_tests.rs` (6 tests)
+### `tests/trick_quality_tests.rs` (7 tests)
 What a player sees of the Cart-Full, the back, front and side flip, the butterfly twist, hand-plants, and wall-kick flips.
 1. `feet_stand_on_the_floor_in_every_trick`: no foot more than 6.5 cm into the floor, no fall, the right name.
 2. `the_cartwheel_shows`: the visible trunk goes upside down with the simulated one.
-3. `a_cart_full_comes_round_to_its_feet`: less than 35° from upright at touchdown.
-4. `a_butterfly_twist_stays_level`: the head at most 45° below level.
-5. `hand_plant_while_rolling_or_bending_moves_in_direction_without_foot_slide`: hand-plant initiation moves in the intended direction without foot sliding.
-6. `wall_kick_flip_uses_foot_not_hands_and_flips_backward`: wall-kick flips push off the wall with the foot rather than hands and flip cleanly backward.
+3. `a_cart_full_comes_round_to_its_feet`: 15° to 50° from upright at touchdown, bent forward and not back.
+4. `a_cart_full_lands_at_any_frame_rate`: 24 to 144 pictures a second, with little and much experience: named, clean, and standing still after it.
+5. `a_butterfly_twist_stays_level`: the head at most 45° below level.
+6. `hand_plant_while_rolling_or_bending_moves_in_direction_without_foot_slide`: hand-plant initiation moves in the intended direction without foot sliding.
+7. `wall_kick_flip_uses_foot_not_hands_and_flips_backward`: wall-kick flips push off the wall with the foot rather than hands and flip cleanly backward.
 
 ### `tests/obstacle_tests.rs` (23 tests)
 Plays the runs of `src/obstacle_cases.rs` (14 courses at walk, jog and sprint).

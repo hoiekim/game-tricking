@@ -1044,6 +1044,12 @@ impl ParkourWorld {
             }
         } else {
             self.stand_on_the_soles(&mut pose);
+            if self.cartwheel.landing.is_some_and(|t| t > 0.0) {
+                // In the deep squat out of a Cart-Full the shins lean far over the toes, which would go into the floor.
+                let j = pose.joints();
+                let floors = [15, 19].map(|b: usize| self.sample_surface_y(j[b].x, j[b].y + 0.35, j[b].z, 2.0));
+                pose.keep_feet_above(floors, 1.0);
+            }
         }
         pose
     }

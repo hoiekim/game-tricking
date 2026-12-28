@@ -71,6 +71,12 @@ pub struct CartwheelState {
     pub flight: f32,
     /// How far it has opened for the landing, 0 to 1.
     pub open: f32,
+    /// What the jump off both feet is to turn the body with (kg m2/s).
+    pub spin: [f32; 3],
+    /// Which way the hips face in the twist, and how far they have twisted since the jump (rad).
+    pub twist: [f32; 2],
+    /// Since the feet came down out of the twist (s), until the body stands again.
+    pub landing: Option<f32>,
     /// The pushing foot, while it stays on the floor: which one, and where its sole is.
     pub stance: Option<(usize, [f32; 3])>,
 }
@@ -100,6 +106,9 @@ impl Default for CartwheelState {
             speed: 0.0,
             flight: 0.0,
             open: 0.0,
+            spin: [0.0; 3],
+            twist: [0.0; 2],
+            landing: None,
             stance: None,
         }
     }
