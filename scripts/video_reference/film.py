@@ -26,6 +26,7 @@ def main():
     p.add_argument("--mirror", action="store_true")
     p.add_argument("--focus", type=float, nargs=2, required=True, help="the scene's `focus` in scenario.rs: what is slowed down (s)")
     p.add_argument("--credit", default="")
+    p.add_argument("--cut", type=float, default=0.0, help="where the part starts that bake.py's --cut took (s)")
     a = p.parse_args()
     scene = next(s for s in json.loads((a.guard / "report.json").read_text())["scenes"] if s["id"] == a.scene)
     who = scene["person"]
@@ -45,7 +46,7 @@ def main():
 
     def filmed(t):
         own = own_off + (t - off) if t <= off else own_on + (t - on) if t >= on else own_off + (t - off) * (own_on - own_off) / (on - off)
-        i = int(np.argmin(abs(d["times"] - own / who["clock"])))
+        i = int(np.argmin(abs(d["times"] - a.cut - own / who["clock"])))
         x, y, _ = d["boxes"][i]
         k = STICKS / side
         M = np.float32([[k, 0, panel / 2 - k * x], [0, k, STICKS / 2 - k * y]])
