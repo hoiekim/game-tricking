@@ -20,6 +20,7 @@ game-tricking/
 │   ├── subconscious.rs        # Procedural animation, dominance blending, anatomical ROM limits
 │   ├── posture.rs             # Subconscious posture authority blending rendered bones & stiffening motors
 │   ├── push_off.rs            # Ground-reaction jump & trick takeoff phases (Gather -> Extend -> Flight)
+│   ├── flip_form.rs           # What the joints aim for in a front flip and a back flip, after real people
 │   ├── balance.rs             # Landing judgment (stable/shaky/lost) & capture-point recovery stepping
 │   ├── falling.rs             # Falls: emergency detection, instinct, limp body, get up
 │   ├── get_up.rs              # Getting up from the floor: picks, blends in and plays motion capture

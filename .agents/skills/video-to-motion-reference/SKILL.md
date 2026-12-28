@@ -178,14 +178,19 @@ The arm and leg away from the film's camera are the least certain part of the pe
 caught is the reason for this step: report it, and if it can be measured, propose a number for it.
 
 **Measure before you name a fault.** A stick figure is flat, and a limb can hide behind the trunk. On Dec 28, 2026 the pictures
-of the back flip showed four faults that no number named. Each has one now:
+of the back flip showed four faults that no number named. Each has one now. (The game's back flip has been shaped after the people
+since, in `src/flip_form.rs`.)
 
-| Seen in the pictures | Number | Game | Four real takes |
-|---|---|---|---|
-| Just after take-off the body is straight as a board. | `early_fold` | -20° | 43° to 58° |
-| Upside down, the elbows are out to the sides at shoulder height. It looked as if only the right one were, behind the back: the left one was hidden. | `elbows_out` | 97° | 23° to 46° |
-| The trunk stands up all at once before touchdown. It is the hips that open: the trunk itself turns only a third faster than a person's. | `late_unfold` | 63° | -14° to 27° |
-| After landing, both arms swing back and up behind the body. | `arms_after` | 81° | 0° to 26° |
+| Seen in the pictures | Number | Game then | Game now | Four real takes |
+|---|---|---|---|---|
+| Just after take-off the body is straight as a board. | `early_fold` | -20° | 44° | 19° to 42° |
+| Upside down, the elbows are out to the sides at shoulder height. It looked as if only the right one were, behind the back: the left one was hidden. | `elbows_out` | 97° | 28° | 18° to 29° |
+| The trunk stands up all at once before touchdown. It is the hips that open: the trunk itself turns only a third faster than a person's. | `late_unfold` | 63° | 4° | 5° to 27° |
+| After landing, both arms swing back and up behind the body. | `arms_after` | 81° | 0° | 0° to 14° |
+
+The chest of a recording needs two joints that aren't the same spot. In the CMU files `Spine1`, `Neck` and both shoulders have no
+length of their own, and a chest that was aimed through two of them pointed anywhere until Dec 28, 2026. `bake.py` skips such joints now.
+The takes were baked again, and the numbers above are the corrected ones.
 
 To add one: measure the game and every take on file first, choose what tells them apart clearly, and add it to `TRAITS` and `traits()`.
 The margin must let each real take pass beside the others and must not flag nudged starts of the game. Then put the fault into a real take

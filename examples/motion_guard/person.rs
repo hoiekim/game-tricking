@@ -485,7 +485,8 @@ mod tests {
             let others: Vec<Take> = all.iter().filter(|t| t.name != one.name).cloned().collect();
             let off = compare(req, &one.track, &others, &Gaps::default()).unwrap();
             let off: Vec<String> = off.iter().filter(|l| l.unlike()).map(Likeness::line).collect();
-            assert!(off.len() <= 1, "{}: {off:#?}", one.name);
+            // The one in the gym raises the arms less and jumps higher than all the others.
+            assert!(off.len() <= 2, "{}: {off:#?}", one.name);
         }
     }
 

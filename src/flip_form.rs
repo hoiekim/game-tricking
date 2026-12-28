@@ -101,7 +101,7 @@ pub const BACK: Form = Form {
     tuck_spine: 1.07, tuck_hip: 2.00, tuck_knee: 2.11, tuck_arm: 0.62, tuck_out: 0.12, tuck_elbow: 0.60,
     open_spine: 1.53, open_hip: 1.36, open_knee: 1.20, open_arm: 0.54, open_out: 0.59, open_elbow: 0.80,
     open_inertia: 5.94, lands_at: 0.66,
-    stands_lean: 1.48, stands_in: 0.62, gives: 0.49, gives_for: 0.51, land_spine: -0.06,
+    stands_lean: 1.48, stands_in: 0.62, gives: 0.34, gives_for: 0.51, land_spine: -0.06,
     land_arm: 1.03, land_out: 0.08, land_elbow: 1.80, arms_down_in: 0.59,
 };
 
@@ -125,13 +125,29 @@ pub enum Flip {
 }
 
 impl Flip {
-    fn form(self) -> Form {
+    /// The form, for a push that starts from this much of a run `[0, 1]`.
+    fn form(self, running: f32) -> Form {
         match self {
-            Flip::Back => BACK,
             Flip::Front => FRONT,
+            Flip::Back => {
+                // Moving, there is no time to sink with the trunk down. The legs brake the run and throw the
+                // body back over them, which takes more than from standing.
+                let r = ease(running / RUNS_BACK);
+                Form {
+                    lean: BACK.lean * (1.0 - 0.8 * r),
+                    crouch: BACK.crouch * (1.0 - r),
+                    deeper: BACK.deeper * (1.0 - r),
+                    push: mix(BACK.push, 0.9, r),
+                    spin: mix(BACK.spin, 0.9, r),
+                    ..BACK
+                }
+            }
         }
     }
 }
+
+/// From this much of a run on, a back flip is thrown out of the stride.
+const RUNS_BACK: f32 = 0.5;
 
 /// The flip under way, from the crouch until the body stands again.
 #[derive(Debug, Clone, Copy, Default)]
@@ -186,26 +202,26 @@ impl ParkourWorld {
 
     /// Share of the legs' push, of the spin and of the run for the flip being set.
     pub(crate) fn flip_effort(&self) -> [f32; 3] {
-        let Some(form) = self.push.sets_a_flip().map(Flip::form) else { return [1.0; 3] };
+        let Some(form) = self.push.sets_a_flip().map(|f| f.form(self.push.running)) else { return [1.0; 3] };
         // Even out of a slow start the feet are a little ahead.
         [form.push, form.spin, form.run_in.map_or(1.0, |r| r.keeps)]
     }
 
     /// The last step of a run into a flip: both feet are down in front and leave this share of the speed.
     pub(crate) fn plants_both_feet(&self) -> Option<f32> {
-        let gathers = self.push.runs_in && self.push.phase == PushPhase::Gather;
-        let run_in = self.push.sets_a_flip().filter(|_| gathers)?.form().run_in?;
+        let gathers = self.push.running > 0.5 && self.push.phase == PushPhase::Gather;
+        let run_in = self.push.sets_a_flip().filter(|_| gathers)?.form(self.push.running).run_in?;
         (self.push.gathered() > run_in.plant_at).then_some(run_in.keeps)
     }
 
     /// How long the crouch into the flip being set takes at least (s).
     pub(crate) fn flip_crouch(&self) -> Option<f32> {
-        self.push.sets_a_flip().map(|f| f.form().crouch)
+        self.push.sets_a_flip().map(|f| f.form(self.push.running).crouch)
     }
 
     /// The flip in the air, once it has been a ball.
     fn opening_flip(&self) -> Option<Form> {
-        self.flip.now.filter(|_| self.flip.tucked).map(Flip::form)
+        self.flip.now.filter(|_| self.flip.tucked).map(|f| f.form(self.push.running))
     }
 
     /// Inertia of the opened body, and how far the trunk leans forward at touchdown, counted along `spin`
@@ -218,7 +234,7 @@ impl ParkourWorld {
     /// Aims of the muscles while the body has them under control.
     pub(crate) fn shape_flip(&self, pose: &mut CoordinatedPoseTargets, input: &LimbInput, telem: &PhysicsTelemetry) {
         let Some(flip) = self.flip.now else { return };
-        let k = flip.form();
+        let k = flip.form(self.push.running);
         let push = &self.push;
         let twisting = input.head_turn.abs() > 0.1;
         match push.phase {
@@ -236,7 +252,7 @@ impl ParkourWorld {
                 let back = ease(u / 0.3);
                 let x = mix(k.arms_back * back, k.arms_up, up);
                 set_arms(pose, shoulders(x, 0.24), mix(0.25, k.elbows_up, up), 1.0);
-                if let Some(r) = k.run_in.filter(|_| push.runs_in) {
+                if let Some(r) = k.run_in.filter(|_| push.running > 0.5) {
                     let down = ease((u - r.plant_at) / 0.3);
                     let (hip, knee) = (mix(r.swing_hip, r.plant_hip, down), mix(r.swing_knee, r.plant_knee, down));
                     set_legs(pose, mix(0.4, hip, back), mix(0.6, knee, back));

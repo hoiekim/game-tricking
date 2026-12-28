@@ -124,8 +124,8 @@ pub struct PushOff {
     launch_age: f32,
     /// Whole-body angular momentum held constant in free flight.
     flight_l: Option<[f32; 3]>,
-    /// The run-up was fast enough to be stopped by both feet.
-    pub(crate) runs_in: bool,
+    /// How much of a run the push starts from `[0, 1]`.
+    pub(crate) running: f32,
     /// This is the last step before a vault.
     vaulting: bool,
     /// The body has seen the floor coming and opens out of a tuck to meet it with the feet.
@@ -438,7 +438,7 @@ impl ParkourWorld {
                 // A single leg can't sink as deep under the whole body either.
                 let one_foot = support.count() == 1 && running < 0.5;
                 self.push.depth = if one_foot { 0.75 } else { 1.0 - 0.40 * running };
-                self.push.runs_in = running > 0.5;
+                self.push.running = running;
                 self.push.collect_throw(input);
             }
             PushPhase::Gather => {
