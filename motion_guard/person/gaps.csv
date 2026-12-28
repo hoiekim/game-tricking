@@ -7,4 +7,7 @@ front-flip,pose_wind_up,18.03
 corkscrew,pose_wind_up,19.34
 corkscrew,pose_air,26.13
 corkscrew,pose_landing,46.79
-butterfly-twist,pose_wind_up,36.00
+butterfly-twist,take_off_lean,62.22
+butterfly-twist,tuck_knees,53.77
+butterfly-twist,elbows_out,31.73
+butterfly-twist,pose_wind_up,43.15

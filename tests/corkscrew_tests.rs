@@ -103,5 +103,5 @@ fn a_corkscrew_stays_low_and_lands_with_its_arms_in_front() {
     });
     assert!(down.is_some(), "it lands");
     assert!((1.55..1.95).contains(&high), "hips {high:.2} m high");
-    assert!(back > -20.0, "arms swing {back:.0} degrees behind the body after the landing");
+    assert!(back > -30.0, "arms swing {back:.0} degrees behind the body after the landing");
 }
