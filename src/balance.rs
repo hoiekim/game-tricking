@@ -1076,7 +1076,7 @@ impl ParkourWorld {
         };
         let mut pose = pose;
         let out_of_a_flip = self.shape_flip_landing(&mut pose, trouble);
-        if let Some((share, arms)) = self.twist_landing_arms() {
+        if let Some((share, arms)) = self.corkscrew_landing_arms() {
             let share = share * (1.0 - 0.6 * ((trouble - 0.6) / 0.4).clamp(0.0, 1.0));
             for (side, to) in arms.into_iter().enumerate() {
                 for (now, to) in pose.shoulder[side].iter_mut().zip(to) {

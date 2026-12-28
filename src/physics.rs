@@ -515,8 +515,8 @@ pub struct ParkourWorld {
     pub push: crate::push_off::PushOff,
     /// The front or back flip under way (flip_form.rs).
     pub flip: crate::flip_form::FlipForm,
-    /// Twist that the last jump was, once in the air and until the next one.
-    pub(crate) twist_flown: Option<crate::twist_form::Twist>,
+    /// The last jump was a corkscrew: from toe-off until the next push.
+    pub(crate) corkscrew_flown: bool,
     /// Previously applied joint targets for smooth slew-rate blending across conscious/subconscious transitions
     pub prev_pose: Option<crate::subconscious::CoordinatedPoseTargets>,
     /// Per-step tactile event flags pulsed on vault, roll, wall-kick, or touchdown
@@ -733,7 +733,7 @@ impl ParkourWorld {
             takeoff_drive: TakeoffDrive::default(),
             push: crate::push_off::PushOff::default(),
             flip: crate::flip_form::FlipForm::default(),
-            twist_flown: None,
+            corkscrew_flown: false,
             prev_pose: None,
             step_vaulted: false,
             step_cleared: false,
@@ -1673,7 +1673,7 @@ impl ParkourWorld {
             &pose_ctx,
         );
         self.shape_vault(&mut raw_pose);
-        self.shape_twist(&mut raw_pose, &input, heading_fwd);
+        self.shape_corkscrew(&mut raw_pose, &input, heading_fwd);
         self.shape_flip(&mut raw_pose, &input, telem);
         self.edit_aim(&mut raw_pose, &self.joint_limits);
         self.trick_program

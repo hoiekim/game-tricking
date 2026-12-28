@@ -1,4 +1,4 @@
-//! The corkscrew and the butterfly twist take off the way a person does, and land from either side.
+//! The corkscrew takes off the way a person does, and lands from either side.
 
 use game_tricking::physics::{BodyPart, LimbInput, ParkourWorld};
 use game_tricking::tricks::{RecognizedTrick, TrickDetector};
@@ -27,16 +27,6 @@ fn corkscrew(t: f32, left: bool) -> LimbInput {
     }
 }
 
-/// `side` is where the head turns: -1 left, 1 right.
-fn butterfly(t: f32, side: f32, speed: f32) -> LimbInput {
-    match t {
-        t if t < 0.40 => run(speed),
-        t if t < 0.54 => LimbInput { torso_pitch: 0.75, head_turn: side, push_off: true, ..run(speed) },
-        t if t < 1.20 => wrap(side),
-        _ => LimbInput::default(),
-    }
-}
-
 /// Plays it with a nudge at the start (m/s). `watch` gets the time since toe-off, once it is known.
 fn play(keys: &dyn Fn(f32) -> LimbInput, nudge: f32, watch: &mut dyn FnMut(Option<f32>, &ParkourWorld)) -> (Vec<RecognizedTrick>, f32) {
     let mut world = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
@@ -60,13 +50,10 @@ fn play(keys: &dyn Fn(f32) -> LimbInput, nudge: f32, watch: &mut dyn FnMut(Optio
 }
 
 #[test]
-fn both_twists_land_on_their_feet_from_either_side() {
-    let cases: [(&str, Box<dyn Fn(f32) -> LimbInput>); 5] = [
-        ("corkscrew, right leg", Box::new(|t| corkscrew(t, false))),
-        ("corkscrew, left leg", Box::new(|t| corkscrew(t, true))),
-        ("butterfly twist to the left", Box::new(|t| butterfly(t, -1.0, 1.0))),
-        ("butterfly twist to the right", Box::new(|t| butterfly(t, 1.0, 1.0))),
-        ("butterfly twist out of a jog", Box::new(|t| butterfly(t, -1.0, 0.4))),
+fn a_corkscrew_lands_on_its_feet_from_either_side() {
+    let cases: [(&str, Box<dyn Fn(f32) -> LimbInput>); 2] = [
+        ("right leg", Box::new(|t| corkscrew(t, false))),
+        ("left leg", Box::new(|t| corkscrew(t, true))),
     ];
     // (How a landing goes on after it depends on hairs. One of five may stumble.)
     for (name, keys) in &cases {
@@ -96,17 +83,25 @@ fn a_corkscrew_throws_arms_and_leg_before_its_foot_leaves_the_floor() {
     assert!(leg > 35.0, "the swinging leg only {leg:.0} degrees up at toe-off");
 }
 
-/// A butterfly twist starts from a level chest, not from a jump that tips over later.
+/// No higher than people jump into one, and the arms stay in front while the legs give way.
 #[test]
-fn a_butterfly_twist_leaves_the_floor_with_a_level_chest() {
-    for side in [-1.0, 1.0] {
-        let mut tilt = None;
-        play(&|t| butterfly(t, side, 1.0), 0.0, &mut |since, w| {
-            if since == Some(0.0) {
-                tilt = Some(w.compute_telemetry().torso_up_dot.clamp(-1.0, 1.0).acos().to_degrees());
-            }
-        });
-        let tilt = tilt.expect("it jumps");
-        assert!((60.0..110.0).contains(&tilt), "chest {tilt:.0} degrees from upright at toe-off");
-    }
+fn a_corkscrew_stays_low_and_lands_with_its_arms_in_front() {
+    let (mut high, mut down, mut back) = (0.0f32, None, 0.0f32);
+    let mut frame = 0;
+    play(&|t| corkscrew(t, false), 0.0, &mut |since, w| {
+        frame += 1;
+        let Some(since) = since else { return };
+        let telem = w.compute_telemetry();
+        high = high.max(telem.pelvis_pos[1]);
+        if since > 0.3 && telem.feet_grounded && down.is_none() {
+            down = Some(frame);
+        }
+        if down.is_some_and(|d| frame - d <= 24) {
+            let j = w.measure_joint_angles();
+            back = back.min(0.5 * (j.l_shoulder[0] + j.r_shoulder[0]).to_degrees());
+        }
+    });
+    assert!(down.is_some(), "it lands");
+    assert!((1.55..1.95).contains(&high), "hips {high:.2} m high");
+    assert!(back > -20.0, "arms swing {back:.0} degrees behind the body after the landing");
 }
