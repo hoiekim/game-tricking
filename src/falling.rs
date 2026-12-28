@@ -784,7 +784,7 @@ impl ParkourWorld {
                     (self.fall.tilt + self.fall.tilt_rate * t * f).cos().max((turned * Vector::y()).y - 0.2)
                 })
                 .into_iter()
-                .fold(-1.0, f32::max),
+                .fold(self.cart_full_comes_round(t).unwrap_or(-1.0), f32::max),
             tucked,
             spin: spin.norm(),
             fall_speed: -com_vel.y,
