@@ -436,6 +436,10 @@ pub struct VisualState {
     pub(crate) ground_hand_drop: f32,
     /// Rate-limited rendered wrist orientations `[left, right]` during hand-plant approach/release.
     pub(crate) ground_hand_rot: [Option<[f32; 4]>; 2],
+    /// Optional visual wrist pitch offsets `[left, right]` (rad) from move edits or trick programs.
+    pub(crate) trick_wrist_pitch: [f32; 2],
+    /// Optional visual ankle/toe pitch offsets `[left, right]` (rad) from move edits or trick programs.
+    pub(crate) trick_ankle_pitch: [f32; 2],
 }
 
 impl Default for VisualState {
@@ -454,6 +458,8 @@ impl Default for VisualState {
             ground_hand_released: [false; 2],
             ground_hand_drop: 0.0,
             ground_hand_rot: [None; 2],
+            trick_wrist_pitch: [0.0; 2],
+            trick_ankle_pitch: [0.0; 2],
         }
     }
 }
@@ -1675,9 +1681,15 @@ impl ParkourWorld {
         self.shape_vault(&mut raw_pose);
         self.shape_corkscrew(&mut raw_pose, &input, heading_fwd);
         self.shape_flip(&mut raw_pose, &input, telem);
-        self.edit_aim(&mut raw_pose, &self.joint_limits);
-        self.trick_program
-            .apply_pose(&mut raw_pose, &self.joint_limits);
+        self.visual.trick_wrist_pitch = [0.0; 2];
+        self.visual.trick_ankle_pitch = [0.0; 2];
+        self.edit_aim(&mut raw_pose);
+        self.trick_program.apply_pose(
+            &mut raw_pose,
+            &self.joint_limits,
+            &mut self.visual.trick_wrist_pitch,
+            &mut self.visual.trick_ankle_pitch,
+        );
 
         let in_trick_pose = input.arm_tuck
             || self.safety_roll.is_active()

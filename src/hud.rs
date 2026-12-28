@@ -51,6 +51,8 @@ pub struct HudState {
     pub pending_config_action: Option<ConfigAction>,
     /// True while the Config modal is open or the pointer hovers the cog button (blocks camera drag).
     pub pointer_over_ui: bool,
+    /// Temporary banner `(message, remaining_seconds)` for live custom `.trick` triggers & landings.
+    pub custom_trick_banner: Option<(String, f32)>,
 }
 
 #[derive(Component)]
@@ -1160,6 +1162,22 @@ pub fn update_hud(
                     last.points, combo_str, last.flip_deg, last.twist_deg
                 );
             }
+        }
+    } else if let Some((title, _)) = &hud_state.custom_trick_banner {
+        let accent = Color::srgb(0.32, 0.92, 1.0);
+        if let Ok((mut vis, mut border)) = q.panels.p0().get_single_mut() {
+            *vis = Visibility::Visible;
+            border.0 = accent;
+        }
+        if let Ok((mut t, mut c)) = q.texts.p4().get_single_mut() {
+            **t = title.clone();
+            c.0 = accent;
+        }
+        if let Ok(mut s) = q.texts.p5().get_single_mut() {
+            **s = format!(
+                "CUSTOM TRICK  |  ALT {:.1}m  |  [3-9/0] Trigger  |  [F5] Reload .trick",
+                telem.height_above_ground
+            );
         }
     } else if let Ok((mut vis, _)) = q.panels.p0().get_single_mut() {
         *vis = Visibility::Hidden;

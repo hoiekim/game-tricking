@@ -926,8 +926,18 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
 
     let (mut q_lfoot_phys, mut q_ltoe_phys) = foot_articulation(gp, q_lshin, telem.left_foot_pos[1]);
     let (mut q_rfoot_phys, mut q_rtoe_phys) = foot_articulation(gp + std::f32::consts::PI, q_rshin, telem.right_foot_pos[1]);
-    // A planted foot lies flat on the floor, heading the way it pointed at touchdown (the body
-    // turns over it, and it pivots on its ball only once the twist gets large).
+    if world.visual.trick_wrist_pitch[0].abs() > 1e-5
+        && !world.visual.ground_hands[0].is_some_and(|h| h.planted)
+    {
+        q_lhand_phys =
+            (q_lhand_phys * Quat::from_rotation_x(world.visual.trick_wrist_pitch[0])).normalize();
+    }
+    if world.visual.trick_wrist_pitch[1].abs() > 1e-5
+        && !world.visual.ground_hands[1].is_some_and(|h| h.planted)
+    {
+        q_rhand_phys =
+            (q_rhand_phys * Quat::from_rotation_x(world.visual.trick_wrist_pitch[1])).normalize();
+    }
     for (k, solve) in leg_solves.iter().enumerate() {
         let Some(sv) = solve else { continue };
         if !sv.planted {
@@ -943,6 +953,20 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
         let rolled = (flat_foot * Quat::from_rotation_x(-sv.heel_lift)).normalize();
         *fq = fq.slerp(rolled, sv.weight).normalize();
         *tq = tq.slerp(flat_foot, sv.weight).normalize();
+    }
+    for (k, (fq, tq)) in [
+        (&mut q_lfoot_phys, &mut q_ltoe_phys),
+        (&mut q_rfoot_phys, &mut q_rtoe_phys),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let off = world.visual.trick_ankle_pitch[k];
+        let planted = leg_solves[k].is_some_and(|sv| sv.planted);
+        if off.abs() > 1e-5 && !planted {
+            *fq = (*fq * Quat::from_rotation_x(off)).normalize();
+            *tq = (*tq * Quat::from_rotation_x(off)).normalize();
+        }
     }
 
     // Assemble world-space physics orientation per bone

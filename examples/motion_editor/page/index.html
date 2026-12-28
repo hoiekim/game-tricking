@@ -181,6 +181,47 @@
           <label>Run-up (s) <input id="studio-approach-dur" type="number" min="0.1" max="3.0" step="0.05"></label>
           <label>Arena <select id="studio-arena"></select></label>
         </div>
+        <div id="studio-arena-custom" class="studio-custom-arena" hidden>
+          <label>Dist (m) <input id="studio-obs-dist" type="number" min="0.5" max="12" step="0.05"></label>
+          <label>Height (m) <input id="studio-obs-height" type="number" min="0.15" max="4.5" step="0.05"></label>
+          <label>Depth (m) <input id="studio-obs-depth" type="number" min="0.06" max="4.0" step="0.05"></label>
+          <label>Width (m) <input id="studio-obs-width" type="number" min="0.2" max="10" step="0.1"></label>
+        </div>
+        <label>Chain after trick (combo preview)
+          <select id="studio-chain"></select>
+        </label>
+      </div>
+    </section>
+    <section id="studio-trigger-box">
+      <h2>Live game trigger &amp; combo</h2>
+      <div class="studio-form">
+        <div class="studio-row-2">
+          <label>Hotkey (in-game)
+            <select id="studio-trig-key">
+              <option value="none">None (Studio only)</option>
+              <option value="3">Key [3]</option>
+              <option value="4">Key [4]</option>
+              <option value="5">Key [5]</option>
+              <option value="6">Key [6]</option>
+              <option value="7">Key [7]</option>
+              <option value="8">Key [8]</option>
+              <option value="9">Key [9]</option>
+              <option value="0">Key [0]</option>
+            </select>
+          </label>
+          <label>Start from
+            <select id="studio-trig-from"></select>
+          </label>
+        </div>
+        <div class="studio-row-2">
+          <label>Min speed (m/s)
+            <input id="studio-trig-speed" type="number" min="0" max="6.5" step="0.1">
+          </label>
+          <label>Combo after
+            <select id="studio-trig-combo"></select>
+          </label>
+        </div>
+        <p class="small studio-trig-note">Press <code>[3]&ndash;[9]</code>/<code>[0]</code> in-game to fire; press <code>[F5]</code> to hot-reload saved <code>.trick</code> files.</p>
       </div>
     </section>
     <details>

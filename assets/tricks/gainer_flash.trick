@@ -3,6 +3,7 @@ id,gainer_flash
 title,Gainer Flash (Running Backflip)
 description,Forward-traveling single-foot backflip with an explosive swing-leg kick through the apex
 approach,jog,0.85,flat
+trigger,key=5,from=run,min_speed=1.00,combo_from=any
 
 phase,block,until=time:0.13,contact=single_foot_left,stiffness=1.12,blend=0.07,pelvis_h=0.80
   pose,bend=14.0,l_arm=-36.0,r_arm=-36.0,l_elbow=24.0,r_elbow=24.0,l_thigh=30.0,r_thigh=-16.0,l_knee=40.0,r_knee=22.0

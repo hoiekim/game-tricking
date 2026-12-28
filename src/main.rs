@@ -71,6 +71,7 @@ struct SimState {
     prev_gait_half: i32,
     whoosh_cooldown: f32,
     prev_feet_grounded: bool,
+    trick_library: game_tricking::trick_program::TrickLibrary,
 }
 
 /// Dynamic head-centered third-person camera state: orbit angles, head-turn pan, inversion toggle, dynamic FOV & landing cushion.
@@ -266,6 +267,7 @@ fn main() {
             prev_gait_half: 0,
             whoosh_cooldown: 0.0,
             prev_feet_grounded: true,
+            trick_library: game_tricking::trick_program::TrickLibrary::load(),
         })
         .insert_resource(CameraRigState {
             fixed: std::env::args().any(|a| a == "--fixed-camera"),
@@ -526,9 +528,60 @@ fn simulation_and_input_system(
         raw
     };
 
-    sim.world.experience = sim.detector.experience;
-    let telem = sim.world.step(sim_dt, input);
-    sim.detector.update(real_dt, sim_dt, &telem, &input);
+    if keys.just_pressed(KeyCode::F5) {
+        sim.trick_library = game_tricking::trick_program::TrickLibrary::load();
+        hud_state.custom_trick_banner = Some((
+            format!("RELOADED {} CUSTOM TRICKS", sim.trick_library.tricks.len()),
+            2.0,
+        ));
+    }
+
+    if sim.active_demo.is_none() {
+        const HOTKEYS: [(KeyCode, u8); 8] = [
+            (KeyCode::Digit3, 3),
+            (KeyCode::Digit4, 4),
+            (KeyCode::Digit5, 5),
+            (KeyCode::Digit6, 6),
+            (KeyCode::Digit7, 7),
+            (KeyCode::Digit8, 8),
+            (KeyCode::Digit9, 9),
+            (KeyCode::Digit0, 0),
+        ];
+        let sim_ref = &mut *sim;
+        for (code, digit) in HOTKEYS {
+            if keys.just_pressed(code) {
+                if let Some(title) =
+                    sim_ref
+                        .trick_library
+                        .try_trigger_key(digit, &mut sim_ref.world, &sim_ref.telemetry)
+                {
+                    hud_state.custom_trick_banner = Some((title.to_uppercase(), 2.2));
+                    break;
+                }
+            }
+        }
+    }
+
+    if let Some((_, rem)) = &mut hud_state.custom_trick_banner {
+        *rem -= real_dt;
+        if *rem <= 0.0 {
+            hud_state.custom_trick_banner = None;
+        }
+    }
+
+    let sim_ref = &mut *sim;
+    sim_ref.world.experience = sim_ref.detector.experience;
+    let telem = sim_ref.world.step(sim_dt, input);
+    sim_ref.detector.update(real_dt, sim_dt, &telem, &input);
+    sim_ref.trick_library.tick(sim_dt, &sim_ref.world, &telem);
+    if let Some((title, landed)) = sim_ref.trick_library.just_completed.take() {
+        let msg = if landed {
+            format!("{} — LANDED!", title.to_uppercase())
+        } else {
+            format!("{} — BAILED", title.to_uppercase())
+        };
+        hud_state.custom_trick_banner = Some((msg, 2.4));
+    }
 
     // Trigger camera impact cushion dip on hard landings
     if telem.just_landed_speed > 2.8 {

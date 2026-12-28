@@ -24,10 +24,13 @@
     { key: 'duration', label: 'Contact drive window', unit: 's', min: 0.03, max: 0.14, step: 0.005 },
   ];
 
+  const DEFAULT_CUSTOM_ARENA = { dist: 2.9, height: 0.85, depth: 0.75, width: 2.0 };
+
   let schema = null;
   let prog = null;
   let sim = null;
   let selectedPhase = 0;
+  let selectedCurveJoint = 'r_thigh';
   let mirrorLR = true;
   let playing = true;
   let speed = 1;
@@ -41,6 +44,42 @@
   let simSeq = 0;
 
   const phaseColor = (i) => PHASE_COLORS[i % PHASE_COLORS.length];
+
+  function parseArena(tok) {
+    const s = (tok || 'flat').trim();
+    if (s.startsWith('custom:')) {
+      const p = s.split(':');
+      return {
+        kind: 'custom',
+        dist: Math.max(0.5, Math.min(12, +(p[1] || DEFAULT_CUSTOM_ARENA.dist))),
+        height: Math.max(0.15, Math.min(4.5, +(p[2] || DEFAULT_CUSTOM_ARENA.height))),
+        depth: Math.max(0.06, Math.min(4.0, +(p[3] || DEFAULT_CUSTOM_ARENA.depth))),
+        width: Math.max(0.2, Math.min(10.0, +(p[4] || DEFAULT_CUSTOM_ARENA.width))),
+      };
+    }
+    return { kind: s || 'flat', ...DEFAULT_CUSTOM_ARENA };
+  }
+
+  function formatArena(ar) {
+    if (!ar || ar.kind !== 'custom') return (ar && ar.kind) || 'flat';
+    return `custom:${(+ar.dist).toFixed(2)}:${(+ar.height).toFixed(2)}:${(+ar.depth).toFixed(2)}:${(+ar.width).toFixed(2)}`;
+  }
+
+  function defaultPhase(name = 'phase_1') {
+    return {
+      name,
+      exit: { kind: 'time', height: 0.6, max: 0.25 },
+      contact: 'none',
+      stiffness: 1.0,
+      blend: 0.08,
+      blend_mode: 'ease',
+      yaw_turn: 0.0,
+      pelvis_h: null,
+      push: null,
+      pose: {},
+      curves: {},
+    };
+  }
 
   // ---------------------------------------------------------------- .trick parse / serialize
 
@@ -62,7 +101,8 @@
       id: 'custom_trick',
       title: 'Custom Trick',
       description: '',
-      approach: { kind: 'jog', duration: 0.85, arena: 'flat' },
+      approach: { kind: 'jog', duration: 0.85, arena: parseArena('flat'), chain_from: 'none' },
+      trigger: { key: 'none', from: 'run', min_speed: 1.0, combo_from: 'none' },
       phases: [],
     };
     for (const raw of text.split('\n')) {
@@ -77,19 +117,27 @@
       else if (tag === 'description') out.description = rest;
       else if (tag === 'approach') {
         const parts = rest.split(',').map((s) => s.trim());
-        out.approach = { kind: parts[0] || 'jog', duration: +(parts[1] || 0.85), arena: parts[2] || 'flat' };
+        out.approach = {
+          kind: parts[0] || 'jog',
+          duration: +(parts[1] || 0.85),
+          arena: parseArena(parts[2] || 'flat'),
+          chain_from: parts[3] && parts[3] !== 'none' ? parts[3] : 'none',
+        };
+      } else if (tag === 'chain') {
+        out.approach.chain_from = rest && rest !== 'none' ? rest : 'none';
+      } else if (tag === 'trigger') {
+        for (const kv of rest.split(',').map((s) => s.trim())) {
+          const eq = kv.indexOf('=');
+          if (eq < 0) continue;
+          const k = kv.slice(0, eq).trim(), v = kv.slice(eq + 1).trim();
+          if (k === 'key') out.trigger.key = v || 'none';
+          else if (k === 'from') out.trigger.from = v || 'run';
+          else if (k === 'min_speed') out.trigger.min_speed = Math.max(0, Math.min(6.5, +v || 0));
+          else if (k === 'combo_from') out.trigger.combo_from = v || 'none';
+        }
       } else if (tag === 'phase') {
         const parts = rest.split(',').map((s) => s.trim());
-        const ph = {
-          name: parts[0] || 'phase',
-          exit: { kind: 'time', height: 0.6, max: 0.25 },
-          contact: 'none',
-          stiffness: 1.0,
-          blend: 0.08,
-          pelvis_h: null,
-          push: null,
-          pose: {},
-        };
+        const ph = defaultPhase(parts[0] || 'phase');
         for (const kv of parts.slice(1)) {
           const eq = kv.indexOf('=');
           if (eq < 0) continue;
@@ -98,6 +146,8 @@
           else if (k === 'contact') ph.contact = v;
           else if (k === 'stiffness') ph.stiffness = +v;
           else if (k === 'blend') ph.blend = +v;
+          else if (k === 'blend_mode') ph.blend_mode = v;
+          else if (k === 'yaw_turn') ph.yaw_turn = Math.max(-180, Math.min(180, +v || 0));
           else if (k === 'pelvis_h') ph.pelvis_h = +v;
         }
         out.phases.push(ph);
@@ -116,11 +166,26 @@
           if (eq < 0) continue;
           pose[kv.slice(0, eq).trim()] = +kv.slice(eq + 1).trim();
         }
+      } else if (tag === 'curve' && out.phases.length) {
+        const parts = rest.split(',').map((s) => s.trim());
+        const j = parts[0], mode = parts[1] || 'linear';
+        if (j) {
+          const curves = out.phases[out.phases.length - 1].curves;
+          curves[j] = curves[j] || { mode, points: [] };
+          curves[j].mode = mode;
+        }
+      } else if (tag === 'key' && out.phases.length) {
+        const parts = rest.split(',').map((s) => s.trim());
+        const j = parts[0], u = +parts[1], deg = +parts[2];
+        if (j && !Number.isNaN(u) && !Number.isNaN(deg)) {
+          const curves = out.phases[out.phases.length - 1].curves;
+          curves[j] = curves[j] || { mode: 'linear', points: [] };
+          curves[j].points.push([Math.max(0, Math.min(1, u)), deg]);
+          curves[j].points.sort((a, b) => a[0] - b[0]);
+        }
       }
     }
-    if (!out.phases.length) {
-      out.phases.push({ name: 'phase_1', exit: { kind: 'time', height: 0.6, max: 0.25 }, contact: 'none', stiffness: 1, blend: 0.08, pelvis_h: null, push: null, pose: {} });
-    }
+    if (!out.phases.length) out.phases.push(defaultPhase('phase_1'));
     return out;
   }
 
@@ -131,9 +196,25 @@
       `title,${(p.title || p.id).replace(/\n/g, ' ')}`,
     ];
     if (p.description && p.description.trim()) lines.push(`description,${p.description.trim().replace(/\n/g, ' ')}`);
-    lines.push(`approach,${p.approach.kind},${(+p.approach.duration).toFixed(2)},${p.approach.arena}`);
+    const arenaTok = formatArena(p.approach.arena);
+    const chainSuffix = p.approach.chain_from && p.approach.chain_from !== 'none' ? `,${p.approach.chain_from}` : '';
+    lines.push(`approach,${p.approach.kind},${(+p.approach.duration).toFixed(2)},${arenaTok}${chainSuffix}`);
+
+    const tr = p.trigger || { key: 'none', from: 'run', min_speed: 1.0, combo_from: 'none' };
+    if (tr.key !== 'none' || tr.combo_from !== 'none') {
+      const tp = [];
+      if (tr.key && tr.key !== 'none') tp.push(`key=${tr.key}`);
+      tp.push(`from=${tr.from || 'run'}`);
+      tp.push(`min_speed=${(+tr.min_speed || 0).toFixed(2)}`);
+      if (tr.combo_from && tr.combo_from !== 'none') tp.push(`combo_from=${tr.combo_from}`);
+      lines.push(`trigger,${tp.join(',')}`);
+    }
+
+    const joints = (schema ? schema.joints : []).map((j) => j.name);
     for (const ph of p.phases) {
       let head = `\nphase,${(ph.name || 'phase').replace(/[,\n]/g, ' ')},until=${formatExit(ph.exit)},contact=${ph.contact},stiffness=${(+ph.stiffness).toFixed(2)},blend=${(+ph.blend).toFixed(2)}`;
+      if (ph.blend_mode && ph.blend_mode !== 'ease') head += `,blend_mode=${ph.blend_mode}`;
+      if (Math.abs(+ph.yaw_turn || 0) > 0.1) head += `,yaw_turn=${(+ph.yaw_turn).toFixed(1)}`;
       if (ph.pelvis_h !== null && ph.pelvis_h !== undefined && !Number.isNaN(+ph.pelvis_h)) {
         head += `,pelvis_h=${(+ph.pelvis_h).toFixed(2)}`;
       }
@@ -142,9 +223,19 @@
         const u = ph.push;
         lines.push(`  push,up=${(+u.up).toFixed(2)},fwd=${(+u.fwd).toFixed(2)},side=${(+u.side).toFixed(2)},flip=${(+u.flip).toFixed(2)},twist=${(+u.twist).toFixed(2)},roll=${(+u.roll).toFixed(2)},duration=${(+u.duration).toFixed(3)}`);
       }
-      const joints = (schema ? schema.joints : []).map((j) => j.name);
       const entries = joints.filter((n) => Math.abs(+(ph.pose[n] || 0)) > 0.05).map((n) => `${n}=${(+(ph.pose[n] || 0)).toFixed(1)}`);
       if (entries.length) lines.push(`  pose,${entries.join(',')}`);
+      const curves = ph.curves || {};
+      const curveKeys = joints.length ? joints.filter((n) => curves[n] && curves[n].points && curves[n].points.length) : Object.keys(curves);
+      for (const jn of curveKeys) {
+        const c = curves[jn];
+        if (!c || !c.points || !c.points.length) continue;
+        lines.push(`  curve,${jn},${c.mode || 'linear'}`);
+        const pts = [...c.points].sort((a, b) => a[0] - b[0]);
+        for (const [u, deg] of pts) {
+          lines.push(`  key,${jn},${(+u).toFixed(3)},${(+deg).toFixed(1)}`);
+        }
+      }
     }
     return lines.join('\n') + '\n';
   }
@@ -315,14 +406,45 @@
     list.replaceChildren(...btns);
   }
 
+  function populateComboSelects() {
+    if (!schema) return;
+    const trickOpts = schema.tricks.map((t) => [t.id, `${t.title} (${t.id})`]);
+    const chainOpts = [['none', 'None (standard approach)'], ...trickOpts];
+    $('studio-chain').replaceChildren(...chainOpts.map(([v, label]) => Object.assign(document.createElement('option'), { value: v, textContent: label })));
+
+    const comboOpts = [
+      ['none', 'No combo filter'],
+      ['any', 'Any trick / cartwheel'],
+      ['cartwheel', 'Cartwheel'],
+      ...trickOpts,
+    ];
+    $('studio-trig-combo').replaceChildren(...comboOpts.map(([v, label]) => Object.assign(document.createElement('option'), { value: v, textContent: label })));
+  }
+
   function renderMeta() {
     if (!prog) return;
+    populateComboSelects();
     $('studio-id').value = prog.id;
     $('studio-title').value = prog.title;
     $('studio-desc').value = prog.description;
     $('studio-approach').value = prog.approach.kind;
     $('studio-approach-dur').value = prog.approach.duration;
-    $('studio-arena').value = prog.approach.arena;
+    const ar = prog.approach.arena || parseArena('flat');
+    $('studio-arena').value = ar.kind;
+    const isCustom = ar.kind === 'custom';
+    $('studio-arena-custom').hidden = !isCustom;
+    $('studio-obs-dist').value = (+ar.dist).toFixed(2);
+    $('studio-obs-height').value = (+ar.height).toFixed(2);
+    $('studio-obs-depth').value = (+ar.depth).toFixed(2);
+    $('studio-obs-width').value = (+ar.width).toFixed(2);
+    $('studio-chain').value = prog.approach.chain_from || 'none';
+
+    const tr = prog.trigger || { key: 'none', from: 'run', min_speed: 1.0, combo_from: 'none' };
+    $('studio-trig-key').value = tr.key || 'none';
+    $('studio-trig-from').value = tr.from || 'run';
+    $('studio-trig-speed').value = (+tr.min_speed || 0).toFixed(1);
+    $('studio-trig-combo').value = tr.combo_from || 'none';
+
     $('motion-title').textContent = `Trick Studio · ${prog.title}`;
   }
 
@@ -353,13 +475,324 @@
     $('studio-move-right').disabled = selectedPhase >= prog.phases.length - 1;
   }
 
+  function evalPhaseCurve(curve, u) {
+    if (!curve || !curve.points || !curve.points.length) return null;
+    const pts = [...curve.points].sort((a, b) => a[0] - b[0]);
+    const n = pts.length;
+    if (curve.mode === 'segments') {
+      for (let i = 0; i + 1 < n; i += 2) {
+        const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
+        if (u >= x0 && u <= x1) {
+          const span = x1 - x0;
+          if (span < 1e-6) return y0;
+          return y0 + (y1 - y0) * ((u - x0) / span);
+        }
+      }
+      return null; // gap
+    }
+    if (n === 1 || u <= pts[0][0]) return pts[0][1];
+    if (u >= pts[n - 1][0]) return pts[n - 1][1];
+    let i = 0;
+    while (i + 1 < n && pts[i + 1][0] < u) i++;
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
+    const h = Math.max(1e-6, x1 - x0);
+    const t = Math.max(0, Math.min(1, (u - x0) / h));
+    if (curve.mode === 'step') return y0;
+    if (curve.mode === 'linear') return y0 + (y1 - y0) * t;
+    if (curve.mode === 'ease') {
+      const s = t * t * (3 - 2 * t);
+      return y0 + (y1 - y0) * s;
+    }
+    // Monotone cubic Hermite ('smooth') matching Rust eval_open
+    const slope = (k) => {
+      if (k === 0) return (pts[1][1] - pts[0][1]) / Math.max(1e-6, pts[1][0] - pts[0][0]);
+      if (k === n - 1) return (pts[n - 1][1] - pts[n - 2][1]) / Math.max(1e-6, pts[n - 1][0] - pts[n - 2][0]);
+      const d0 = (pts[k][1] - pts[k - 1][1]) / Math.max(1e-6, pts[k][0] - pts[k - 1][0]);
+      const d1 = (pts[k + 1][1] - pts[k][1]) / Math.max(1e-6, pts[k + 1][0] - pts[k][0]);
+      return d0 * d1 <= 0 ? 0 : (2 * d0 * d1) / (d0 + d1);
+    };
+    const m0 = slope(i), m1 = slope(i + 1);
+    const t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * y0 + (t3 - 2 * t2 + t) * h * m0 + (-2 * t3 + 3 * t2) * y1 + (t3 - t2) * h * m1;
+  }
+
+  function buildPhaseCurveCard(ph) {
+    const card = document.createElement('div');
+    card.className = 'studio-card';
+    card.innerHTML = '<h3>In-phase joint curves (time-varying over phase u &isin; [0%, 100%])</h3>';
+    ph.curves = ph.curves || {};
+
+    // Default to a joint that already has a curve in this phase, if the current selection doesn't.
+    const existing = Object.keys(ph.curves).filter((k) => ph.curves[k] && ph.curves[k].points && ph.curves[k].points.length);
+    if (existing.length && (!ph.curves[selectedCurveJoint] || !ph.curves[selectedCurveJoint].points || !ph.curves[selectedCurveJoint].points.length)) {
+      selectedCurveJoint = existing[0];
+    } else if (!schema.joints.some((j) => j.name === selectedCurveJoint)) {
+      selectedCurveJoint = schema.joints[0].name;
+    }
+
+    const bar = document.createElement('div');
+    bar.className = 'studio-curve-bar';
+
+    const jLbl = document.createElement('label');
+    jLbl.textContent = 'Joint ';
+    const jSel = document.createElement('select');
+    jSel.id = 'studio-curve-joint';
+    for (const j of schema.joints) {
+      const has = ph.curves[j.name] && ph.curves[j.name].points && ph.curves[j.name].points.length > 0;
+      const opt = document.createElement('option');
+      opt.value = j.name;
+      opt.textContent = `${has ? '● ' : ''}${j.label} (${j.name})`;
+      jSel.append(opt);
+    }
+    jSel.value = selectedCurveJoint;
+    jLbl.append(jSel);
+
+    const mLbl = document.createElement('label');
+    mLbl.textContent = 'Formula ';
+    const mSel = document.createElement('select');
+    mSel.id = 'studio-curve-mode';
+    for (const cm of schema.curve_modes || [{ name: 'linear', label: 'Straight lines' }]) {
+      mSel.append(Object.assign(document.createElement('option'), { value: cm.name, textContent: cm.label }));
+    }
+    mLbl.append(mSel);
+
+    const addBtn = document.createElement('button');
+    addBtn.id = 'studio-curve-add';
+    addBtn.textContent = '+ Add point';
+    const clearBtn = document.createElement('button');
+    clearBtn.id = 'studio-curve-clear';
+    clearBtn.textContent = 'Clear curve';
+
+    bar.append(jLbl, mLbl, addBtn, clearBtn);
+    card.append(bar);
+
+    const canvas = document.createElement('canvas');
+    canvas.id = 'studio-curve-canvas';
+    card.append(canvas);
+
+    const hint = document.createElement('p');
+    hint.className = 'studio-curve-hint';
+    card.append(hint);
+
+    const getJointMeta = () => schema.joints.find((j) => j.name === selectedCurveJoint) || { name: selectedCurveJoint, label: selectedCurveJoint, min: -90, max: 135 };
+    const getCurve = () => ph.curves[selectedCurveJoint] || null;
+    const ensureCurve = () => {
+      if (!ph.curves[selectedCurveJoint]) {
+        ph.curves[selectedCurveJoint] = { mode: mSel.value || 'linear', points: [] };
+      }
+      return ph.curves[selectedCurveJoint];
+    };
+
+    const syncControls = () => {
+      const c = getCurve();
+      mSel.value = (c && c.mode) || 'linear';
+      clearBtn.disabled = !(c && c.points && c.points.length);
+      for (const opt of jSel.options) {
+        const j = schema.joints.find((x) => x.name === opt.value);
+        const has = ph.curves[opt.value] && ph.curves[opt.value].points && ph.curves[opt.value].points.length > 0;
+        if (j) opt.textContent = `${has ? '● ' : ''}${j.label} (${j.name})`;
+      }
+    };
+
+    const PAD = { l: 42, r: 16, t: 14, b: 24 };
+    const layout = () => {
+      const w = canvas.clientWidth || 520, h = canvas.clientHeight || 170;
+      const jm = getJointMeta();
+      const c = getCurve();
+      const isSeg = c && c.mode === 'segments';
+      const yMin = isSeg ? -120 : jm.min;
+      const yMax = isSeg ? 120 : jm.max;
+      const xOf = (u) => PAD.l + u * (w - PAD.l - PAD.r);
+      const yOf = (deg) => PAD.t + ((yMax - deg) / Math.max(1, yMax - yMin)) * (h - PAD.t - PAD.b);
+      const uOf = (px) => Math.max(0, Math.min(1, (px - PAD.l) / Math.max(1, w - PAD.l - PAD.r)));
+      const degOf = (py) => Math.max(yMin, Math.min(yMax, yMax - ((py - PAD.t) / Math.max(1, h - PAD.t - PAD.b)) * (yMax - yMin)));
+      return { w, h, jm, yMin, yMax, isSeg, xOf, yOf, uOf, degOf };
+    };
+
+    let dragIdx = -1;
+
+    const drawCurve = () => {
+      const { w, h, jm, yMin, yMax, isSeg, xOf, yOf } = layout();
+      const dpr = Math.min(2, devicePixelRatio || 1);
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      // Grid lines
+      ctx.strokeStyle = '#d3cec2';
+      ctx.lineWidth = 1;
+      ctx.fillStyle = '#6a655a';
+      ctx.font = '11px system-ui, sans-serif';
+      for (let k = 0; k <= 4; k++) {
+        const u = k / 4, x = xOf(u);
+        ctx.beginPath(); ctx.moveTo(x, PAD.t); ctx.lineTo(x, h - PAD.b); ctx.stroke();
+        ctx.fillText(`${Math.round(u * 100)}%`, x - 10, h - 7);
+      }
+      const yTicks = [yMin, 0, yMax].filter((v, i, a) => v >= yMin && v <= yMax && a.indexOf(v) === i);
+      for (const yv of yTicks) {
+        const y = yOf(yv);
+        ctx.beginPath(); ctx.moveTo(PAD.l, y); ctx.lineTo(w - PAD.r, y); ctx.stroke();
+        ctx.fillText(`${Math.round(yv)}°`, 4, y + 4);
+      }
+
+      // Base static pose dashed reference line
+      const baseDeg = +(ph.pose[jm.name] || 0);
+      if (!isSeg) {
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = '#8a8478';
+        ctx.lineWidth = 1.5;
+        const by = yOf(baseDeg);
+        ctx.beginPath(); ctx.moveTo(PAD.l, by); ctx.lineTo(w - PAD.r, by); ctx.stroke();
+        ctx.restore();
+      }
+
+      const c = getCurve();
+      if (c && c.points && c.points.length) {
+        ctx.strokeStyle = '#cc5512';
+        ctx.lineWidth = 2.5;
+        const pts = [...c.points].sort((a, b) => a[0] - b[0]);
+        if (c.mode === 'segments') {
+          for (let i = 0; i + 1 < pts.length; i += 2) {
+            ctx.beginPath();
+            ctx.moveTo(xOf(pts[i][0]), yOf(pts[i][1]));
+            ctx.lineTo(xOf(pts[i + 1][0]), yOf(pts[i + 1][1]));
+            ctx.stroke();
+          }
+        } else {
+          ctx.beginPath();
+          const steps = 120;
+          for (let s = 0; s <= steps; s++) {
+            const u = s / steps;
+            const val = evalPhaseCurve(c, u);
+            if (val === null) continue;
+            const px = xOf(u), py = yOf(val);
+            if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+        for (let i = 0; i < c.points.length; i++) {
+          const [u, deg] = c.points[i];
+          ctx.fillStyle = i === dragIdx ? '#1e46aa' : '#cc5512';
+          ctx.beginPath();
+          ctx.arc(xOf(u), yOf(deg), 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#f8f6f1';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        hint.textContent = isSeg
+          ? `Linear segments (pairs): ${c.points.length} pts (offsets layered onto base ${baseDeg.toFixed(0)}°). Double-click to add, drag to move, right-click to delete.`
+          : `${c.points.length} keyframes on ${jm.label} (base pose ${baseDeg.toFixed(0)}°). Double-click to add, drag to move, right-click to delete.`;
+      } else {
+        hint.textContent = `No curve on ${jm.label} (holding static base pose ${baseDeg.toFixed(0)}°). Click "+ Add point" or double-click canvas to animate within this phase.`;
+      }
+    };
+
+    jSel.onchange = () => { selectedCurveJoint = jSel.value; syncControls(); drawCurve(); };
+    mSel.onchange = () => {
+      const c = getCurve();
+      if (c) { c.mode = mSel.value; scheduleSim(); }
+      drawCurve();
+    };
+    addBtn.onclick = () => {
+      const jm = getJointMeta();
+      const c = ensureCurve();
+      const base = +(ph.pose[jm.name] || 0);
+      if (!c.points.length) {
+        const startVal = c.mode === 'segments' ? 0 : base;
+        const midVal = c.mode === 'segments' ? 25 : Math.min(jm.max, base + 30);
+        c.points.push([0.0, startVal], [0.5, midVal], [1.0, startVal]);
+      } else {
+        c.points.push([0.5, c.mode === 'segments' ? 0 : base]);
+        c.points.sort((a, b) => a[0] - b[0]);
+      }
+      syncControls(); drawCurve(); scheduleSim();
+    };
+    clearBtn.onclick = () => {
+      delete ph.curves[selectedCurveJoint];
+      syncControls(); drawCurve(); scheduleSim();
+    };
+
+    const hitPoint = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left, py = e.clientY - rect.top;
+      const { xOf, yOf } = layout();
+      const c = getCurve();
+      if (!c) return { idx: -1, px, py };
+      let best = -1, bestD = 14;
+      c.points.forEach(([u, deg], i) => {
+        const d = Math.hypot(xOf(u) - px, yOf(deg) - py);
+        if (d < bestD) { bestD = d; best = i; }
+      });
+      return { idx: best, px, py };
+    };
+
+    canvas.onpointerdown = (e) => {
+      if (e.button === 2) return;
+      const { idx } = hitPoint(e);
+      if (idx >= 0) {
+        dragIdx = idx;
+        canvas.setPointerCapture(e.pointerId);
+        drawCurve();
+      }
+    };
+    canvas.onpointermove = (e) => {
+      if (dragIdx < 0) return;
+      const rect = canvas.getBoundingClientRect();
+      const { uOf, degOf } = layout();
+      const c = getCurve();
+      if (!c || !c.points[dragIdx]) return;
+      c.points[dragIdx] = [+uOf(e.clientX - rect.left).toFixed(3), Math.round(degOf(e.clientY - rect.top))];
+      drawCurve();
+      scheduleSim();
+    };
+    canvas.onpointerup = canvas.onpointercancel = () => {
+      if (dragIdx >= 0) {
+        const c = getCurve();
+        if (c) c.points.sort((a, b) => a[0] - b[0]);
+        dragIdx = -1;
+        drawCurve();
+        scheduleSim();
+      }
+    };
+    canvas.ondblclick = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const { uOf, degOf } = layout();
+      const c = ensureCurve();
+      c.points.push([+uOf(e.clientX - rect.left).toFixed(3), Math.round(degOf(e.clientY - rect.top))]);
+      c.points.sort((a, b) => a[0] - b[0]);
+      syncControls(); drawCurve(); scheduleSim();
+    };
+    canvas.oncontextmenu = (e) => {
+      e.preventDefault();
+      const { idx } = hitPoint(e);
+      const c = getCurve();
+      if (c && idx >= 0) {
+        c.points.splice(idx, 1);
+        if (!c.points.length) delete ph.curves[selectedCurveJoint];
+        syncControls(); drawCurve(); scheduleSim();
+      }
+    };
+
+    syncControls();
+    requestAnimationFrame(drawCurve);
+    return card;
+  }
+
   function renderPhaseEditor() {
     const root = $('studio-phase-editor');
     if (!prog || !schema) return;
     const ph = prog.phases[selectedPhase];
     root.replaceChildren();
 
-    // Card 1: Timing, Contact, Stiffness
+    const contactInfo = schema.contacts.find((c) => c.name === ph.contact) || { allows_push: false };
+
+    // Card 1: Timing, Contact, Stiffness, Blend Mode, Contact Yaw Turn
     const c1 = document.createElement('div');
     c1.className = 'studio-card';
     c1.innerHTML = '<h3>Phase mechanics &amp; surface contact</h3>';
@@ -374,10 +807,13 @@
     if (ph.exit.kind === 'height_below') {
       g1.append(fieldInput('Height below (m)', 'number', ph.exit.height, { min: 0.1, max: 3.0, step: 0.05 }, (v) => { ph.exit.height = Math.max(0.1, Math.min(3.0, +v || 0.6)); scheduleSim(); }));
     }
+    const blendModes = [['ease', 'Smoothstep (ease)'], ['linear', 'Linear'], ['step', 'Instant (step)']];
     g1.append(
       fieldSelect('Contact anchor', schema.contacts.map((c) => [c.name, c.label]), ph.contact, (v) => { ph.contact = v; renderPhaseEditor(); scheduleSim(); }),
       fieldSlider('Muscle stiffness', ph.stiffness, 0.4, 1.8, 0.05, 'x', (v) => { ph.stiffness = v; scheduleSim(); }),
       fieldSlider('Pose blend time', ph.blend, 0.02, 0.35, 0.01, 's', (v) => { ph.blend = v; scheduleSim(); }),
+      fieldSelect('Blend curve', blendModes, ph.blend_mode || 'ease', (v) => { ph.blend_mode = v; scheduleSim(); }),
+      fieldSlider('Contact yaw turn (+L)', ph.yaw_turn || 0, -180, 180, 5, '°', (v) => { ph.yaw_turn = v; scheduleSim(); }, !contactInfo.allows_push),
       fieldSlider('Grounded hip height (0 = auto)', ph.pelvis_h === null ? 0 : ph.pelvis_h, 0, 1.02, 0.02, 'm', (v) => { ph.pelvis_h = v < 0.42 ? null : v; scheduleSim(); }),
     );
     c1.append(g1);
@@ -386,7 +822,6 @@
     // Card 2: Physics-honest Contact Push / Takeoff Drive
     const c2 = document.createElement('div');
     c2.className = 'studio-card';
-    const contactInfo = schema.contacts.find((c) => c.name === ph.contact) || { allows_push: false };
     const head2 = document.createElement('div');
     head2.className = 'studio-pose-head';
     head2.innerHTML = '<h3>Takeoff push &amp; angular momentum</h3>';
@@ -406,7 +841,7 @@
     if (!contactInfo.allows_push) {
       const note = document.createElement('p');
       note.className = 'studio-honesty';
-      note.textContent = 'Midair phase (Contact = Air): Rapier strictly conserves angular momentum and ignores external pushes. Switch Contact to a foot, hand, or wall to author a takeoff impulse.';
+      note.textContent = 'Midair phase (Contact = Air): Rapier strictly conserves angular momentum and ignores external pushes or yaw turns. Switch Contact to a foot, hand, or wall to author a takeoff impulse or pivot turn.';
       c2.append(note);
     }
     if (ph.push) {
@@ -422,12 +857,15 @@
     }
     root.append(c2);
 
-    // Card 3: 21-DOF Anatomical Pose Targets
+    // Card 3: In-phase joint curves (time-varying trajectories inside this phase)
+    root.append(buildPhaseCurveCard(ph));
+
+    // Card 4: Complete 26-DOF Anatomical Pose Targets (22 physics DOFs + 4 visual wrist/ankle DOFs)
     const c3 = document.createElement('div');
     c3.className = 'studio-card';
     const head3 = document.createElement('div');
     head3.className = 'studio-pose-head';
-    head3.innerHTML = '<h3>Target body pose (21 anatomical DOFs)</h3>';
+    head3.innerHTML = `<h3>Target body pose (${schema.joints.length} anatomical DOFs)</h3>`;
     const mirLbl = document.createElement('label');
     const mirChk = document.createElement('input');
     mirChk.type = 'checkbox';
@@ -439,7 +877,7 @@
 
     const groupsWrap = document.createElement('div');
     groupsWrap.className = 'studio-pose-groups';
-    const groupNames = ['Core & Head', 'Arms', 'Legs'];
+    const groupNames = ['Core & Head', 'Arms & Wrists', 'Legs & Ankles'];
     const sliderRefs = {};
     for (const gName of groupNames) {
       const gBox = document.createElement('div');
@@ -728,6 +1166,7 @@
       schema = await api('/api/tricks');
       $('studio-approach').replaceChildren(...schema.approaches.map((a) => Object.assign(document.createElement('option'), { value: a, textContent: a })));
       $('studio-arena').replaceChildren(...schema.arenas.map((a) => Object.assign(document.createElement('option'), { value: a, textContent: a })));
+      $('studio-trig-from').replaceChildren(...(schema.trigger_froms || []).map((t) => Object.assign(document.createElement('option'), { value: t.name, textContent: t.label })));
       if (schema.tricks.length) selectTrick(schema.tricks[0].id);
       else createNewTrick();
     } else {
@@ -768,7 +1207,7 @@
     };
     $('studio-add-phase').onclick = () => {
       if (!prog) return;
-      prog.phases.push({ name: `phase_${prog.phases.length + 1}`, exit: { kind: 'time', height: 0.6, max: 0.25 }, contact: 'none', stiffness: 1, blend: 0.08, pelvis_h: null, push: null, pose: {} });
+      prog.phases.push(defaultPhase(`phase_${prog.phases.length + 1}`));
       selectedPhase = prog.phases.length - 1;
       renderPhaseTabs(); renderPhaseEditor(); scheduleSim(true);
     };
@@ -808,7 +1247,37 @@
     $('studio-desc').oninput = () => { prog.description = $('studio-desc').value; scheduleSim(); };
     $('studio-approach').onchange = () => { prog.approach.kind = $('studio-approach').value; scheduleSim(true); };
     $('studio-approach-dur').onchange = () => { prog.approach.duration = Math.max(0.1, Math.min(3, +$('studio-approach-dur').value || 0.85)); scheduleSim(true); };
-    $('studio-arena').onchange = () => { prog.approach.arena = $('studio-arena').value; scheduleSim(true); };
+    $('studio-arena').onchange = () => {
+      const kind = $('studio-arena').value;
+      prog.approach.arena = { ...(prog.approach.arena || DEFAULT_CUSTOM_ARENA), kind };
+      $('studio-arena-custom').hidden = kind !== 'custom';
+      scheduleSim(true);
+    };
+    const wireObs = (elId, key, lo, hi) => {
+      $(elId).onchange = () => {
+        prog.approach.arena = { ...(prog.approach.arena || DEFAULT_CUSTOM_ARENA), kind: 'custom' };
+        prog.approach.arena[key] = Math.max(lo, Math.min(hi, +$(elId).value || DEFAULT_CUSTOM_ARENA[key]));
+        scheduleSim(true);
+      };
+    };
+    wireObs('studio-obs-dist', 'dist', 0.5, 12);
+    wireObs('studio-obs-height', 'height', 0.15, 4.5);
+    wireObs('studio-obs-depth', 'depth', 0.06, 4.0);
+    wireObs('studio-obs-width', 'width', 0.2, 10.0);
+    $('studio-chain').onchange = () => {
+      prog.approach.chain_from = $('studio-chain').value || 'none';
+      scheduleSim(true);
+    };
+
+    const ensureTrig = () => {
+      prog.trigger = prog.trigger || { key: 'none', from: 'run', min_speed: 1.0, combo_from: 'none' };
+      return prog.trigger;
+    };
+    $('studio-trig-key').onchange = () => { ensureTrig().key = $('studio-trig-key').value; dirty = true; updateSourceAndButtons(); };
+    $('studio-trig-from').onchange = () => { ensureTrig().from = $('studio-trig-from').value; dirty = true; updateSourceAndButtons(); };
+    $('studio-trig-speed').onchange = () => { ensureTrig().min_speed = Math.max(0, Math.min(6.5, +$('studio-trig-speed').value || 0)); dirty = true; updateSourceAndButtons(); };
+    $('studio-trig-combo').onchange = () => { ensureTrig().combo_from = $('studio-trig-combo').value; dirty = true; updateSourceAndButtons(); };
+
     $('studio-apply-source').onclick = () => {
       try {
         prog = parseTrick($('studio-source').value);

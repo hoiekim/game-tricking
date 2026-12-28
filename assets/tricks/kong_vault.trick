@@ -1,0 +1,24 @@
+# Physics trick program
+id,kong_vault
+title,Kong Vault (Dive & Hand Pop)
+description,Forward dive over a vault crate with a two-hand palm pop and tucked leg clearance
+approach,jog,0.75,custom:3.15:0.85:0.80:2.00
+trigger,key=6,from=run,min_speed=1.40
+
+phase,dive_set,until=airborne_or:0.12,contact=both_feet,stiffness=1.18,blend=0.05,pelvis_h=0.84
+  push,up=4.70,fwd=4.10,side=0.00,flip=0.35,twist=0.00,roll=0.00,duration=0.085
+  pose,bend=36.0,nod=-12.0,l_arm=68.0,r_arm=68.0,l_elbow=12.0,r_elbow=12.0,l_wrist=-55.0,r_wrist=-55.0,l_thigh=-10.0,r_thigh=-10.0,l_knee=18.0,r_knee=18.0
+
+phase,hand_vault,until=time:0.32,contact=both_hands,stiffness=1.28,blend=0.06
+  pose,bend=52.0,nod=-10.0,l_arm=24.0,r_arm=24.0,l_arm_out=16.0,r_arm_out=16.0,l_elbow=10.0,r_elbow=10.0,l_wrist=-65.0,r_wrist=-65.0,l_thigh=104.0,r_thigh=104.0,l_knee=124.0,r_knee=124.0,l_ankle=-35.0,r_ankle=-35.0
+  curve,l_thigh,linear
+  key,l_thigh,0.000,-12.0
+  key,l_thigh,0.450,96.0
+  key,l_thigh,1.000,112.0
+  curve,r_thigh,linear
+  key,r_thigh,0.000,-12.0
+  key,r_thigh,0.450,96.0
+  key,r_thigh,1.000,112.0
+
+phase,land_open,until=grounded_or:0.85,contact=none,stiffness=1.15,blend=0.08
+  pose,bend=10.0,nod=4.0,l_arm=26.0,r_arm=26.0,l_arm_out=24.0,r_arm_out=24.0,l_elbow=20.0,r_elbow=20.0,l_thigh=14.0,r_thigh=14.0,l_knee=22.0,r_knee=22.0
