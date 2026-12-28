@@ -57,7 +57,7 @@ fn cart_full(t: f32) -> LimbInput {
 fn play(keys: fn(f32) -> LimbInput, mut look: impl FnMut(f32, &ParkourWorld, &PhysicsTelemetry)) -> Vec<RecognizedTrick> {
     let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
     let mut d = TrickDetector::new(55.0);
-    for i in 0..170 {
+    for i in 0..210 {
         let t = i as f32 * DT;
         let now = w.step(DT, keys(t));
         d.update(DT, DT, &now, &keys(t));
@@ -1353,7 +1353,7 @@ fn cart_full_completes_reliably_across_41_perturbed_starts() {
         let mut snap_started = false;
         let mut inverted = false;
         let mut peak_y = 0.0_f32;
-        for f in 0..180 {
+        for f in 0..210 {
             let t = f as f32 * DT;
             let inp = DemoSequence::CartFull.sample_input(t);
             let now = w.step(DT, inp);

@@ -463,7 +463,7 @@ pub const SCENARIOS: &[Scenario] = &[
         place: MIDDLE,
         throw: None,
         warm: 0.0,
-        seconds: 3.0,
+        seconds: 3.6,
         keys: |m| DemoSequence::CartFull.sample_input(m.t),
         kind: Kind::Trick(Name::CartFull),
         view: TRICK_SIDE,

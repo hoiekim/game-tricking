@@ -7,6 +7,7 @@
 
 use rapier3d::prelude::*;
 
+use crate::cart_full::CartFullStage;
 use crate::physics::{wrap_pi, BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry, TakeoffDrive};
 
 /// High-level phase of an active cartwheel / Cart-Full sequence.
@@ -61,6 +62,17 @@ pub struct CartwheelState {
     pub(crate) recent_hand_plant_timer: f32,
     /// Cooldown between consecutive hand-plant push-offs.
     pub(crate) hand_push_cooldown: f32,
+    /// What comes after the push is pressed on the hands (`crate::cart_full`).
+    pub full: CartFullStage,
+    /// Run into sideways, and how fast (m/s).
+    pub running: bool,
+    pub speed: f32,
+    /// How long the jump of a Cart-Full will last (s).
+    pub flight: f32,
+    /// How far it has opened for the landing, 0 to 1.
+    pub open: f32,
+    /// The pushing foot, while it stays on the floor: which one, and where its sole is.
+    pub stance: Option<(usize, [f32; 3])>,
 }
 
 impl Default for CartwheelState {
@@ -83,6 +95,12 @@ impl Default for CartwheelState {
             full_flight: false,
             recent_hand_plant_timer: 0.0,
             hand_push_cooldown: 0.0,
+            full: CartFullStage::None,
+            running: false,
+            speed: 0.0,
+            flight: 0.0,
+            open: 0.0,
+            stance: None,
         }
     }
 }
@@ -124,6 +142,7 @@ impl CartwheelState {
             || self.punch_timer > 0.0
             || (self.rebound_timer > 0.0 && self.rebound_queued)
             || (takeoff_active && self.full_flight)
+            || matches!(self.full, CartFullStage::Twist(t) if t < 0.20)
     }
 
     /// True while the cartwheel holds ground/hand contact support (entry, snap-down, or punch).
@@ -203,9 +222,15 @@ impl ParkourWorld {
             wants_bend_down,
             continue_cartwheel,
         );
-        self.step_cartwheel_hand_push(input, telem, heading_fwd, push_triggered);
-        self.step_cartwheel_snapdown_and_rebound(dt, input, telem, push_triggered);
-        self.step_cartwheel_punch(dt, input, telem);
+        if self.cartwheel.full == CartFullStage::None {
+            self.step_cartwheel_hand_push(input, telem, heading_fwd, push_triggered);
+        }
+        if self.cartwheel.full == CartFullStage::None {
+            self.step_cartwheel_snapdown_and_rebound(dt, input, telem, push_triggered);
+            self.step_cartwheel_punch(dt, input, telem);
+        } else {
+            self.step_cart_full(dt, telem);
+        }
     }
 
     /// Phase 1: Grounded-Lunge -> Straight-Arm Cartwheel Entry (zero foot/hand slide).
@@ -221,7 +246,7 @@ impl ParkourWorld {
         wants_bend_down: bool,
         continue_cartwheel: bool,
     ) {
-        if !((wants_bend_down || continue_cartwheel)
+        if !((wants_bend_down || continue_cartwheel || self.cartwheel.full == CartFullStage::OnHands)
             && !self.vault.is_active()
             && self.takeoff_drive.remaining <= 0.0
             && self.cartwheel.snapdown_timer <= 0.0
@@ -278,6 +303,9 @@ impl ParkourWorld {
             self.cartwheel.travel_dir = [cart_dir.x, 0.0, cart_dir.z];
             self.cartwheel.chest_yaw = (-chest_dir.x).atan2(-chest_dir.z);
             self.cartwheel.active = true;
+            self.cartwheel.running = !from_stand && !from_bend;
+            self.cartwheel.speed = telem.speed_horiz;
+            self.cartwheel.stance = None;
             self.cartwheel.inverted = false;
             self.cartwheel.hand_anchor = [None; 2];
             self.visual.ground_hand_released = [false; 2];
@@ -413,6 +441,8 @@ impl ParkourWorld {
         let bend_pre_turn = self.cartwheel.from_bend && !self.cartwheel.bend_turn_ready;
 
         let travel_yaw = (-cart_dir.x).atan2(-cart_dir.z);
+        let own_way = self.cartwheel.running && self.cartwheel_turned() < crate::cart_full::OVER_THE_HANDS
+            || self.cartwheel.full == CartFullStage::OnHands;
         let target_facing_yaw = if bend_pre_turn {
             travel_yaw
         } else {
@@ -429,6 +459,11 @@ impl ParkourWorld {
         self.facing_yaw = wrap_pi(self.facing_yaw + yaw_delta.clamp(-yaw_rate * dt, yaw_rate * dt));
         if telem.torso_up_dot < -0.72 {
             self.cartwheel.inverted = true;
+        }
+
+        if own_way {
+            self.carry_over_hands(dt);
+            return;
         }
 
         // Realistic cartwheel CoM trajectory: keep 0.81m on standing lunge entry so feet don't
@@ -826,6 +861,11 @@ impl ParkourWorld {
             );
         }
 
+        if push_triggered && has_hand_kick_intent && self.cartwheel.hand_push_cooldown <= 0.0 && self.cartwheel.active && !self.cartwheel.from_bend {
+            self.cartwheel.queued_twist = if input.head_turn.abs() > 0.1 { input.head_turn } else if self.momentum.head_twist_dir.abs() > 0.15 { self.momentum.head_twist_dir } else { -self.cartwheel.roll_sign };
+            self.begin_cart_full();
+            return;
+        }
         if push_triggered && has_hand_kick_intent && self.cartwheel.hand_push_cooldown <= 0.0 {
             // Light shoulder-block pop off the hands: match `ω = v / L_eff` using the actual
             // vertical distance to the lowest palm so palms lift off upward with zero skid!

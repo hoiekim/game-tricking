@@ -490,7 +490,7 @@ const FEET_SLIDE: f32 = 0.85;
 pub(crate) const STUMBLES_WITHIN: f32 = 0.95;
 
 /// Shoulder angles that point a straight arm along `dir` (unit vector in the torso frame).
-fn aim_arm(dir: Vector<Real>) -> [f32; 3] {
+pub(crate) fn aim_arm(dir: Vector<Real>) -> [f32; 3] {
     let s = (-dir.z).clamp(-1.0, 1.0).asin();
     if dir.y <= 0.0 {
         [s, 0.0, dir.x.atan2(-dir.y)]

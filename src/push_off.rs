@@ -126,7 +126,7 @@ pub struct PushOff {
     /// This is the last step before a vault.
     vaulting: bool,
     /// The body has seen the floor coming and opens out of a tuck to meet it with the feet.
-    opening: bool,
+    pub(crate) opening: bool,
     /// Running side-flip roll direction (+1 = over right shoulder, -1 = over left, 0 = none).
     pub(crate) side_flip_dir: f32,
     /// Target 90-degree quarter-turned facing yaw for the running side-flip punch/block.
@@ -751,7 +751,7 @@ impl ParkourWorld {
         }
         if let Some(l) = self.push.flight_l {
             let l = Vector::from(l);
-            self.push.opening |= self.should_open(l);
+            self.push.opening |= self.should_open(l) && self.cart_full_may_open();
             let pelvis = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
             let nearly_up = (pelvis.rotation * Vector::y()).y > 0.3;
             let head_turn = if self.push.opening && nearly_up { 0.0 } else { head_turn };

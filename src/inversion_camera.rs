@@ -103,11 +103,14 @@ impl InversionCamera {
             if up_y < 0.0 && soon < TURN_OVER_BELOW {
                 self.inverted = true;
                 self.lying = 0.0;
-                self.went_over = lean.normalize_or_zero();
+                let last = std::mem::replace(&mut self.went_over, lean.normalize_or_zero());
                 let sideways = self.went_over.dot(right);
                 self.way = if self.goal != self.roll && self.rate.abs() > 0.5 {
                     // Still finishing the last turn (a double flip): keep going the same way.
                     self.rate.signum()
+                } else if self.way != 0.0 && self.went_over.dot(last) > 0.7 && sideways.abs() < 0.6 {
+                    // Over the way it went the last time (a cartwheel into a flip): so does the camera.
+                    self.way
                 } else if sideways < -0.35 {
                     -1.0
                 } else {

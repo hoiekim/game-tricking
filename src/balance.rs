@@ -528,7 +528,7 @@ impl ParkourWorld {
     }
 
     /// Hip joint of one leg in the world.
-    fn hip(&self, side: usize) -> V {
+    pub(crate) fn hip(&self, side: usize) -> V {
         let x = if side == 0 { -0.11 } else { 0.11 };
         (self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position()
             * point![x, -0.09, 0.0])

@@ -776,14 +776,23 @@ impl ParkourWorld {
                         let max_step = if self.cartwheel.from_bend { dt / 0.045 } else { dt / 0.088 };
                         h.weight = (h.weight + (desired_w - h.weight).clamp(-max_step, max_step)).clamp(0.0, 1.0);
 
-                        let land_xz = compute_land_xz(k, w, floor, other);
+                        let mut land_xz = compute_land_xz(k, w, floor, other);
+                        if self.cartwheel.running && !in_roll_plant {
+                            // Out of a run the arm reaches far ahead: no further than it can touch the floor.
+                            let shoulder = Vec3::new(s.x, 0.0, s.z);
+                            let far = (reach * reach - (s.y - floor - GROUND_PALM_H).powi(2)).max(0.0).sqrt() * 0.95;
+                            land_xz = shoulder + (land_xz - shoulder).clamp_length_max(far.max(0.05));
+                        }
                         let straight_r = (reach - 0.005).max(0.05);
                         let horiz = (land_xz.x - s.x).hypot(land_xz.z - s.z).min(straight_r);
                         let y_straight = s.y - (straight_r * straight_r - horiz * horiz).max(0.0).sqrt();
                         // Keep approaching hand above 0.105 m until centering completes (`h.weight >= 0.76`),
                         // then set straight down and lock with zero floor slide.
                         let settle_u = smootherstep((h.weight - 0.72) / 0.14);
-                        let hover = (1.0 - settle_u) * 0.075;
+                        let mut hover = (1.0 - settle_u) * 0.075;
+                        if self.cartwheel.running && (h.at[0] - land_xz.x).hypot(h.at[2] - land_xz.z) > 0.03 {
+                            hover = hover.max(0.075);
+                        }
                         let target_y = y_straight.max(floor + GROUND_PALM_H + hover);
                         let target = clamp_reach(Vec3::new(land_xz.x, target_y, land_xz.z));
                         let prev_at = Vec3::from_array(h.at);
@@ -827,7 +836,10 @@ impl ParkourWorld {
                         {
                             // Touchdown: lock stationary strictly at the arrived XZ spot (zero lateral jump!).
                             let lock_spot = Vec3::new(next_at.x, floor + GROUND_PALM_H, next_at.z);
-                            if (lock_spot - s).length() <= reach + 0.055 {
+                            // (Out of a run the body still comes toward the hand: it waits until the arm is
+                            // long enough, or it would have to let go again at once.)
+                            let spare = if self.cartwheel.running && !in_roll_plant { 0.010 } else { 0.055 };
+                            if (lock_spot - s).length() <= reach + spare {
                                 h.at = lock_spot.to_array();
                                 h.weight = (h.weight + dt / 0.06).min(1.0);
                                 h.planted = true;
