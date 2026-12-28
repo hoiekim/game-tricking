@@ -65,6 +65,7 @@ scenes also have real people on file, in `motion_guard/person/SCENE/`, as poses 
 |---|---|
 | `back-flip` | one from a video, three motion-capture takes of two people |
 | `front-flip` | one from a video |
+| `side-flip` | two from videos, one tucked tight and one loose, off a box onto the floor |
 | `corkscrew` | one full corkscrew from flat ground, and two double corks for the wind-up, all from videos of one person |
 | `butterfly-twist` | a butterfly *kick*, motion capture: the same jump without the twist. Only the wind-up and take-off can be compared |
 

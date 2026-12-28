@@ -529,7 +529,7 @@ impl ParkourWorld {
     }
 
     /// Hip joint of one leg in the world.
-    fn hip(&self, side: usize) -> V {
+    pub(crate) fn hip(&self, side: usize) -> V {
         let x = if side == 0 { -0.11 } else { 0.11 };
         (self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position()
             * point![x, -0.09, 0.0])
@@ -837,7 +837,7 @@ impl ParkourWorld {
         // Knocked back, the body stays low and leans against the way it is thrown.
         let (toward, low) = self.leans_into_knock(m.vel);
         // Out of a flip it comes down folded over the feet, sinks, and only then stands up.
-        let (toward, low) = self.flip_landing().unwrap_or((toward, low));
+        let (toward, low) = self.flip_landing().or_else(|| self.side_flip_landing()).unwrap_or((toward, low));
 
         // Push of the ground through the planted soles.
         let planted =
