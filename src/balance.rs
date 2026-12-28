@@ -837,7 +837,7 @@ impl ParkourWorld {
         // Knocked back, the body stays low and leans against the way it is thrown.
         let (toward, low) = self.leans_into_knock(m.vel);
         // Out of a flip or a twist it comes down folded over the feet, sinks, and only then stands up.
-        let (toward, low) = self.flip_landing().or_else(|| self.cart_full_landing()).unwrap_or((toward, low));
+        let (toward, low) = self.flip_landing().or_else(|| self.side_flip_landing()).or_else(|| self.cart_full_landing()).unwrap_or((toward, low));
 
         // Push of the ground through the planted soles.
         let planted =

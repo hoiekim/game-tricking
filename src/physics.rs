@@ -532,6 +532,9 @@ pub struct ParkourWorld {
     pub step_landed_speed: f32,
     /// Vault over an obstacle: run-up, push of a leg, push of the hand
     pub vault: crate::vault::Vault,
+    /// The side flip under way, and how the body moves in one (side_flip.rs).
+    pub side_flip: crate::side_flip::SideFlip,
+    pub side_style: crate::side_flip::SideStyle,
     /// Seconds until a vault in the air comes down (0 when there is none)
     pub speed_vault_timer: f32,
     /// Smoothly blended grounded tuck / crouch intensity `[0..1]` when holding Shift on the ground
@@ -742,6 +745,8 @@ impl ParkourWorld {
             step_vaulted: false,
             step_cleared: false,
             vault: crate::vault::Vault::default(),
+            side_flip: crate::side_flip::SideFlip::default(),
+            side_style: crate::side_flip::SideStyle::default(),
             step_rolled: false,
             step_wall_kicked: false,
             step_landed_speed: 0.0,
@@ -1341,6 +1346,7 @@ impl ParkourWorld {
             let input = self.update_fall(actual_dt, input, &pre);
             let mut input = self.finish_rotation(input);
             self.follow_flip(actual_dt, &input);
+            self.follow_side_flip(actual_dt);
             let pressed = input;
             // Once a vault has begun, the limbs are busy with it. Keys still held change nothing.
             if self.vault.is_active() {
@@ -1685,6 +1691,7 @@ impl ParkourWorld {
         );
         self.shape_vault(&mut raw_pose);
         self.shape_flip(&mut raw_pose, &input, telem);
+        self.shape_side_flip(&mut raw_pose, telem.feet_grounded);
         self.visual.trick_wrist_pitch = [0.0; 2];
         self.visual.trick_ankle_pitch = [0.0; 2];
         self.edit_aim(&mut raw_pose);

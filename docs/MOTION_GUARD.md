@@ -65,6 +65,7 @@ scenes also have real people on file, in `motion_guard/person/SCENE/`, as poses 
 |---|---|
 | `back-flip` | one from a video, three motion-capture takes of two people |
 | `front-flip` | one from a video |
+| `side-flip` | two from videos, one tucked tight and one loose, off a box onto the floor |
 | `corkscrew` | the run-up and take-off of a double cork, from a video |
 | `cart-full` | two motion-capture takes joined at take-off: a cartwheel into a back flip, and a back flip with a full twist |
 

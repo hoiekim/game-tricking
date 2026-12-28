@@ -2,8 +2,8 @@
 
 Poses only, fitted to the game's 21 bones. No film is in this repository. Each take's `.csv` names its source.
 
-- **`back-flip/gym`, `front-flip/gym`, `corkscrew/gym-double`:** estimated from clips in
-  [PkVision](https://github.com/AirKyzzZ/pkvision) (`data/final_clips`, commit a33fcca) by AirKyzzZ, MIT licence. The 3D poses
+- **`back-flip/gym`, `front-flip/gym`, `corkscrew/gym-double`, `side-flip/gym`, `side-flip/gym-open`:** estimated from
+  clips in [PkVision](https://github.com/AirKyzzZ/pkvision) (`data/final_clips` and `data/run_testing`, commit a33fcca) by AirKyzzZ, MIT licence. The 3D poses
   were made with [NLF](https://github.com/isarandi/nlf) by István Sárándi and Gerard Pons-Moll, whose weights are for
   noncommercial research use.
 - **`back-flip/cmu-*`, `cart-full/cmu-*`:** the data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding

@@ -352,7 +352,7 @@ def main():
     p.add_argument("--top", type=float, help="about when the body is highest (s), if it isn't the highest moment")
     p.add_argument("--rest", type=float, help="a moment (s) at which the person stands straight, for recordings without a rest pose")
     p.add_argument("--clock", type=float, help="how many times slower than the file to play (default: from free fall)")
-    p.add_argument("--mirror", action="store_true", help="swap left and right, for a trick that the game does the other way round")
+    p.add_argument("--mirror", action="store_true", help="swap left and right, for a person who goes round the other way than the game")
     p.add_argument("--smooth", type=float, default=1.0, help="frames of smoothing")
     p.add_argument("--by", default="", help="whose recording it is, and its licence")
     p.add_argument("--source", default="", help="where it is")
@@ -366,8 +366,8 @@ def main():
         P, t, apart, _ = read_video(args.joints, args)
         rest = np.load(args.joints)["rest"] * [-1, 1, -1]
     if args.mirror:
-        other = [I[{"l": "r_", "r": "l_"}[n[0]] + n[2:]] if n[1] == "_" else i for i, n in enumerate(NAMES)]
-        P, apart, rest = P[:, other] * [-1, 1, 1], apart[:, other], rest[other] * [-1, 1, 1]
+        other = [I[{"l_": "r_", "r_": "l_"}.get(n[:2], n[:2]) + n[2:]] for n in NAMES]
+        P, rest, apart = P[:, other] * [-1, 1, 1], rest[other] * [-1, 1, 1], apart[:, other]
     # In the character's size, and with the clock that makes the body fall at 9.81 m/s2: a smaller
     # person turns and lands sooner, and some files give the wrong frame rate.
     leg = lambda P: np.median([np.linalg.norm(P[:, I[s + a]] - P[:, I[s + b]], axis=1) for s in ("l_", "r_") for a, b in (("hip", "knee"),)]) + np.median(
@@ -428,6 +428,7 @@ def main():
     note = [
         "# A real person, for the motion guard to compare the game with. Written by scripts/video_reference/bake.py.",
         f"by,{args.by}", f"source,{args.source}", f"model,{args.model}",
+        *(["mirrored,left and right are swapped"] if args.mirror else []),
         f"takeoff,{t[off]:.4f}", f"touchdown,{t[on]:.4f}",
         f"clock,{clock:.3f}", f"size,{size:.3f}",
         f"free_fall,{np.linalg.norm(acc):.2f},{turn:.1f},{100 * miss:.2f}",
