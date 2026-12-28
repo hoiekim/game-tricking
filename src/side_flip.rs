@@ -10,10 +10,14 @@
 
 use rapier3d::prelude::{Real, Vector};
 
+use crate::falling::FallPhase;
 use crate::get_up::smootherstep;
 use crate::physics::ParkourWorld;
 use crate::push_off::PushPhase;
 use crate::subconscious::CoordinatedPoseTargets;
+
+/// A side flip that has been down this long is over (s).
+const STANDS_AGAIN: f32 = 1.2;
 
 /// A pose (degrees), for a flip over whichever shoulder leads. `[lead, trail]` for the limbs.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -68,6 +72,12 @@ pub struct SideStyle {
     pub folded: f32,
     /// The leg pushes no harder up than this, out of a slow run or a fast one (m/s): just high enough to come round.
     pub rise: f32,
+    /// On the feet: how much lower the hips sink and for how long, and the lean forward over the feet (tangent)
+    /// and how long until it is gone.
+    pub gives: f32,
+    pub gives_for: f32,
+    pub stands_lean: f32,
+    pub stands_in: f32,
     /// How hard the body throws itself round: this much rotation in the flight it is about to have (kg m^2).
     pub turn: f32,
 }
@@ -107,42 +117,55 @@ impl Default for SideStyle {
                 nod: 3.0,
                 look: -42.0,
                 arm: [7.0, -11.0],
-                arm_out: [16.0, -3.0],
+                arm_out: [15.0, -4.0],
                 elbow: [47.0, 60.0],
-                thigh: [110.0, 90.0],
+                thigh: [110.0, 99.0],
                 thigh_out: [-15.0, -15.0],
-                thigh_spread: [31.0, 4.0],
+                thigh_spread: [33.0, 4.0],
                 knee: [118.0, 127.0],
             },
             reach: SidePose {
                 bend: 24.0,
                 side: 4.0,
                 nod: 15.0,
-                look: 51.0,
-                arm: [-33.0, -10.0],
-                arm_out: [-2.0, 11.0],
-                elbow: [101.0, 24.0],
-                thigh: [57.0, 20.0],
-                thigh_out: [23.0, 17.0],
+                look: 37.0,
+                arm: [-31.0, -12.0],
+                arm_out: [13.0, 11.0],
+                elbow: [104.0, 23.0],
+                thigh: [56.0, 17.0],
+                thigh_out: [20.0, 17.0],
                 thigh_spread: [13.0, 5.0],
-                knee: [50.0, 123.0],
+                knee: [50.0, 120.0],
             },
             tip: 0.44,
             stoop: 0.0,
             fold_after: 0.02,
             fold_time: 0.1,
             reach_time: 0.07,
-            reach_inertia: 8.0,
+            reach_inertia: 7.6,
             lands_short: 12.6,
-            brakes: 1.8,
+            brakes: 2.4,
             feet_ahead: 0.11,
             feet_below: 0.73,
             finds_floor: 0.91,
             folded: 0.14,
             rise: 4.1,
+            gives: 0.25,
+            gives_for: 0.4,
+            stands_lean: 1.21,
+            stands_in: 0.6,
             turn: 38.0,
         }
     }
+}
+
+/// The side flip under way, from its tuck until the body stands again.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SideFlip {
+    /// It has been a ball in this flight.
+    tucked: bool,
+    /// Since the feet came back to the floor (s).
+    standing: Option<f32>,
 }
 
 impl SidePose {
@@ -194,6 +217,11 @@ impl SidePose {
 impl ParkourWorld {
     /// Poses the side flip under way. Everything else keeps the pose it has.
     pub(crate) fn shape_side_flip(&self, pose: &mut CoordinatedPoseTargets, grounded: bool) {
+        if let Some((up, low)) = self.side_flip_landing() {
+            pose.target_torso_up = [up.x, up.y, up.z];
+            pose.target_pelvis_height -= low;
+            return;
+        }
         let p = &self.push;
         let dir = p.side_flip_dir;
         if dir == 0.0 {
@@ -226,6 +254,31 @@ impl ParkourWorld {
             }
             _ => {}
         }
+    }
+
+    /// Whether a side flip is in the air or back on its feet, step by step.
+    pub(crate) fn follow_side_flip(&mut self, dt: f32) {
+        let down = self.fall.phase.is_down() || self.vault.is_active() || self.safety_roll.is_active();
+        let fighting = self.fall.phase == FallPhase::Recovering;
+        let in_the_air = if fighting { !self.recovery.landed } else { self.push.launched };
+        let f = &mut self.side_flip;
+        if self.push.is_pushing() || down {
+            *f = SideFlip::default();
+        } else if in_the_air {
+            f.tucked |= self.push.folded_up();
+        } else if f.tucked {
+            let t = f.standing.map_or(0.0, |t| t + dt);
+            *f = if t < STANDS_AGAIN { SideFlip { tucked: true, standing: Some(t) } } else { SideFlip::default() };
+        }
+    }
+
+    /// Down on the feet, for the fight for balance: which way is up for the trunk, and how much lower the hips stay.
+    pub(crate) fn side_flip_landing(&self) -> Option<(Vector<Real>, f32)> {
+        let t = self.side_flip.standing.filter(|_| self.push.phase == PushPhase::Idle)?;
+        let s = &self.side_style;
+        let ahead = Vector::new(-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos());
+        let lean = s.stands_lean * (1.0 - smootherstep(t / s.stands_in));
+        Some(((Vector::y() + ahead * lean).normalize(), s.gives * (1.0 - smootherstep(t / s.gives_for))))
     }
 
     /// The rotation (kg m^2/s) that a side flip leaving the floor at `rise` m/s needs to come round: less for

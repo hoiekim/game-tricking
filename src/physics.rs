@@ -513,6 +513,8 @@ pub struct ParkourWorld {
     pub takeoff_drive: TakeoffDrive,
     /// Foot push-off: coil, extension against the ground, free flight
     pub push: crate::push_off::PushOff,
+    /// The front or back flip under way (flip_form.rs).
+    pub flip: crate::flip_form::FlipForm,
     /// Previously applied joint targets for smooth slew-rate blending across conscious/subconscious transitions
     pub prev_pose: Option<crate::subconscious::CoordinatedPoseTargets>,
     /// Per-step tactile event flags pulsed on vault, roll, wall-kick, or touchdown
@@ -523,7 +525,8 @@ pub struct ParkourWorld {
     pub step_landed_speed: f32,
     /// Vault over an obstacle: run-up, push of a leg, push of the hand
     pub vault: crate::vault::Vault,
-    /// How the body moves in a side flip
+    /// The side flip under way, and how the body moves in one (side_flip.rs).
+    pub side_flip: crate::side_flip::SideFlip,
     pub side_style: crate::side_flip::SideStyle,
     /// Seconds until a vault in the air comes down (0 when there is none)
     pub speed_vault_timer: f32,
@@ -730,10 +733,12 @@ impl ParkourWorld {
             momentum: LimbMomentum::default(),
             takeoff_drive: TakeoffDrive::default(),
             push: crate::push_off::PushOff::default(),
+            flip: crate::flip_form::FlipForm::default(),
             prev_pose: None,
             step_vaulted: false,
             step_cleared: false,
             vault: crate::vault::Vault::default(),
+            side_flip: crate::side_flip::SideFlip::default(),
             side_style: crate::side_flip::SideStyle::default(),
             step_rolled: false,
             step_wall_kicked: false,
@@ -1333,6 +1338,8 @@ impl ParkourWorld {
             let held = input;
             let input = self.update_fall(actual_dt, input, &pre);
             let mut input = self.finish_rotation(input);
+            self.follow_flip(actual_dt, &input);
+            self.follow_side_flip(actual_dt);
             let pressed = input;
             // Once a vault has begun, the limbs are busy with it. Keys still held change nothing.
             if self.vault.is_active() {
@@ -1669,6 +1676,7 @@ impl ParkourWorld {
             &pose_ctx,
         );
         self.shape_vault(&mut raw_pose);
+        self.shape_flip(&mut raw_pose, &input, telem);
         self.shape_side_flip(&mut raw_pose, telem.feet_grounded);
         self.edit_aim(&mut raw_pose, &self.joint_limits);
         self.trick_program
@@ -2560,6 +2568,8 @@ impl ParkourWorld {
         let cmd_speed = cmd.norm();
         let mut desired_vel = if self.push.is_side_flip() && cmd_speed > 1e-3 {
             cmd * 0.72
+        } else if let Some(keeps) = self.plants_both_feet() {
+            pelvis_linvel.cap_magnitude(max_ground_speed) * keeps
         } else if cmd_speed > 1e-3 {
             let align = (cmd.dot(&heading_fwd) / cmd_speed).max(0.0);
             let sprint = ((self.gait_speed - SPRINT_TURN_FROM) / 2.0).clamp(0.0, 1.0);

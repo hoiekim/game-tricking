@@ -271,7 +271,7 @@ pub struct Recovery {
     /// Foot that is being brought next to the other one, which needs no balance step.
     gathering: Option<usize>,
     /// A foot has touched the floor.
-    landed: bool,
+    pub(crate) landed: bool,
     /// Speed over ground (m/s) up to which the legs may drive the body to catch it.
     top_speed: f32,
     /// Balance came back at speed, so the body carries on running.
@@ -428,14 +428,15 @@ impl ParkourWorld {
         let floor = self.sample_surface_y(com.x, com.y, com.z, 12.0);
         let drop = (com.y - floor - LANDING_HEIGHT).max(0.0);
         let time = (vel.y + (vel.y * vel.y + 2.0 * g * drop).sqrt()) / g;
-        let turn = flat(self.compute_angular_momentum_com()).norm() / OPEN_INERTIA;
+        let (inertia, lean) = self.flip_lands().unwrap_or((OPEN_INERTIA, 0.0));
+        let turn = flat(self.compute_angular_momentum_com()).norm() / inertia;
         let left = if self.fall.tilt_rate > 0.0 {
             2.0 * std::f32::consts::PI - self.fall.tilt
         } else {
             self.fall.tilt
         };
-        let short = left - turn * time;
-        if turn * OPEN_INERTIA > 12.0 && short > SHORT_OF_UPRIGHT && short < 1.5 {
+        let short = left - lean - turn * time;
+        if turn * inertia > 12.0 && short > SHORT_OF_UPRIGHT && short < 1.5 {
             return LimbInput {
                 arm_tuck: true,
                 torso_pitch: tucked.torso_pitch,
@@ -835,6 +836,8 @@ impl ParkourWorld {
 
         // Knocked back, the body stays low and leans against the way it is thrown.
         let (toward, low) = self.leans_into_knock(m.vel);
+        // Out of a flip it comes down folded over the feet, sinks, and only then stands up.
+        let (toward, low) = self.flip_landing().or_else(|| self.side_flip_landing()).unwrap_or((toward, low));
 
         // Push of the ground through the planted soles.
         let planted =
@@ -1071,8 +1074,9 @@ impl ParkourWorld {
             hip,
             knee,
         };
-        // Tripped and going over, they reach for where the chest is going to land instead.
         let mut pose = pose;
+        let out_of_a_flip = self.shape_flip_landing(&mut pose, trouble);
+        // Tripped and going over, they reach for where the chest is going to land instead.
         if self.collisions.tripped() {
             let over = smooth((REACHES_BELOW - m.up.y) / 0.25);
             let reach = pose.lerp(&self.reaching_pose(), over);
@@ -1095,7 +1099,7 @@ impl ParkourWorld {
             &Tone {
                 trunk: trunk_tone,
                 neck: neck_tone,
-                arms: [420.0, 40.0],
+                arms: if out_of_a_flip { [2200.0, 92.0] } else { [420.0, 40.0] },
                 legs: [LEG_STIFFNESS, 1.92 * LEG_STIFFNESS.sqrt()],
             },
         );

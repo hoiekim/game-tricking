@@ -112,7 +112,8 @@ fn camera_keeps_out_of_solids_and_the_character_in_view() {
                 let low = frames.iter().map(|f| f.low).fold(0.0, f32::max).to_degrees();
                 let hidden = longest(&frames, |f| !f.in_sight);
                 let step = frames.windows(2).map(|w| ((w[1].cam - w[1].head) - (w[0].cam - w[0].head)).length() / DT).fold(0.0, f32::max);
-                let spells = in_and_out(&frames, 0.35);
+                // (The head goes a third of a metre forward and down in the crouch for a back flip.)
+                let spells = in_and_out(&frames, 0.40);
                 let what = format!("{} preset {preset} tilt {tilt}", case.name);
                 println!("{what:36}: gap {gap:.2} m, body {body:.2} m, hidden {hidden:.2} s, head {low:.0} deg low, fastest {step:.1} m/s, in/out {spells:.1?}");
                 assert!(gap > 0.18, "{what}: the camera was {gap:.2} m from something solid");
@@ -123,8 +124,9 @@ fn camera_keeps_out_of_solids_and_the_character_in_view() {
                 // The wide camera swings round twice as far out, so it moves twice as fast.
                 // (Running into the wall at the end of a scene stops the head at once, not the camera.)
                 assert!(step < if preset == 2 { 16.0 } else { 11.5 }, "{what}: the camera jumped at {step:.1} m/s");
-                // (Going down into a landing and up again takes half a second and shows from the wide camera.)
-                assert!(spells.iter().all(|s| *s > 0.45), "{what}: the camera pumped in and out, {spells:.1?} s");
+                // (Going down into a landing and up again takes half a second and shows from the wide camera.
+                // Turning over, the head of a back flip goes a metre away from it in 0.43 s.)
+                assert!(spells.iter().all(|s| *s > 0.40), "{what}: the camera pumped in and out, {spells:.1?} s");
             }
         }
     }
