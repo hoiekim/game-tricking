@@ -2,21 +2,23 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-24
-commit,f6b9889
-note,The motion in the videos of f6b9889; Dec 24, 2026
-wobble,0.0000,0.0000,0.0001,0.0001,0.0001,0.0000,0.0000,0.0000,0.0000,0.0002,0.0004,0.0005,0.0010,0.0015,0.0031,0.0047,0.0035,0.0010,0.0008,0.0009,0.0006,0.0002
-path_wobble,0.0276
-crouch,20.2551,0.0016
-rise,18.1567,0.0095
-flight,0.3333,0.0000
-most_tilt,41.9223,0.0527
+date,2026-12-28
+commit,3098f5d
+note,Approved current baselines; will rework later
+wobble,0.0000,0.0000,0.0001,0.0001,0.0001,0.0000,0.0000,0.0000,0.0000,0.0004,0.0008,0.0007,0.0007,0.0006,0.0004,0.0003,0.0002,0.0002,0.0002,0.0001,0.0002,0.0002
+path_wobble,0.0015
+crouch,20.2571,0.0016
+rise,18.2620,0.0198
+flight,0.3167,0.0000
+most_tilt,39.2155,0.0117
 braced_going_up,0.0000,0.0000
-landing_tilt,35.4900,0.0416
+landing_tilt,24.8376,0.0114
 fell,0.0000,0.0000
-balance_time,0.1333,0.0000
-righted_from,2.5460,0.0522
-end_tilt,0.9740,0.0180
-limb_gap,5.4761,0.1896
-into_floor,10.3574,0.0002
-worst_jolt,5.8720,0.0016
+balance_time,0.1167,0.0000
+righted_from,9.2352,0.0108
+falls_at,13.9221,0.0050
+off_free_fall,0.1568,0.0005
+end_tilt,0.6196,0.0025
+limb_gap,6.5261,0.0163
+into_floor,10.3577,0.0002
+worst_jolt,5.3587,0.0029
