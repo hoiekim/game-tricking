@@ -5,9 +5,10 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use bevy::math::Vec3;
+use game_tricking::motion_edits::CurveMode;
 use game_tricking::trick_program::{
-    is_valid_trick_id, ApproachKind, ArenaKind, ContactMode, ProgramJoint, TrickProgram,
-    TrickSimResult,
+    is_valid_trick_id, ApproachKind, ArenaKind, ContactMode, ProgramJoint, TrickLibrary,
+    TrickProgram, TrickSimResult, TriggerFrom,
 };
 
 use crate::quote;
@@ -22,8 +23,8 @@ fn list_fmt<T: std::fmt::Display>(v: impl IntoIterator<Item = T>) -> String {
     s
 }
 
-/// JSON description of all Trick Studio schemas (joints, contacts, approaches, arenas) plus
-/// every `.trick` program currently stored in `assets/tricks/`.
+/// JSON description of all Trick Studio schemas (26 joints, contacts, approaches, arenas, triggers,
+/// curve modes) plus every `.trick` program currently stored in `assets/tricks/`.
 pub fn list_json(repo: &Path) -> Result<String, String> {
     let dir = repo.join(TRICKS_DIR);
     let programs = TrickProgram::load_dir(&dir)?;
@@ -71,18 +72,33 @@ pub fn list_json(repo: &Path) -> Result<String, String> {
         .map(|&a| quote(a.name()))
         .collect();
 
-    let arenas: Vec<String> = ArenaKind::ALL.iter().map(|&a| quote(a.name())).collect();
+    let arenas: Vec<String> = ArenaKind::PRESET_NAMES
+        .iter()
+        .map(|&a| quote(a))
+        .collect();
+
+    let trigger_froms: Vec<String> = TriggerFrom::ALL
+        .iter()
+        .map(|&t| format!("{{\"name\":{},\"label\":{}}}", quote(t.name()), quote(t.label())))
+        .collect();
+
+    let curve_modes: Vec<String> = CurveMode::ALL
+        .iter()
+        .map(|&m| format!("{{\"name\":{},\"label\":{}}}", quote(m.name()), quote(m.label())))
+        .collect();
 
     let template = TrickProgram::blank("custom_trick", "New Custom Trick").to_text();
 
     Ok(format!(
-        "{{\"dir\":{},\"tricks\":[{}],\"joints\":[{}],\"contacts\":[{}],\"approaches\":[{}],\"arenas\":[{}],\"template\":{}}}",
+        "{{\"dir\":{},\"tricks\":[{}],\"joints\":[{}],\"contacts\":[{}],\"approaches\":[{}],\"arenas\":[{}],\"trigger_froms\":[{}],\"curve_modes\":[{}],\"template\":{}}}",
         quote(TRICKS_DIR),
         tricks.join(","),
         joints.join(","),
         contacts.join(","),
         approaches.join(","),
         arenas.join(","),
+        trigger_froms.join(","),
+        curve_modes.join(","),
         quote(&template),
     ))
 }
@@ -159,10 +175,17 @@ fn sim_to_json(prog: &TrickProgram, sim: &TrickSimResult) -> String {
     )
 }
 
-/// Parses and simulates a draft `.trick` text in Rapier and returns frame-by-frame JSON.
-pub fn play_json(text: &str) -> Result<String, String> {
+/// Parses and simulates a draft `.trick` text in Rapier (resolving any `chain_from` trick from
+/// `assets/tricks/`) and returns frame-by-frame JSON.
+pub fn play_json(repo: &Path, text: &str) -> Result<String, String> {
     let prog = TrickProgram::parse(text)?;
-    let sim = prog.simulate();
+    let mut lib = TrickLibrary::default();
+    if let Ok(all) = TrickProgram::load_dir(&repo.join(TRICKS_DIR)) {
+        for t in all {
+            lib.upsert(t);
+        }
+    }
+    let sim = prog.simulate_with_library(Some(&lib));
     Ok(sim_to_json(&prog, &sim))
 }
 

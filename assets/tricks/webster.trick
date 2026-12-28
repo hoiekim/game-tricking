@@ -3,6 +3,7 @@ id,webster
 title,Webster (One-Foot Front Flip)
 description,Single-foot front flip driven by a back-leg whip and forward block off the left foot
 approach,jog,0.85,flat
+trigger,key=3,from=run,min_speed=1.00,combo_from=any
 
 phase,gather,until=time:0.13,contact=single_foot_left,stiffness=1.10,blend=0.07,pelvis_h=0.80
   pose,bend=26.0,nod=12.0,l_arm=-38.0,r_arm=-38.0,l_elbow=22.0,r_elbow=22.0,l_thigh=30.0,r_thigh=-32.0,l_knee=40.0,r_knee=16.0
