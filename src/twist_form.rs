@@ -85,14 +85,35 @@ const BUTTERFLY_OPENS: f32 = 0.75;
 /// corkscrew has 49, 23, -16 with a flight of 0.57 s, and lands lower and more folded than the game can.
 ///
 /// The butterfly twist leaves the ground lying level, head first. Turning about an axis that leans
-/// forward by atan(18/29) takes the head halfway round and up at the same time, and the part of the
+/// forward by atan(16/25) takes the head halfway round and up at the same time, and the part of the
 /// spin that runs along the body is the twist.
-const CORKSCREW_SPIN: [f32; 3] = [66.0, 23.0, -25.0];
-const BUTTERFLY_SPIN: [f32; 3] = [7.0, 29.0, 18.0];
+const CORKSCREW_SPIN: [f32; 3] = [64.0, 22.0, -28.0];
+const BUTTERFLY_SPIN: [f32; 3] = [8.0, 25.0, 16.0];
 /// Height of the center of mass when the feet come down from a twist (m).
 const FEET_DOWN: f32 = 0.95;
 /// Longer flights need less of it and shorter ones more (s).
 const USUAL_FLIGHT: f32 = 0.75;
+const LEAST_SPIN: f32 = 0.6;
+const MOST_SPIN: f32 = 1.8;
+
+/// Nobody jumps as high into a twist as straight up, so these two take off slower than a jump does. The
+/// hips of the people rise 33 to 89 cm in a corkscrew and little in a butterfly kick. Lower than this the
+/// body comes down before it is round, because the game's gravity is half as strong again as the real one.
+const CORKSCREW_PUSH: f32 = 0.83;
+const BUTTERFLY_PUSH: f32 = 0.91;
+/// How far from the center of mass the push may pass, with a leg swinging up that brings momentum of its
+/// own (m). A person's corkscrew gets by with about 0.18. The game's comes down sooner, so it has to spin
+/// faster for the same turn, and with 0.20 it falls from some places.
+const CORKSCREW_LEVER: f32 = 0.24;
+const BUTTERFLY_LEVER: f32 = 0.165;
+/// Arms close in this early in a corkscrew's flight, instead of at the person's pace (shares of the
+/// flight): how far ahead in the table they aim, and when they are all the way there.
+const ARMS_IN_BY: f32 = 0.16;
+const ARMS_IN_EARLY: f32 = 0.05;
+/// After a corkscrew's landing the arms are in front of the body, raised, spread and bent this much (rad).
+const ARMS_FORWARD: f32 = 1.0;
+const ARMS_OUT: f32 = 0.35;
+const ELBOWS_BENT: f32 = 0.9;
 
 /// Most that a folded trunk takes away from the push, as a share. In these two it is folded on
 /// purpose and swings with the push instead of hanging from it.
@@ -117,6 +138,15 @@ impl Twist {
     /// The swing goes through the whole leg even from a shallow crouch, once there is a run-up.
     pub(crate) fn stroke(self, stroke: f32, run: f32) -> f32 {
         stroke.max((run / 1.5).min(1.0))
+    }
+
+    /// Share of the full push speed, and how far from the center of mass the push may pass (m).
+    pub(crate) fn push_share(self) -> f32 {
+        if self == Twist::Corkscrew { CORKSCREW_PUSH } else { BUTTERFLY_PUSH }
+    }
+
+    pub(crate) fn lever(self) -> f32 {
+        if self == Twist::Corkscrew { CORKSCREW_LEVER } else { BUTTERFLY_LEVER }
     }
 
     pub(crate) fn folded(self, folded: f32) -> f32 {
@@ -186,7 +216,7 @@ impl ParkourWorld {
             let floor = self.sample_surface_y(com.x + v.x * flight, com.y, com.z + v.z * flight, 12.0);
             flight = self.fall_time(com.y - floor, v.y);
         }
-        let share = (USUAL_FLIGHT / flight.max(0.3)).clamp(0.6, 1.35);
+        let share = (USUAL_FLIGHT / flight.max(0.3)).clamp(LEAST_SPIN, MOST_SPIN);
 
         let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
         let right = vector![self.facing_yaw.cos(), 0.0, -self.facing_yaw.sin()];
@@ -196,12 +226,22 @@ impl ParkourWorld {
     }
 
     /// Winds up, throws and wraps the way the person does.
-    pub(crate) fn shape_twist(&self, pose: &mut CoordinatedPoseTargets, input: &LimbInput, fwd: V) {
-        let Some(twist) = self.push.twist() else { return };
+    pub(crate) fn shape_twist(&mut self, pose: &mut CoordinatedPoseTargets, input: &LimbInput, fwd: V) {
         let pushing = self.push.is_pushing();
-        if !pushing && !self.push.launched {
-            return;
+        if pushing || self.push.launched {
+            self.twist_flown = self.push.twist().filter(|_| self.push.launched);
         }
+        if let Some((share, [left, right])) = self.twist_landing_arms() {
+            for (shoulder, elbow, to) in
+                [(&mut pose.l_shoulder, &mut pose.l_elbow_x, left), (&mut pose.r_shoulder, &mut pose.r_elbow_x, right)]
+            {
+                for (now, to) in shoulder.iter_mut().zip(to) {
+                    *now += (to - *now) * share;
+                }
+                *elbow += (to[3] - *elbow) * share;
+            }
+        }
+        let Some(twist) = self.push.twist().filter(|_| pushing || self.push.launched) else { return };
         let at = self.twist_moment();
         let landing = twist == Twist::Butterfly && at > BUTTERFLY_LETS_GO[0];
         if !pushing && !input.arm_tuck && at > THROWN && !landing {
@@ -210,7 +250,13 @@ impl ParkourWorld {
         let [from, to] = twist.lets_go();
         let share = 1.0 - ((at - from) / (to - from)).clamp(0.0, 1.0);
 
-        let v = twist.posture(at);
+        let mut v = twist.posture(at);
+        if twist == Twist::Corkscrew && at > 0.0 && at < ARMS_IN_BY {
+            let (inward, soon) = (twist.posture(ARMS_IN_BY), (at / ARMS_IN_EARLY).min(1.0));
+            for k in 6..14 {
+                v[k] += (inward[k] - v[k]) * soon;
+            }
+        }
         let mirrored = self.push.twists_right();
         let side = if mirrored { -1.0 } else { 1.0 };
         let l = &self.joint_limits;
@@ -236,5 +282,15 @@ impl ParkourWorld {
             let (sin, cos) = v[22].to_radians().sin_cos();
             pose.target_torso_up = (V::y() * cos + fwd * sin).into();
         }
+    }
+
+    /// Out of a corkscrew the arms come down in front of the body and stay there until it stands: how
+    /// much of that applies, and shoulder x y z and elbow, left and right.
+    pub(crate) fn twist_landing_arms(&self) -> Option<(f32, [[f32; 4]; 2])> {
+        let landing = !self.push.launched && !self.push.is_pushing() && self.trick_landing > 0.0;
+        (landing && self.twist_flown == Some(Twist::Corkscrew)).then(|| {
+            let share = (self.trick_landing * 1.5).min(1.0);
+            (share, [-ARMS_OUT, ARMS_OUT].map(|out| [ARMS_FORWARD, 0.0, out, ELBOWS_BENT]))
+        })
     }
 }

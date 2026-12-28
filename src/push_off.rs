@@ -43,8 +43,6 @@ const ONE_LEG_SHARE: f32 = 0.72;
 const SWING_LEG_SHARE: f32 = 0.94;
 /// Farthest the push line can pass from the center of mass (m): the ankle to the ball of the foot.
 const MAX_LEVER: f32 = 0.138;
-/// The same with a leg swinging up, which brings momentum of its own.
-const KICK_LEVER: f32 = 0.165;
 /// Same for turning about the vertical, from the friction couple between two planted feet (m).
 const MAX_TURN_LEVER: f32 = 0.06;
 /// Cosine of the angle that a body in a butterfly twist keeps to the axis it turns about.
@@ -590,7 +588,7 @@ impl ParkourWorld {
         let folded = twist.map_or(folded, |t| t.folded(folded));
         // A run-up planted on stiff legs turns part of its speed upward.
         let run = (telem.speed_horiz * 0.18).min(1.0);
-        let speed = (FULL_PUSH_SPEED * stroke.sqrt() + run) * legs * (1.0 - 0.52 * folded) * self.push_effort() * self.flip_effort()[0];
+        let speed = (FULL_PUSH_SPEED * stroke.sqrt() + run) * legs * (1.0 - 0.52 * folded) * self.push_effort() * self.flip_effort()[0] * twist.map_or(1.0, |t| t.push_share());
 
         // Direction: from the feet through the center of mass, tipped further by the torso's lean.
         // Balanced over the soles, or leaning only as much as any squat does, it goes straight up.
@@ -694,9 +692,9 @@ impl ParkourWorld {
         let moment = if self.push.vaulting {
             let tip = (self.vault_tips() - l_before) * (dt / left.max(dt)).min(1.0);
             tip.cap_magnitude(MAX_LEVER * impulse)
-        } else if let Some(spin) = self.twist_spin() {
+        } else if let (Some(spin), Some(twist)) = (self.twist_spin(), self.push.twist()) {
             let turn = (spin - l_before) * (dt / left.max(dt)).min(1.0);
-            turn.cap_magnitude(KICK_LEVER * impulse)
+            turn.cap_magnitude(twist.lever() * impulse)
         } else if lever.norm() > 0.01 {
             lever * impulse
         } else {

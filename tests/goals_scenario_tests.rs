@@ -911,7 +911,8 @@ fn dist3(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 /// Strict biomechanical anti-cheat verification for BOTH Corkscrew and Cart-Full:
 /// - Cart-Full hand-plant MUST hold head >= 0.45m and pelvis >= 0.85m above floor (zero faceplant!)
-/// - Flat-ground pelvis apex MUST be human-scale in [1.75m, 2.45m] (no 3.5m moon-jumps!)
+/// - Flat-ground pelvis apex MUST be human-scale: Cart-Full in [1.75m, 2.45m], Corkscrew in [1.55m, 2.1m]
+///   (a person's corkscrew lifts the hips 33 to 89 cm; no 3.5m moon-jumps!)
 /// - Mid-air TUCK-WRAP MUST pull both hands tightly near the chest (<= 0.36m, no splayed ragdoll arms!)
 /// - No single-frame velocity teleport snaps (max per-frame |dvy| < 2.8 m/s!)
 #[test]
@@ -1051,8 +1052,8 @@ fn test_biomechanical_realism_corkscrew_and_cartfull() {
             peak_pelvis_y, max_dvy, min_wrap_l, min_wrap_r, min_wrap_foot_spread, min_landing_y, end_t.torso_up_dot, tricks
         );
         assert!(
-            peak_pelvis_y >= 1.75 && peak_pelvis_y <= 2.45,
-            "Corkscrew apex must be human-scale [1.75..2.45m] (got {:.2}m)",
+            peak_pelvis_y >= 1.55 && peak_pelvis_y <= 2.1,
+            "Corkscrew apex must be human-scale [1.55..2.1m] (got {:.2}m)",
             peak_pelvis_y
         );
         assert!(
