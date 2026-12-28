@@ -96,12 +96,14 @@ A push is a push against the ground. `PushOff` runs three phases:
 2. **Extend**: the legs straighten. Only now is there an outside force, the ground's reaction under the planted feet. Its line runs through the center of mass, so by itself it turns nothing. Its size and direction depend on:
    - *stance*: one foot pushes with less than two (a leg still swinging up adds part of the difference);
    - *posture*: the farther the trunk is bent, arched or rolled, or a leg is held up, the less stroke is left; feet that aren't under the body send the jump the way it leans;
-   - *run-up*: horizontal speed is kept.
+   - *run-up*: horizontal speed is kept. Into a front flip both feet are planted ahead of the body and brake part of it.
 3. **Flight**: the outside force ends the moment the feet are off the floor. With no foot down a press only makes the body try (`AirAttempt`): it twitches, and the center of mass keeps falling.
 
 **Rotation comes from a limb that is still moving.** A bend, arch, roll, head turn or kick that begins with the push (held for at most `THROW_FRESH` before it) is drawn back in the coil and thrown during the extension, and the reaction to that throw is the only moment the feet put into the body. Once the motion is finished there is nothing left to throw, so a push from a held bend is a small hop without rotation. An untucked throw doesn't bring the body all the way round; tucking does.
 
 **Two twists follow a person (`src/twist_form.rs`).** A kicked leg makes a corkscrew, and a forward bend together with a turn of the head a butterfly twist. Posture there isn't read off the keys: from the wind-up until shortly before the landing the muscles aim at what a real person's joints do at that moment (`CORKSCREW`, `BUTTERFLY`), mirrored for the other side. In the corkscrew arms and leg are up before the foot leaves the floor. In the butterfly twist the chest dips level first, so the body turns and twists about level with the floor instead of going over head first. The push works towards the angular momentum that such a jump needs (`CORKSCREW_SPIN`, `BUTTERFLY_SPIN`), scaled to the flight ahead, and never gets more of it than a push line `KICK_LEVER` off the center of mass gives. In the air nothing is added.
+
+**The form of the flips (`src/flip_form.rs`).** A plain front flip or back flip aims its joints for what real people do (`motion_guard/person/`): the trunk leans over the feet in the crouch while the arms are behind, the arms are up before the feet leave the floor, the hips fold at once, the hands go to the shins, and the feet land under a body that is still folded, sinks and only then stands up. `BACK` and `FRONT` hold all of the angles and times. These are aims for the muscles and shares of the legs' push and of the spin. No force is added. Out of a run a back flip leans less and is thrown harder. Side flips, kicks and twists don't use it.
 
 **The visible feet.** The simulated legs end in a rounded tip. In the crouch, the push and the landing of the tricks in `SOLES_HELD` the visible foot stands flat on the floor, and where the ankle can't bend that far its heel comes up (`stand_on_the_soles`).
 

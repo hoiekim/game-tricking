@@ -513,6 +513,8 @@ pub struct ParkourWorld {
     pub takeoff_drive: TakeoffDrive,
     /// Foot push-off: coil, extension against the ground, free flight
     pub push: crate::push_off::PushOff,
+    /// The front or back flip under way (flip_form.rs).
+    pub flip: crate::flip_form::FlipForm,
     /// Previously applied joint targets for smooth slew-rate blending across conscious/subconscious transitions
     pub prev_pose: Option<crate::subconscious::CoordinatedPoseTargets>,
     /// Per-step tactile event flags pulsed on vault, roll, wall-kick, or touchdown
@@ -728,6 +730,7 @@ impl ParkourWorld {
             momentum: LimbMomentum::default(),
             takeoff_drive: TakeoffDrive::default(),
             push: crate::push_off::PushOff::default(),
+            flip: crate::flip_form::FlipForm::default(),
             prev_pose: None,
             step_vaulted: false,
             step_cleared: false,
@@ -1330,6 +1333,7 @@ impl ParkourWorld {
             let held = input;
             let input = self.update_fall(actual_dt, input, &pre);
             let mut input = self.finish_rotation(input);
+            self.follow_flip(actual_dt, &input);
             let pressed = input;
             // Once a vault has begun, the limbs are busy with it. Keys still held change nothing.
             if self.vault.is_active() {
@@ -1667,6 +1671,7 @@ impl ParkourWorld {
         );
         self.shape_vault(&mut raw_pose);
         self.shape_twist(&mut raw_pose, &input, heading_fwd);
+        self.shape_flip(&mut raw_pose, &input, telem);
         self.edit_aim(&mut raw_pose, &self.joint_limits);
         self.trick_program
             .apply_pose(&mut raw_pose, &self.joint_limits);
@@ -2557,6 +2562,8 @@ impl ParkourWorld {
         let cmd_speed = cmd.norm();
         let mut desired_vel = if self.push.is_side_flip() && cmd_speed > 1e-3 {
             cmd * 0.72
+        } else if let Some(keeps) = self.plants_both_feet() {
+            pelvis_linvel.cap_magnitude(max_ground_speed) * keeps
         } else if cmd_speed > 1e-3 {
             let align = (cmd.dot(&heading_fwd) / cmd_speed).max(0.0);
             let sprint = ((self.gait_speed - SPRINT_TURN_FROM) / 2.0).clamp(0.0, 1.0);

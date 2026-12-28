@@ -16,6 +16,7 @@
 
 use rapier3d::prelude::*;
 
+use crate::flip_form::Flip;
 use crate::move_edits::Move;
 use crate::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
 use crate::twist_form::Twist;
@@ -118,6 +119,8 @@ pub struct PushOff {
     launch_age: f32,
     /// Whole-body angular momentum held constant in free flight.
     flight_l: Option<[f32; 3]>,
+    /// How much of a run the push starts from `[0, 1]`.
+    pub(crate) running: f32,
     /// This is the last step before a vault.
     vaulting: bool,
     /// The body has seen the floor coming and opens out of a tuck to meet it with the feet.
@@ -213,6 +216,23 @@ impl PushOff {
             }
             PushPhase::Idle if self.launched => (1.0 - self.launch_age / 0.10).clamp(0.0, 1.0),
             _ => 0.0,
+        }
+    }
+
+    /// How much of the coil is done `[0, 1]`.
+    pub(crate) fn gathered(&self) -> f32 {
+        (self.time / self.gather_time.max(1e-3)).clamp(0.0, 1.0)
+    }
+
+    /// The plain flip, forward or backward, that this push is for.
+    pub(crate) fn sets_a_flip(&self) -> Option<Flip> {
+        let t = &self.throw;
+        let plain =
+            !self.vaulting && !t.kick_left && !t.kick_right && t.turn == 0.0 && t.roll.abs() <= t.pitch.abs();
+        match t.pitch {
+            p if plain && p < 0.0 => Some(Flip::Back),
+            p if plain && p > 0.0 => Some(Flip::Front),
+            _ => None,
         }
     }
 
@@ -334,7 +354,8 @@ impl PushOff {
                 input.kick_left |= t.kick_left;
                 input.kick_right |= t.kick_right;
                 input.arm_raise = input.arm_raise.max(t.arms);
-                input.arm_tuck = false;
+                // Off the floor, a plain flip folds at once. Other tricks finish their throw first.
+                input.arm_tuck &= self.phase != PushPhase::Extend && self.sets_a_flip().is_some();
             }
             _ => {}
         }
@@ -439,6 +460,7 @@ impl ParkourWorld {
                 // A single leg can't sink as deep under the whole body either.
                 let one_foot = support.count() == 1 && running < 0.5;
                 self.push.depth = if one_foot { 0.75 } else { 1.0 - 0.40 * running };
+                self.push.running = running;
                 self.push.collect_throw(input);
             }
             PushPhase::Gather => {
@@ -501,6 +523,9 @@ impl ParkourWorld {
                     self.push.side_flip_yaw = None;
                     return;
                 }
+                if let Some(crouch) = self.flip_crouch() {
+                    self.push.gather_time = self.push.gather_time.max(crouch);
+                }
                 let gather_time = self.planned_gather();
                 if self.push.time >= gather_time
                     && (block_yaw_ready || self.push.time >= gather_time + 0.06)
@@ -553,6 +578,11 @@ impl ParkourWorld {
         };
         // Torso: an upright trunk swings up with the push. One already folded can't, and it tips
         // the hips so the legs push from a worse angle.
+        // (Into a flip it leans forward on purpose, and comes up with the arms while the legs push.)
+        let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
+        let swings_up = if self.push.sets_a_flip().is_some() { torso_up.dot(&fwd).max(0.0) } else { 0.0 };
+        let spine = if swings_up > 0.0 { [spine[0].max(0.0), spine[1], spine[2]] } else { spine };
+        let torso_up = (torso_up - fwd * swings_up).normalize();
         let folded_x = if spine[0] < 0.0 { -spine[0] / 0.75 } else { spine[0] / 0.38 };
         let folded = (folded_x + spine[2].abs() / 0.50 + torso_up.y.clamp(-1.0, 1.0).acos() / 1.1)
             .mul_add(0.62, -0.08)
@@ -560,7 +590,7 @@ impl ParkourWorld {
         let folded = twist.map_or(folded, |t| t.folded(folded));
         // A run-up planted on stiff legs turns part of its speed upward.
         let run = (telem.speed_horiz * 0.18).min(1.0);
-        let speed = (FULL_PUSH_SPEED * stroke.sqrt() + run) * legs * (1.0 - 0.52 * folded) * self.push_effort();
+        let speed = (FULL_PUSH_SPEED * stroke.sqrt() + run) * legs * (1.0 - 0.52 * folded) * self.push_effort() * self.flip_effort()[0];
 
         // Direction: from the feet through the center of mass, tipped further by the torso's lean.
         // Balanced over the soles, or leaning only as much as any squat does, it goes straight up.
@@ -592,11 +622,12 @@ impl ParkourWorld {
                 com_vel.z * horiz_keep + dir.z * speed * 0.45,
             ]
         } else {
+            let keeps = self.flip_effort()[2];
             [
-                com_vel.x + dir.x * speed,
+                com_vel.x * keeps + dir.x * speed,
                 // Running up a slope, the body already rises. The push adds to that.
                 dir.y * speed + com_vel.y.max(0.0) * 0.5,
-                com_vel.z + dir.z * speed,
+                com_vel.z * keeps + dir.z * speed,
             ]
         };
         if self.push.vaulting {
@@ -705,6 +736,7 @@ impl ParkourWorld {
         if self.push.side_flip_dir != 0.0 {
             roll *= 0.91;
         }
+        pitch *= self.flip_effort()[1];
         (right * pitch - fwd * roll) * MAX_LEVER + Vector::y() * (turn * MAX_TURN_LEVER)
     }
 
@@ -844,7 +876,9 @@ impl ParkourWorld {
         let time = (vel.y + (vel.y * vel.y + 2.0 * g * drop).max(0.0).sqrt()) / g;
         // Legs reach for the floor just before it arrives, even if the turn came up a little short.
         let reach = time < 0.16 && spine.dot(&up) > 0.0;
-        reach || left <= size / OPEN_INERTIA * time
+        // A flip lands folded, with the trunk forward.
+        let (inertia, lean) = self.flip_lands().unwrap_or((OPEN_INERTIA, 0.0));
+        reach || left - lean <= size / inertia * time
     }
 
     /// Twisting in the air. A flip turns into a twist only when the long axis of the body tilts

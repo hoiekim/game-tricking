@@ -1469,6 +1469,43 @@ impl TrickProgram {
             2 // twist
         };
 
+        // When the starting trick fails to land, seed the optimizer with a coarse 2D (up, spin)
+        // grid before 1D coordinate refinement. Moving one axis at a time from a crashing trick
+        // can otherwise get trapped in a low-jump crash local minimum before spin and height align.
+        let spin_sign = match axis {
+            0 if orig_push.flip < 0.0 => -1.0_f32,
+            1 if orig_push.roll < 0.0 => -1.0_f32,
+            2 if orig_push.twist < 0.0 => -1.0_f32,
+            _ => 1.0_f32,
+        };
+        if !best_sim.metrics.landed_on_feet {
+            let base = best.clone();
+            for &du in &[-0.45_f32, 0.0, 0.45, 0.90] {
+                for &ds in &[-0.90_f32, 0.0, 0.90, 1.80] {
+                    if du == 0.0 && ds == 0.0 {
+                        continue;
+                    }
+                    let mut cand = base.clone();
+                    if let Some(p) = &mut cand.phases[push_idx].push {
+                        p.up = (p.up + du).clamp(3.0, 6.4);
+                        let signed_ds = ds * spin_sign;
+                        match axis {
+                            0 => p.flip = (p.flip + signed_ds).clamp(-10.5, 10.5),
+                            1 => p.roll = (p.roll + signed_ds).clamp(-10.5, 10.5),
+                            _ => p.twist = (p.twist + signed_ds).clamp(-9.5, 9.5),
+                        }
+                    }
+                    let sim = cand.simulate();
+                    let sc = score_trick(&sim.metrics, self);
+                    if sc > best_score {
+                        best = cand;
+                        best_sim = sim;
+                        best_score = sc;
+                    }
+                }
+            }
+        }
+
         // Coarse-to-fine coordinate search (fast: ~28-36 rollouts total)
         let steps: &[(f32, f32, f32)] = &[(0.45, 0.90, 0.06), (0.20, 0.40, 0.03), (0.08, 0.16, 0.015)];
         for &(du, ds, dt) in steps {
@@ -1547,8 +1584,9 @@ fn score_trick(m: &TrickMetrics, reference: &TrickProgram) -> f32 {
     }
     if m.fell {
         s -= 80.0;
+    } else {
+        s += m.final_torso_up * 35.0;
     }
-    s += m.final_torso_up * 35.0;
     // Reward hitting ~360 deg on the authored primary axis
     let wants_flip = reference
         .phases
