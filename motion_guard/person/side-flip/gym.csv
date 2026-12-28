@@ -1,0 +1,11 @@
+# A real person, for the motion guard to compare the game with. Written by scripts/video_reference/bake.py.
+by,AirKyzzZ (PkVision), MIT licence
+source,https://github.com/AirKyzzZ/pkvision/blob/a33fcca63dca8e1a0bc32628360cad6f8f9ea94f/data/run_testing/test_run_2.mp4
+model,NLF-L 0.3.2
+mirrored,left and right are swapped
+takeoff,0.7333
+touchdown,1.4500
+clock,0.970
+size,0.918
+free_fall,10.08,16.3,2.10
+error,1.2,1.1,1.1,1.0,1.3,1.0,1.0,0.9,0.9,0.7,0.8,0.8,1.1,1.5,0.9,1.0,1.1,1.1,1.2,1.0,1.1,1.1,1.2,1.2,1.4,1.4,1.5,1.6,1.6,1.2,1.2,1.3,1.2,1.3,1.8,1.7,1.6,1.4,1.3,1.3,1.9,2.1,1.6,1.6,1.3,1.3,1.5,1.3,1.1,1.2,1.7,1.6,1.7,2.1,2.6,1.8,1.6,2.3,2.8,2.7,3.6,2.4,1.8,2.1,1.6,1.2,1.4,1.5,2.1,2.2,1.5,1.0,1.2,1.3,2.1,2.2,1.8,1.3,1.7,1.7,1.2,1.6,1.5,1.9,1.6,1.4,1.5,1.7,1.9,1.6,1.8,1.4,1.0,0.9,1.1,1.1,1.0,1.3,1.4,1.4,1.2,1.2,1.2,1.2,1.2,1.4,1.7,2.0,2.1,2.3,2.1

@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bevy::math::{Quat, Vec3};
+use bevy::math::{Mat3, Quat, Vec3};
 use game_tricking::get_up::BonePose;
 
 use super::list::Requirement;
@@ -32,6 +32,8 @@ pub const TRAITS: &[Trait] = &[
     t("arms_back", "Arms furthest back (negative: kept in front)", "°", 0),
     t("arms_up", "Arms raised at take-off (180 is overhead)", "°", 0),
     t("take_off_lean", "Trunk leans forward at take-off", "°", 0),
+    t("take_off_tip", "Trunk tipped from upright at take-off, whichever way", "°", 0),
+    t("feet_apart", "Feet apart just after take-off", "cm", 0),
     t("air_time", "Time in the air", "s", 2),
     t("hips_rise", "Hips rise after take-off", "cm", 0),
     t("early_fold", "Hips folded 0.1 s after take-off (negative: arched)", "°", 0),
@@ -41,6 +43,10 @@ pub const TRAITS: &[Trait] = &[
     t("turned_quarter", "Body turned after 1/4 of the flight", "°", 0),
     t("turned_half", "Body turned after 1/2 of the flight", "°", 0),
     t("turned_three_quarters", "Body turned after 3/4 of the flight", "°", 0),
+    t("flipped_quarter", "Body turned about the flip's own axis after 1/4 of the flight", "°", 0),
+    t("flipped_half", "Body turned about the flip's own axis after 1/2 of the flight", "°", 0),
+    t("flipped_three_quarters", "Body turned about the flip's own axis after 3/4 of the flight", "°", 0),
+    t("stays_folded", "Hips folded after 2/3 of the flight", "°", 0),
     t("late_unfold", "Hips open in the last 0.15 s before touchdown", "°", 0),
     t("touchdown_lean", "Trunk leans forward at touchdown", "°", 0),
     t("landing_knee", "Deepest knee bend after touchdown", "°", 0),
@@ -227,6 +233,21 @@ fn turn_between(a: &[Vec3; N], b: &[Vec3; N], axis: Vec3) -> f32 {
     turned.atan2(inertia)
 }
 
+/// The level line that the body turns about on its way from `a` to `b`, whichever way it faces. A side flip's
+/// lies along the chest, and a quarter turn on the way doesn't change it.
+fn flip_axis(path: &[[Vec3; N]]) -> Vec3 {
+    let turned = |j: &[Vec3; N]| {
+        let up = trunk(j).normalize_or(Vec3::Y);
+        let side = right(j).reject_from(up).normalize_or(up.any_orthonormal_vector());
+        Quat::from_mat3(&Mat3::from_cols(side, up, side.cross(up)))
+    };
+    let all = path.windows(2).map(|w| {
+        let q = turned(&w[1]) * turned(&w[0]).inverse();
+        if q.w < 0.0 { (-q).to_scaled_axis() } else { q.to_scaled_axis() }
+    });
+    (all.sum::<Vec3>() * Vec3::new(1.0, 0.0, 1.0)).normalize_or(Vec3::X)
+}
+
 /// The body in the air: how fast it falls (m/s2), and how far its middle strays from the curve of
 /// something thrown (cm). Only the floor can change that curve.
 pub fn free_fall(track: &Track, f: Flight) -> (f32, f32) {
@@ -272,12 +293,19 @@ pub fn traits(track: &Track, f: Flight) -> Vec<(&'static str, f32)> {
         path.windows(2).map(|w| turn_between(&w[0], &w[1], axis)).sum::<f32>().to_degrees()
     };
     let whole = turned(1.0);
+    let own = flip_axis(&over(f.off, f.on).collect::<Vec<_>>());
+    let flipped = |share: f32| {
+        let path: Vec<_> = over(f.off, f.off + share * (f.on - f.off)).collect();
+        path.windows(2).map(|w| turn_between(&w[0], &w[1], own)).sum::<f32>().to_degrees()
+    };
     let part = |share: f32| f.off + share * (f.on - f.off);
     vec![
         ("wind_up_knee", most(&mut over(f.off - WIND_UP, f.off).map(knees))),
         ("arms_back", most(&mut over(f.off - WIND_UP, f.off).map(|j| -arms(&j)))),
         ("arms_up", most(&mut over(f.off - 0.1, f.off + 0.1).map(|j| arms(&j)))),
         ("take_off_lean", lean(&start)),
+        ("take_off_tip", trunk(&start).angle_between(Vec3::Y).to_degrees()),
+        ("feet_apart", { let j = at(f.off + 0.07); 100.0 * j[ANKLE[0]].distance(j[ANKLE[1]]) }),
         ("air_time", f.on - f.off),
         ("hips_rise", 100.0 * (most(&mut over(f.off, f.on).map(|j| hips(&j).y)) - hips(&start).y)),
         ("early_fold", folded(&at(f.off + 0.1))),
@@ -287,6 +315,10 @@ pub fn traits(track: &Track, f: Flight) -> Vec<(&'static str, f32)> {
         ("turned_quarter", turned(0.25) * whole.signum()),
         ("turned_half", turned(0.5) * whole.signum()),
         ("turned_three_quarters", turned(0.75) * whole.signum()),
+        ("flipped_quarter", flipped(0.25)),
+        ("flipped_half", flipped(0.5)),
+        ("flipped_three_quarters", flipped(0.75)),
+        ("stays_folded", fold(at(part(2.0 / 3.0)))),
         ("late_unfold", folded(&at(f.on - 0.15)) - folded(&at(f.on))),
         ("touchdown_lean", lean(&at(f.on))),
         ("landing_knee", most(&mut over(f.on, f.on + SETTLE).map(knees))),
@@ -544,6 +576,37 @@ mod tests {
             ("arms_after", found(f.on + 0.1, f.on + 0.4, &|p| arms(p, Quat::from_rotation_x(-0.9 * quarter), Quat::from_rotation_x(-0.9 * quarter)))),
         ] {
             assert!(got.contains(&key), "{key}: {got:?}");
+        }
+    }
+
+    /// The same for what was wrong with the side flip: it left the floor standing upright on both feet, and
+    /// stretched out like a star halfway round.
+    #[test]
+    fn each_fault_of_the_side_flip_has_its_number() {
+        let req = &scenes(&["side-flip".into()]).unwrap()[0].0;
+        let all = people("side-flip");
+        for take in &all {
+            let f = take.flight;
+            let found = |from: f32, to: f32, spoil: &dyn Fn(&mut BonePose)| {
+                let mut track = take.track.clone();
+                for (_, frame) in track.frames.iter_mut().enumerate().filter(|(i, _)| (from..=to).contains(&(*i as f32 / FPS))) {
+                    spoil(&mut frame.pose);
+                }
+                let off = compare(req, &track, &all, &Gaps::default()).unwrap();
+                off.iter().filter(|l| l.worse()).map(|l| l.key).collect::<Vec<_>>()
+            };
+            assert!(found(0.0, 0.0, &|_| {}).is_empty());
+            let third = (f.on - f.off) / 3.0;
+            for (key, got) in [
+                ("take_off_tip", found(f.off - 0.02, f.off + 0.02, &|p| {
+                    let up = Quat::from_rotation_arc(p.rot[2] * Vec3::Y, Vec3::Y);
+                    (0..=12).for_each(|b| p.rot[b] = up * p.rot[b]);
+                })),
+                ("feet_apart", found(f.off + 0.05, f.off + 0.09, &|p| (17..=20).for_each(|b| p.rot[b] = p.rot[b - 4]))),
+                ("stays_folded", found(f.on - 1.2 * third, f.on - 0.8 * third, &|p| (13..=20).for_each(|b| p.rot[b] = p.rot[0]))),
+            ] {
+                assert!(got.contains(&key), "{} {key}: {got:?}", take.name);
+            }
         }
     }
 

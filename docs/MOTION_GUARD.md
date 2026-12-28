@@ -65,6 +65,7 @@ scenes also have real people on file, in `motion_guard/person/SCENE/`, as poses 
 |---|---|
 | `back-flip` | one from a video, three motion-capture takes of two people |
 | `front-flip` | one from a video |
+| `side-flip` | two from videos, one tucked tight and one loose, off a box onto the floor |
 | `corkscrew` | the run-up and take-off of a double cork, from a video |
 
 - **What is compared:** the line "Like a person" in the requirement. For example `arms_up 30`: the arms may be raised at

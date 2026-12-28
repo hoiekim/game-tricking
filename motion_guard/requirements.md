@@ -189,8 +189,9 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 
 ### side-flip: Side flip
 - **Wanted:** Out of a run, sideways over in a tuck, and down on the feet.
-- **Look for:** The same as for the front flip.
+- **Look for:** The same as for the front flip. Standing upright at take-off, both feet leaving together, arms and legs flying out like a star before the floor is in sight.
 - **Limits:** `recognised = 1`, `fell = 0`, `flip >= 210`, `braced_going_up = 0`, `peak 1.6..2.6`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
+- **Like a person:** `wind_up_knee 20`, `take_off_tip 20`, `feet_apart 30`, `hips_rise 20`, `tuck_hips 40`, `tuck_knees 25`, `elbows_out 25`, `flipped_quarter 30`, `flipped_half 35`, `flipped_three_quarters 40`, `stays_folded 25`, `landing_knee 25`, `pose_wind_up 20`, `pose_air 20`, `pose_landing 27`
 - **Asked:** Included because the game has it.
 
 ### butterfly-twist: Butterfly twist

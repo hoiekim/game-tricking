@@ -25,7 +25,7 @@ clip.mp4 --pose.py--> joints.npz --bake.py--> motion_guard/person/SCENE/NAME.tra
   else plainly made, such as television footage in a code repository.
 - **More people are better.** One person's habit isn't how the trick is done. The CMU recordings
   (<http://mocap.cs.cmu.edu>, free for all uses, BVH copies in `una-dinosauria/cmu-mocap` on GitHub) have back
-  flips (87_03, 87_04, 88_01), a side flip (90_08) and cartwheels (49_06 to 49_08, 90_02 to 90_04).
+  flips (87_03, 87_04, 88_01), a side flip (90_08, a low one with the legs split, more like an aerial) and cartwheels (49_06 to 49_08, 90_02 to 90_04).
 
 The clips used so far are in the `.csv` files, on their `source` line.
 
@@ -82,6 +82,9 @@ Read what it prints:
 | clock | 0.9 to 1.1 for a clip at normal speed | slowed-down film, or a wrong frame rate in the file. The CMU copies say 120 and are about 60 per second, so 2.1 is right for them |
 | views disagree | about 2 cm on average | the model was guessing: look at `joints.jpg` again |
 
+**The other side:** a side flip or a cartwheel goes over one shoulder, and people have a favourite. When theirs isn't the
+one in the guard's scene, `--mirror` swaps left and right. Text in the clip then reads the wrong way round in `film.py` too.
+
 The clock comes from free fall: whatever the size of the person or the speed of the film, the take is played
 so that the body falls at 9.81 m/s² in the character's size.
 
@@ -96,6 +99,9 @@ In `motion_guard/requirements.md`, under the scene:
 Each number may be that far outside what the people on file do. The numbers are in `TRAITS` in
 `examples/motion_guard/person.rs`. Leave out what the clip can't tell: the landing and the height of a trick that
 came off a box, or the turn of a double when the game does a single.
+
+A side flip needs numbers of its own: the ones that say `turned` are about the axis from left to right, and a side flip turns
+about the one from back to front. `flipped_` finds the axis by itself.
 
 Don't widen a margin to make a scene pass. With three or more people on file, the margins should let each of
 them pass beside the others (`a_real_back_flip_is_like_the_other_real_ones` checks the back flip), or they
@@ -187,6 +193,14 @@ of the back flip showed four faults that no number named. Each has one now:
 | The trunk stands up all at once before touchdown. It is the hips that open: the trunk itself turns only a third faster than a person's. | `late_unfold` | 63° | -14° to 27° |
 | After landing, both arms swing back and up behind the body. | `arms_after` | 81° | 0° to 26° |
 
+On the same day the side flip showed three more. The third is what the open tuck of a loose flip looks like at its worst:
+
+| Seen in the pictures | Number | Game | Two real takes |
+|---|---|---|---|
+| At take-off the body stands upright. People tip over the planted foot before they leave the floor. | `take_off_tip` | 25° | 63° to 92° |
+| Both feet leave together. People go off one foot, with the other leg swinging up behind. | `feet_apart` | 51 cm | 93 to 122 cm |
+| Halfway round, arms and legs fly out like a star and stay there until the floor. | `stays_folded` | 33° | 65° to 106° |
+
 To add one: measure the game and every take on file first, choose what tells them apart clearly, and add it to `TRAITS` and `traits()`.
 The margin must let each real take pass beside the others and must not flag nudged starts of the game. Then put the fault into a real take
 in the test `each_fault_seen_in_the_pictures_has_its_number`, and only then run `note-gaps`.
@@ -216,6 +230,7 @@ pictures that no number names (step 6). Say how many people are on file, and wha
 - **Between views:** three views of the same frame put the joints 1.6 cm (back flip), 1.8 cm (front flip) and
   2.1 cm (cork) apart on average, 4 to 7 cm in the worst frame, which is the one in which the body is folded and
   blurred. That is noise, not error: all three could be wrong together.
+  The two side flips came out at 1.5 and 1.6 cm.
 - **Against free fall:** the middle of the body stays within 1.5 to 4.4 cm of a parabola.
 - **Against motion capture:** no take has a true answer to check with. The filmed back flip agrees with three
   recorded ones of two other people: 0.68 s in the air against 0.65 to 0.67 s, and the same turning.
