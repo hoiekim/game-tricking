@@ -377,6 +377,8 @@ pub(crate) struct GroundHand {
     pub weight: f32,
     pub planted: bool,
     pub lifting: bool,
+    /// Out of a run: the place on the floor that the arm reaches for, all the way down.
+    pub spot: [f32; 3],
 }
 
 /// High-level movement mode currently governing the character.
