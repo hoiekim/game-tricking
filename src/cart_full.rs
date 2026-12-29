@@ -81,6 +81,9 @@ const TWISTED_BY: f32 = 0.2;
 const TAKEOFF_LEAN: f32 = 342.7;
 /// The hands leave the floor when the trunk has turned over this far (deg)...
 const HANDS_LEAVE: f32 = 242.0;
+/// ...or from here on when the last palm has come up this far (deg, m)...
+const LAST_PALM: f32 = 215.0;
+const PALM_LIFTS: f32 = 0.06;
 /// ...with a push that sends the shoulders up at no more than this (m/s).
 const HAND_PUSH: f32 = 0.3;
 /// The body stays wrapped until this long before the feet come down, the middle of it this high (s, m), and then takes
@@ -827,7 +830,9 @@ impl ParkourWorld {
             CartFullStage::None => {}
             CartFullStage::OnHands => {
                 let off = palms.iter().all(|c| *c > 0.10);
-                if (turned > HANDS_LEAVE && turned < 330.0) || (off && turned > 195.0 && turned < 330.0) {
+                // The last palm on its way up has to push now: from the air it can't any more.
+                let last = turned > LAST_PALM && palms.iter().all(|c| *c > PALM_LIFTS);
+                if (turned > HANDS_LEAVE || last || off && turned > 195.0) && turned < 330.0 {
                     self.cartwheel.full = CartFullStage::Down;
                     self.cartwheel.clear_entry();
                     self.cartwheel.hand_push_cooldown = 0.60;
@@ -973,6 +978,8 @@ impl ParkourWorld {
 
     /// The floor pushes back at both feet while the trunk comes up over them and the legs open.
     fn push_off_both_feet(&mut self, dt: f32, t: f32, turned: f32, way: V, wheel: V, telem: &PhysicsTelemetry) {
+        // Leaning back past upright already is a little more than all the way round, and not the start of a turn.
+        let turned = if turned < 90.0 { turned + 360.0 } else { turned };
         let left = (PUSH_TIME - t).max(dt);
         let share = (dt / left).clamp(0.0, 1.0);
         let up = JUMP * self.push_effort();

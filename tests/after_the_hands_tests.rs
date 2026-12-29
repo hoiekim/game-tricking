@@ -234,3 +234,20 @@ fn a_cart_front_folds_like_a_person() {
     assert!(tuck.fold < 74.0, "{tuck:?}");
     assert!(bent.fold < tuck.fold - 8.0, "{bent:?}");
 }
+
+/// Whichever hand went down first and whichever way the head turns.
+#[test]
+fn a_cart_full_lands_to_both_sides_at_any_frame_rate() {
+    for side in [-1.0, 1.0] {
+        for head in [-1.0, 1.0] {
+            for experience in [0.0, 55.0, 100.0] {
+                for rate in [24.0, 30.0, 45.0, 60.0, 75.0, 120.0, 144.0f32] {
+                    let f = fly(|t| keys(t, side, Held { head, tuck: true, ..NOTHING }), rate, experience);
+                    let what = format!("side {side}, head {head}, {rate} fps, experience {experience}");
+                    assert!(!f.fell, "{what}: falls");
+                    assert_eq!(names(&f), [RecognizedTrick::CartFull], "{what}");
+                }
+            }
+        }
+    }
+}
