@@ -1078,7 +1078,7 @@ fn cartwheel_and_cartfull_motions_have_no_limb_teleports_or_wrist_flips() {
                 if t < 0.57 { run() }
                 else if t < 0.877 { LimbInput { torso_pitch: 1.0, arm_raise: -1.0, ..Default::default() } }
                 else if t < 1.097 { LimbInput { kick_right: true, push_off: true, ..Default::default() } }
-                else if t < 1.72 { LimbInput { head_turn: -1.0, arm_tuck: true, ..Default::default() } }
+                else if t < 1.95 { LimbInput { head_turn: -1.0, arm_tuck: true, ..Default::default() } }
                 else { LimbInput::default() }
             }),
         ),

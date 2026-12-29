@@ -21,10 +21,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: The pallet trip and the wall, with the whole report
+      - name: The pallet trip and every other scene
         run: |
           cargo build --release --example motion_guard
-          target/release/examples/motion_guard check trip-pallets-jog wall-hit-jog --out /tmp/g || true
+          target/release/examples/motion_guard check --out /tmp/g || true
           cat /tmp/g/report.md
 
       - name: Run automated physics & player-behavior simulation tests
