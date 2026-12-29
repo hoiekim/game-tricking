@@ -993,7 +993,6 @@ impl ParkourWorld {
     }
 
     fn hit_the_ground(&mut self) {
-        { let t = self.compute_telemetry(); eprintln!("LIMP from {:?} after {:.2} up {:.2} pelvis {:.2} soles {:.2} {:.2} body {} trunk {} toppling {} knees {} v {:?} hit {:?} since {:.2} stunned {:.2}", self.fall.phase, self.fall.time, t.torso_up_dot, t.pelvis_pos[1], t.left_foot_pos[1], t.right_foot_pos[1], self.floor_contact_except_shins(), self.trunk_on_floor(), self.fall.toppling, self.is_kneeling(), self.compute_com_state().1.as_slice(), self.collisions.hit, self.collisions.since_hit, self.collisions.stunned); }
         self.step_landed_speed = self.step_landed_speed.max(self.fall.impact_speed);
         self.begin_fall_phase(FallPhase::Limp);
         self.set_limp_contacts(true);
