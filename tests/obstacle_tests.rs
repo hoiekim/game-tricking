@@ -302,7 +302,8 @@ fn whoever_goes_down_after_a_trip_reaches_ahead() {
             let mut w = nudged(&case, nudge as f32);
             let mut farthest = [f32::MIN; 2];
             for _ in 0..(case.seconds() / DT) as usize {
-                match w.step(DT, case.input()).fall_phase {
+                let q = w.step(DT, case.input()); if nudge == -5 { eprintln!("P {:?} up {:.2} hips {:.2} v {:.2} vy {:.2} L {:.2} R {:.2}", q.fall_phase, q.torso_up_dot, q.pelvis_pos[1], q.pelvis_vel[0], q.pelvis_vel[1], q.left_foot_pos[1], q.right_foot_pos[1]); }
+                match q.fall_phase {
                     FallPhase::Limp => {
                         let up = w.compute_telemetry().torso_up_dot;
                         assert!(up < 0.5, "{name}, nudged by {nudge}: the arms let go while the trunk is still up: {up:.2}");
