@@ -436,26 +436,29 @@ fn test_full_player_session_sequence() {
     //   0.00..0.57s: [W]             (sprint forward)
     //   0.57..0.88s: [I + O]         (bend forward & reach hands down -> hand-plant slow-mo!)
     //   0.88..1.10s: [2 + Space]     (kick & push off hands -> launch!)
-    //   1.10..1.52s: [Q + Shift]     (turn head left + tuck tight -> full 360+ twist!)
-    //   1.52..3.30s: Release all keys (open up, spot ground, land!)
+    //   1.10..1.72s: [Q + Shift]     (turn head left + tuck tight -> full 360+ twist!)
+    //   1.72..5.50s: Release all keys (open up, spot ground, land!)
     world.reset();
     let mut saw_hand_plant = false;
     let mut min_time_scale = 1.0_f32;
-    for f in 0..198 {
-        let t = f as f32 * dt;
+    let mut t = 0.0_f32;
+    while t < 5.5 {
         let inp = if t < 0.57 {
             keys_to_input(&["W"])
         } else if t < 0.877 {
             keys_to_input(&["I", "O"])
         } else if t < 1.097 {
             keys_to_input(&["2", "Space"])
-        } else if t < 1.517 {
+        } else if t < 1.72 {
             keys_to_input(&["Q", "Shift"])
         } else {
             LimbInput::default()
         };
-        let telem = world.step(dt, inp);
-        detector.update(dt, dt, &telem, &inp);
+        // With slow motion as in the game, and time to stand after the landing.
+        let slow = dt * detector.time_scale;
+        let telem = world.step(slow, inp);
+        detector.update(dt, slow, &telem, &inp);
+        t += slow;
         assert_anatomical_rom(&world.measure_joint_angles(), &world.joint_limits, "session_cartfull");
         if detector.phase == TrickPhase::HandPlantEntry {
             saw_hand_plant = true;

@@ -1237,6 +1237,12 @@ impl ParkourWorld {
                     for b in [0, 2] {
                         cost += 0.06 * (turn * pose.rot[b]).angle_between(now.rot[b]).powi(2);
                     }
+                    // Lying on the chest, legs split or folded under it, people push up from there. The
+                    // recordings from the side would first throw the whole body over onto its back.
+                    let faces_down = |chest: Quat| (chest * Vec3::NEG_Z).y < -0.4;
+                    if faces_down(now.rot[2]) && !faces_down(pose.rot[2]) {
+                        cost += 1.0;
+                    }
                     cost += 0.004 * frame as f32 / clip.fps;
                     if best.as_ref().is_some_and(|b| b.0 <= cost) {
                         continue;

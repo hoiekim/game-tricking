@@ -205,3 +205,88 @@ fn a_flip_saved_after_bracing_counts_and_a_fallen_one_does_not() {
         assert_eq!(play(FallPhase::None, true, 1.0, 0.2, 0.3), counted, "after {end:?}");
     }
 }
+
+/// Out of a deep split, face down, the body used to flip over onto its back to get up from there.
+#[test]
+fn whoever_lies_face_down_pushes_up_from_the_front() {
+    let mut d = Dice(4242);
+    let (mut lying, mut rolled) = (0, vec![]);
+    for i in 0..90 {
+        let mut r = || d.roll() * 2.0 - 1.0;
+        let keys = LimbInput {
+            torso_pitch: r(),
+            kick_left: r() > 0.0,
+            kick_right: r() > 0.0,
+            ..Default::default()
+        };
+        let mut w = standing();
+        w.launch_body(
+            vector![0.0, 1.7 + 0.5 * r(), 0.0],
+            Rotation::from_euler_angles(1.4 * r(), 0.5 * r(), r()),
+            vector![1.5 * r(), 2.0 * r(), 3.0 * r()],
+            vector![7.0 * r(), 3.0 * r(), 3.0 * r()],
+        );
+        let falls = (0..400).any(|f| w.step(DT, if f < 60 { keys } else { LimbInput::default() }).can_get_up);
+        let chest = w.rendered_bones().rot[2];
+        if !falls || (chest * bevy::math::Vec3::NEG_Z).y > -0.45 {
+            continue;
+        }
+        lying += 1;
+        w.step(DT, LimbInput { get_up: true, ..Default::default() });
+        let how = w.get_up.map(|g| g.describe()).unwrap_or_default();
+        if !how.starts_with("front") {
+            rolled.push((i, how));
+        }
+    }
+    println!("[face down] {lying} falls, {} got up another way", rolled.len());
+    assert!(lying > 15 && rolled.is_empty(), "of {lying} falls: {rolled:?}");
+}
+
+/// Bent over at a run, the body used to face forward until the second hand was down. There is no time
+/// for that: the second hand never got down, and most pushes off the hands ended in a fall.
+#[test]
+fn a_run_turns_into_the_cartwheel_on_the_way_down() {
+    let mut fell = vec![];
+    for i in 0..24 {
+        let (run, push) = (0.5 + 0.05 * (i % 6) as f32, 0.30 + 0.06 * (i / 6) as f32);
+        let mut w = standing();
+        let mut hands = [0.0f32; 2];
+        let mut turned = [0.0f32; 2];
+        let mut fall = false;
+        for f in 0..200 {
+            let t = f as f32 * DT;
+            let keys = if t < run {
+                LimbInput { move_dir: [0.0, 1.0], ..Default::default() }
+            } else if t < run + push {
+                LimbInput { torso_pitch: 1.0, arm_raise: -1.0, ..Default::default() }
+            } else if t < run + push + 0.2 {
+                LimbInput { kick_right: true, push_off: true, ..Default::default() }
+            } else {
+                LimbInput::default()
+            };
+            let now = w.step(DT, keys);
+            fall |= now.fall_phase == FallPhase::Limp;
+            let bones = w.rendered_bones();
+            let joints = bones.joints();
+            let on_floor = [8, 12].map(|b| joints[b].y < 0.065);
+            let right = bones.rot[2] * bevy::math::Vec3::X;
+            let away = right.z.abs().atan2(right.x.abs()).to_degrees();
+            if t > run && hands == [0.0; 2] && !on_floor[0] && !on_floor[1] && now.torso_up_dot > 0.3 {
+                turned[0] = turned[0].max(away);
+            }
+            if now.torso_up_dot < -0.8 {
+                turned[1] = turned[1].max(away);
+            }
+            if t < run + push + 0.4 {
+                (0..2).for_each(|h| hands[h] += on_floor[h] as i32 as f32 * DT);
+            }
+        }
+        println!("[bent run] {i}: hands {hands:.2?} s, chest turned {turned:.0?} degrees, fell {fall}");
+        assert!(hands.iter().all(|h| *h >= 0.05), "{i}: a hand never stood on the floor: {hands:.2?} s");
+        assert!(turned[0] < 65.0 && turned[1] > 60.0, "{i}: not turned on the way down: {turned:.0?}");
+        if fall {
+            fell.push(i);
+        }
+    }
+    assert!(fell.len() <= 1, "pushing off the hands ends in a fall: {fell:?}");
+}
