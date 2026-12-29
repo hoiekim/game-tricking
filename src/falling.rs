@@ -543,7 +543,7 @@ impl ParkourWorld {
             FallPhase::None => {
                 let launched = self.push.launched;
                 let feet = telem.feet_grounded && !launched;
-                let supported = feet || telem.hands_grounded;
+                let supported = feet || telem.hands_grounded || telem.between_steps;
                 let landed_after = if supported { self.fall.air_time } else { 0.0 };
                 if supported || self.takeoff_drive.remaining > 0.0 {
                     self.fall.air_time = 0.0;
@@ -698,11 +698,12 @@ impl ParkourWorld {
                         // Nobody who is thrown back stays up.
                         Some(true) if self.collisions.thrown => {}
                         Some(true) => {
-                            let runs_on = self.recovery.runs_on;
+                            let (runs_on, walks_off) = (self.recovery.runs_on, self.recovery.walks_off);
                             self.end_fall();
                             self.fall.runs_on = runs_on;
                             self.fall.just_saved = !runs_on;
-                            self.fall.landing_watch = LANDING_WATCH;
+                            // (One fight straight after the other would go on for seconds.)
+                            self.fall.landing_watch = if walks_off { 0.0 } else { LANDING_WATCH };
                             return input;
                         }
                         Some(false) => self.leave_the_feet(Landing::Lost),
@@ -904,6 +905,14 @@ impl ParkourWorld {
             self.steady_run_time = 0.0;
             self.turn_rate = 0.0;
         }
+        if phase.is_down() {
+            // Whatever waited for the feet or the floor waits no more, also when a shaky landing ends in a fall.
+            self.cartwheel = Default::default();
+            self.wall_kick = Default::default();
+            self.flip = Default::default();
+            self.side_flip = Default::default();
+            self.momentum = Default::default();
+        }
         self.fall.phase = phase;
         self.fall.time = 0.0;
         self.fall.get_up_ready = false;
@@ -976,7 +985,9 @@ impl ParkourWorld {
         self.begin_fall_phase(FallPhase::Limp);
         self.set_limp_contacts(true);
         // The floor has no bounce of its own, and contacts use the average of both.
-        self.set_body_surface(0.80, 0.75);
+        // Flesh gives back less of a hard hit, or the whole body jumps up like a ball.
+        let hard = if self.by_a_hit() { 0.0 } else { ((self.fall.impact_speed - 4.0) / 2.0).clamp(0.0, 1.0) };
+        self.set_body_surface(0.80 - 0.45 * hard, 0.75);
         if self.collisions.thrown {
             // Feet that end up under the body slide out from there, and the hips settle on the floor.
             let slide = self.throw().map_or(FEET_SLIDE, |t| t.feet_slide);
@@ -1000,6 +1011,8 @@ impl ParkourWorld {
     pub(crate) fn end_fall(&mut self) {
         self.collisions.thrown = false;
         self.set_body_surface(0.0, 1.1);
+        // Nor does a jump that waited for the feet still follow, once the body has caught itself.
+        self.cartwheel.drop_the_jump();
         self.fall = FallState::default();
         self.prev_pose = None;
         self.prev_feet_grounded = true;

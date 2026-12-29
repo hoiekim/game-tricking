@@ -2,23 +2,23 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-28
-commit,3098f5d
-note,Approved current baselines; will rework later
-wobble,0.0000,0.0000,0.0001,0.0001,0.0001,0.0000,0.0000,0.0000,0.0000,0.0004,0.0008,0.0007,0.0007,0.0006,0.0004,0.0003,0.0002,0.0002,0.0002,0.0001,0.0002,0.0002
-path_wobble,0.0015
+date,2026-12-29
+commit,b420db8
+note,Dec 28 recording fixes, on the videos recording-bugs-compared.mp4 and changed-guard-scenes.mp4
+wobble,0.0000,0.0000,0.0001,0.0001,0.0001,0.0000,0.0000,0.0000,0.0000,0.0004,0.0009,0.0008,0.0008,0.0007,0.0006,0.0008,0.0007,0.0003,0.0003,0.0003,0.0003,0.0002
+path_wobble,0.0030
 crouch,20.2571,0.0016
-rise,18.2620,0.0198
+rise,18.2620,0.0216
 flight,0.3167,0.0000
-most_tilt,39.2155,0.0117
+most_tilt,33.8635,0.0125
 braced_going_up,0.0000,0.0000
-landing_tilt,24.8376,0.0114
+landing_tilt,22.7395,0.0125
 fell,0.0000,0.0000
-balance_time,0.1167,0.0000
-righted_from,9.2352,0.0108
-falls_at,13.9221,0.0050
-off_free_fall,0.1568,0.0005
-end_tilt,0.6196,0.0025
-limb_gap,6.5261,0.0163
+balance_time,0.1667,0.0000
+righted_from,21.8774,0.0305
+falls_at,13.8689,0.0054
+off_free_fall,0.0964,0.0001
+end_tilt,0.2212,0.0179
+limb_gap,6.0536,0.0133
 into_floor,10.3577,0.0002
-worst_jolt,5.3587,0.0029
+worst_jolt,21.4004,0.0136

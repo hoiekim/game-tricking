@@ -45,6 +45,8 @@ const CLOSEST_LEVEL: f32 = 0.4;
 const CLOSE_UP: f32 = 1.4;
 const HEAD_LOW: f32 = 0.33;
 const FEET_LOW: f32 = 0.45;
+/// Nearer than this (m) the camera looks more and more at the middle of the body than at the head.
+const WHOLE_BODY_FROM: f32 = 2.6;
 
 #[derive(Debug, Clone, Copy)]
 pub struct CameraRoom {
@@ -184,8 +186,19 @@ impl CameraRoom {
         let above_feet = camera.y - (pelvis.y - 0.8).min(head.y);
         let down = (above.atan2(level) - HEAD_LOW).max(above_feet.atan2(level) - FEET_LOW).max(0.2);
         let ahead = (above / down.tan() - level).clamp(0.0, 1.0) * close;
-        (camera, -Vec3::new(offset.x, 0.0, offset.z).normalize_or_zero() * ahead)
+        // From nearby the head alone at the middle would leave the rest of a cartwheel outside.
+        let near = (1.0 - level / WHOLE_BODY_FROM).clamp(0.0, 1.0);
+        let body = Vec3::new(pelvis.x - head.x, 0.0, pelvis.z - head.z) * (0.5 * near);
+        (camera, body - Vec3::new(offset.x, 0.0, offset.z).normalize_or_zero() * ahead)
     }
+}
+
+/// How far the camera looks ahead of a body moving at `vel` (m). From nearby the same distance would
+/// turn it away from the character, above all in slow motion, where the speed lasts.
+pub fn look_lead(vel: Vec3, head: Vec3, camera: Vec3) -> Vec3 {
+    let level = Vec3::new(camera.x - head.x, 0.0, camera.z - head.z).length();
+    let share = 0.18 * (level / CAMERA_PRESETS[0].0).min(1.0);
+    Vec3::new(vel.x * share, (vel.y * 0.08).clamp(-0.18, 0.35), vel.z * share)
 }
 
 /// How near the closest solid thing is to `p` (m, negative inside it), for tests and reviews.

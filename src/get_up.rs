@@ -513,7 +513,13 @@ impl ParkourWorld {
     /// releases it smoothly on takeoff without position snaps or forearm flips.
     pub(crate) fn update_ground_hands(&mut self, dt: f32, input: &LimbInput) {
         const GROUND_PALM_H: f32 = 0.036;
-        const MAX_DROP: f32 = 0.115;
+        /// The body sinks this much at most to bring the shorter arms that are drawn to the floor,
+        /// and a planted hand holds on while its arm is up to this much too short.
+        const MAX_DROP: f32 = 0.14;
+        const HOLDS_ON: f32 = 0.07;
+        /// (Out of a run the arms are led by `carry_over_hands`, which needs less.)
+        const RUNNING: [f32; 2] = [0.115, 0.015];
+        let [max_drop, holds_on] = if self.cartwheel.running { RUNNING } else { [MAX_DROP, HOLDS_ON] };
         let telem = self.compute_telemetry();
         let wants_plant = input.wants_hand_plant();
         let roll_u = self.safety_roll.progress();
@@ -590,7 +596,7 @@ impl ParkourWorld {
         };
         let raw_head_floor = self.sample_surface_y(raw_joints[4].x, raw_joints[4].y + 0.35, raw_joints[4].z, 2.0);
         let raw_head_clear = raw_joints[4].y - raw_head_floor;
-        let head_safe_drop = (raw_head_clear - 0.330).clamp(0.0, MAX_DROP);
+        let head_safe_drop = (raw_head_clear - 0.330).clamp(0.0, max_drop);
         if drop_env > 1e-3 {
             for (k, (root, mid, end)) in [(6usize, 7usize, 8usize), (10, 11, 12)].into_iter().enumerate() {
                 let s = raw_joints[root];
@@ -626,7 +632,7 @@ impl ParkourWorld {
         let drop_alpha = 1.0 - (-22.0 * dt).exp();
         let drop_cap = if target_drop > prev_drop { 2.45 * dt } else { 1.85 * dt };
         let drop_step = ((target_drop - prev_drop) * drop_alpha).clamp(-drop_cap, drop_cap);
-        self.visual.ground_hand_drop = (prev_drop + drop_step).clamp(0.0, MAX_DROP);
+        self.visual.ground_hand_drop = (prev_drop + drop_step).clamp(0.0, max_drop);
 
         let roll_fwd = Vec3::new(-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos());
 
@@ -857,12 +863,14 @@ impl ParkourWorld {
                     } else if !in_plant {
                         true
                     } else {
+                        // The palm that carries the body is still down: the one that is seen stays, too.
+                        let carries = self.cartwheel.hand_anchor[k].is_some() && phys_clear < 0.12;
                         let phys_lifted =
                             phys_clear > 0.175 && self.cartwheel.hand_anchor[k].is_none();
                         pushing_off
                             || snap_rising
                             || phys_lifted
-                            || dist > reach + 0.015
+                            || dist > reach + if carries { holds_on } else { RUNNING[1] }
                             || (self.cartwheel.inverted
                                 && telem.torso_up_dot > 0.10
                                 && vis_clear > 0.13)

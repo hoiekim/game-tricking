@@ -121,6 +121,32 @@ impl DemoSequence {
     }
 }
 
+/// The cartwheel of the Cart-Full with the same push, and then `keys` alone, held until the body opens.
+fn after_the_hands(t: f32, keys: LimbInput) -> LimbInput {
+    let input = DemoSequence::CartFull.sample_input(t);
+    match t {
+        t if t < 0.720 => input,
+        t if t < 1.010 => LimbInput { head_turn: 0.0, ..input },
+        t if t < 1.900 => keys,
+        _ => LimbInput::default(),
+    }
+}
+
+/// Tuck after the push: a cart-front.
+pub fn cart_front(t: f32) -> LimbInput {
+    after_the_hands(t, LimbInput { arm_tuck: true, ..Default::default() })
+}
+
+/// Bend and tuck after the push: the same in a tighter ball.
+pub fn cart_front_bent(t: f32) -> LimbInput {
+    after_the_hands(t, LimbInput { arm_tuck: true, torso_pitch: 1.0, ..Default::default() })
+}
+
+/// Nothing after the push: a jump.
+pub fn cartwheel_and_jump(t: f32) -> LimbInput {
+    after_the_hands(t, LimbInput::default())
+}
+
 /// Input over time (s) of one scripted push-off.
 pub type PushScript = fn(f32) -> LimbInput;
 

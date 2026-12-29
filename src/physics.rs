@@ -254,6 +254,8 @@ pub struct PhysicsTelemetry {
     pub can_get_up: bool,
     /// True during the brief snap-down and two-foot punch connecting a cartwheel into a Cart-Full takeoff
     pub in_cartwheel_rebound: bool,
+    /// True while both feet are off the floor between two steps of a run
+    pub between_steps: bool,
 }
 
 /// Smooth physical push-off drive applied across a realistic ground/hand-contact window (~0.10s)
@@ -566,6 +568,10 @@ pub struct ParkourWorld {
     pub steady_run_time: f32,
     /// How long a run has been off the ground without a jump (a bounce in a hard cut) (s).
     pub run_bounce_time: f32,
+    /// Running: should both feet leave the floor now, it is the flight between two steps.
+    pub between_steps: bool,
+    /// The run holds the body in such a flight as it does on the ground.
+    pub run_holds: bool,
     /// How strongly the subconscious holds each body part to its pose targets over physics
     /// (`crate::posture`). Updated every `step`.
     pub posture_authority: crate::posture::PostureAuthority,
@@ -764,6 +770,8 @@ impl ParkourWorld {
             locomotion_tuning: LocomotionTuning::default(),
             steady_run_time: 0.0,
             run_bounce_time: 0.0,
+            between_steps: false,
+            run_holds: false,
             run_edits: crate::motion_edits::RunEdits::shipped().clone(),
             move_clock: Default::default(),
             cartwheeling: false,
@@ -1371,6 +1379,7 @@ impl ParkourWorld {
             if self.fall.phase == crate::falling::FallPhase::None {
                 self.apply_limb_controls(actual_dt, input, &pre);
             } else {
+                (self.between_steps, self.run_holds) = (false, false);
                 self.update_fall_clock(actual_dt);
                 self.apply_fall_controls(actual_dt, &held);
             }
@@ -1406,7 +1415,7 @@ impl ParkourWorld {
                 && self.push.phase != PushPhase::Extend
                 && (self.push.launched
                     || matches!(self.cartwheel.full, CartFullStage::Twist(_))
-                    || (!pre.feet_grounded && !pre.hands_grounded));
+                    || (!pre.feet_grounded && !pre.hands_grounded && !self.run_holds));
             // (Coming down from the hands onto the feet, nothing twists the body yet.)
             let turns_head = if self.cartwheel.full == CartFullStage::Down { 0.0 } else { input.head_turn };
             self.hold_flight_momentum(airborne, actual_dt, turns_head);
@@ -1482,10 +1491,7 @@ impl ParkourWorld {
         let move_mag = (input.move_dir[0].powi(2) + input.move_dir[1].powi(2))
             .sqrt()
             .min(1.0);
-        let bouncing = !telem.feet_grounded
-            && move_mag > 0.08
-            && self.run_blend > 0.3
-            && self.gait_speed > SPRINT_TURN_FROM
+        let runs = self.run_blend > 0.05
             && self.speed_vault_timer <= 0.0
             && !self.safety_roll.is_active()
             && self.landing_crouch < 0.05
@@ -1495,12 +1501,22 @@ impl ParkourWorld {
             && self.takeoff_drive.remaining <= 0.0
             && !self.push.launched
             && self.push.phase == PushPhase::Idle
-            && self.run_bounce_time < RUN_BOUNCE_MAX;
+            && (telem.feet_grounded || self.run_bounce_time < RUN_BOUNCE_MAX);
+        let bouncing = !telem.feet_grounded && runs;
+        // A run's own short flight needs nothing. In a turn or a stop the simulated feet can both be
+        // up for longer, although the runner is still stepping: then the run holds the body as it
+        // does on the ground.
+        self.between_steps = runs && !input.wants_hand_plant() && !input.arm_tuck;
+        self.run_holds =
+            self.between_steps && bouncing && self.run_bounce_time > RUN_FLIGHT;
         self.run_bounce_time = if telem.feet_grounded {
             0.0
         } else {
             self.run_bounce_time + dt
         };
+        let mut held = *telem;
+        held.feet_grounded |= self.run_holds;
+        let telem = &held;
         let wants_run = (telem.feet_grounded || bouncing) && move_mag > 0.08;
 
         self.update_heading_and_turn(dt, &input, telem, move_mag, wants_hand_plant);
@@ -3717,6 +3733,7 @@ impl ParkourWorld {
             flip_rate,
             angular_speed,
             feet_grounded,
+            between_steps: self.between_steps && !feet_grounded,
             hands_grounded,
             left_hand_pos: [l_hand.x, l_hand.y, l_hand.z],
             right_hand_pos: [r_hand.x, r_hand.y, r_hand.z],
@@ -3811,6 +3828,8 @@ impl ParkourWorld {
 pub const SPRINT_TURN_LEAD: f32 = 0.30;
 /// Longest bounce off the ground (s) that a run carries through as part of its stride.
 pub const RUN_BOUNCE_MAX: f32 = 0.3;
+/// The flight between two steps of a straight run is shorter than this (s).
+pub const RUN_FLIGHT: f32 = 0.13;
 /// Running speed (m/s) above which turns become curves bent at the turn's sideways
 /// acceleration (fully so 2 m/s faster), instead of slowing down to turn the facing.
 pub const SPRINT_TURN_FROM: f32 = 3.0;

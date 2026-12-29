@@ -103,7 +103,12 @@ trunk build --release
 A flip starts from a body part that is still moving when the feet push: press the bend, arch, roll, turn or kick **together with** `[Space]` (up to about 0.15 s before it), then tuck. If the bend is already finished and only held, the push gives a small hop with no rotation. Two feet, a run-up and an upright body jump highest; one foot or a folded body jump low, and a lean sends the jump that way.
 
 - **Corkscrew**: Run `[W]` -> Swing Kick `[2]` + Arch `[K]` / Arms Up `[U]` + `[Space]` -> Wrap `[Shift + Q]` -> release `[Shift]` to land.
-- **Cart-Full**: Run `[W]` -> Plant `[O + J/L]` (triggers Hand-Plant Slow-Mo) -> Push `[Space]` -> Wrap `[Shift + Q]` -> release `[Shift]` to land.
+- **Out of a Cartwheel**: Run `[W]` -> Plant `[O + J/L]` (triggers Hand-Plant Slow-Mo) -> Push `[Space]`, and then hold the keys for what you want until just before the landing:
+  - **Cart-Full**: Head `[Q/E]` + Tuck `[Shift]`, a back flip with a full twist.
+  - **Cart-Front**: Tuck `[Shift]` alone. The body goes on turning the way it came off the hands, half way round, and flips forward.
+  - **Faster Cart-Front**: Bend `[I]` + Tuck `[Shift]`. The same throw in a tighter ball.
+  - Head `[Q/E]` alone turns the jump around upright, without a flip. No keys: just a jump.
+  - The keys have to be down before the feet leave the floor. Without a throw from the floor, nothing flips in the air.
 - **Backflip / Frontflip / Sideflip**: Arch `[K]` / Bend `[I]` / Roll `[J/L]` pressed together with `[Space]` -> Tuck `[Shift]` in the air (without it the flip doesn't come all the way round) -> release to land.
 - **Butterfly Twist (B-Twist)**: Run `[W]` -> Dip `[I]` + Head `[Q/E]` + `[Space]` -> Wrap `[Shift + Q/E]`.
 - **Wall-Kick Flip**: Jump toward any brick wall -> Tap `[Space + K/Q]` on wall contact -> Tuck `[Shift]`.
@@ -117,7 +122,7 @@ A landing is stable, shaky or lost, depending on where the feet are and how the 
 
 ## Automated CI Suite
 
-All tests (135 integration tests across 20 suites—130 active, 5 `#[ignore]`—plus 38 unit tests in `src/` and `examples/motion_guard`) run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml), alongside motion-regression video checks in [`.github/workflows/motion-guard.yml`](.github/workflows/motion-guard.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
+All tests (181 integration tests across 24 suites—176 active, 5 `#[ignore]`—plus 68 unit tests in `src/` and `examples/motion_guard`) run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml), alongside motion-regression video checks in [`.github/workflows/motion-guard.yml`](.github/workflows/motion-guard.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
 
 | Test Suite | Tests | Scope |
 | :--- | :---: | :--- |

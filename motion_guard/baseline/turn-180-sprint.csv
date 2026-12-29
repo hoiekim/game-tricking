@@ -1,17 +1,19 @@
 # Written by `cargo motion-guard approve` or `record`. Number, value, and how far it moves
 # when the start of the scene is nudged by a few mm/s.
-status,recorded
-date,2026-12-24
-commit,ccec382
-wobble,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0012,0.0022,0.0063,0.0146,0.0056,0.0064,0.0070,0.0062,0.0068,0.0082,0.0097,0.0087,0.0054,0.0060,0.0045,0.0139,0.0110,0.0075,0.0094,0.0060,0.0056,0.0080
-path_wobble,0.0845
-turn_time,2.2500,0.0000
-path_time,2.5500,0.0000
+status,approved
+by,Hoie
+date,2026-12-29
+commit,b420db8
+note,Dec 28 recording fixes, on the videos recording-bugs-compared.mp4 and changed-guard-scenes.mp4
+wobble,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0012,0.0022,0.0063,0.0146,0.0056,0.0064,0.0070,0.0062,0.0068,0.0082,0.0097,0.0087,0.0067,0.0057,0.0053,0.0094,0.0077,0.0062,0.0081,0.0072,0.0051,0.0056
+path_wobble,0.1064
+turn_time,2.2000,0.0167
+path_time,2.5167,0.0167
 lowest_speed,3.6165,0.0527
-fastest_foot,13.3279,0.0540
-trunk_bend,26.6335,0.0304
-foot_slide,74.9659,1.7275
+fastest_foot,13.2809,0.0366
+trunk_bend,26.3745,0.0241
+foot_slide,75.2426,1.7343
 fell,0.0000,0.0000
-limb_gap,-2.0451,0.1040
-into_floor,6.2067,0.0032
-worst_jolt,11.7699,1.2390
+limb_gap,-1.5933,0.1071
+into_floor,6.4713,0.0038
+worst_jolt,11.7699,1.3939

@@ -1,6 +1,6 @@
 # Testing, Visual Verification & CI Reference
 
-**STRIDE** enforces physics accuracy, biomechanical naturalness, and gameplay feel through **135 automated integration tests** across 20 suites (130 active, 5 `#[ignore]`), **38 unit tests** in `src/` and `examples/motion_guard`, and **9 deterministic headless visual-capture modes**.
+**STRIDE** enforces physics accuracy, biomechanical naturalness, and gameplay feel through **181 automated integration tests** across 24 suites (176 active, 5 `#[ignore]`), **68 unit tests** in `src/` and `examples/motion_guard`, and **9 deterministic headless visual-capture modes**.
 
 ---
 
@@ -126,6 +126,12 @@ Plays `ROOM_CASES` in the warehouse with the real physics, steering and camera, 
 7. Moving as soon as the character stands ends the get up early.
 8. Beside a wall or a crate the character still finds room to stand up.
 
+### `tests/fall_ends_trick_tests.rs` (9 tests)
+One for each trick: shoved over at many moments and in four directions, it falls, gets up and then only stands. No push, twist or flip that was still waiting goes on.
+
+### `tests/after_the_hands_tests.rs` (8 tests)
+What the keys make of a cartwheel after the push: push alone only jumps, tuck is a cart-front, bend and tuck a faster one from the same throw, head and tuck a Cart-Full, the head alone an upright turn. Keys pressed after take-off flip nothing, the momentum from the floor stays the same in the air, and the cart-fronts land at any frame rate.
+
 ### `tests/landing_tests.rs` (6 tests)
 1. `falling_never_starts_on_the_way_up`: jumps, flips and pushes thrown off balance, at 0, 55 and 100 experience.
 2. `plain_jumps_never_fall_or_stumble`.
@@ -216,6 +222,6 @@ WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=/path/to/game-tricking \
 
 ## 4. CI & Deployment Workflows (`.github/workflows/`)
 
-- **[`ci.yml`](../.github/workflows/ci.yml)**: Runs on every push and PR to `main` on `ubuntu-latest`, installing X11 build headers and executing `cargo test -- --nocapture` across all active integration tests (130 of 135; 5 `#[ignore]`) and 38 unit tests.
+- **[`ci.yml`](../.github/workflows/ci.yml)**: Runs on every push and PR to `main` on `ubuntu-latest`, installing X11 build headers and executing `cargo test -- --nocapture` across all active integration tests (176 of 181; 5 `#[ignore]`) and 68 unit tests.
 - **[`motion-guard.yml`](../.github/workflows/motion-guard.yml)**: Runs on every push and PR to `main` (and `workflow_dispatch`), comparing every scene in `motion_guard/requirements.md` against `motion_guard/baseline/`, posting the Markdown report to the workflow summary, and uploading rendered comparison videos and contact sheets as the `motion-guard` artifact for 14 days.
 - **[`deploy-web.yml`](../.github/workflows/deploy-web.yml)**: Runs on every push to `main` (and `workflow_dispatch`), compiling the `wasm32-unknown-unknown` release bundle via `trunk build --release --public-url /game-tricking/` and publishing `dist/` directly to GitHub Pages.

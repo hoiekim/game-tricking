@@ -16,7 +16,7 @@ use game_tricking::{
         update_motion_trails, CharacterSkeletonRig, ContactShadow, MotionTrailOrb, TrailAssets,
         VfxParticle,
     },
-    camera_room::{CameraRoom, CAMERA_PRESETS},
+    camera_room::{look_lead, CameraRoom, CAMERA_PRESETS},
     chase_camera::{ChaseCamera, Motion, PAN_PER_NECK},
     demo_scripts::{DemoSequence, INVERSION_CASES, PushScript, RoomCase, PUSH_CASES, ROOM_CASES},
     environment::{animate_dust_motes_system, spawn_warehouse_environment},
@@ -971,8 +971,7 @@ fn camera_follow_system(
 
     // Look directly around the head with subtle velocity lead
     let vel = Vec3::from_array(sim.telemetry.pelvis_vel);
-    let look_ahead = Vec3::new(vel.x * 0.18, (vel.y * 0.08).clamp(-0.18, 0.35), vel.z * 0.18);
-    let mut desired_look = head_pivot + Vec3::new(0.0, -0.08 - rig.impact_dip * 0.35, 0.0) + look_ahead;
+    let mut desired_look = head_pivot + Vec3::new(0.0, -0.08 - rig.impact_dip * 0.35, 0.0);
 
     let snap_demo_clip = if is_review {
         capture.clip_frame < 2
@@ -994,6 +993,7 @@ fn camera_follow_system(
         cam.translation = at;
         desired_look += ahead;
     }
+    desired_look += look_lead(vel, head_pivot, cam.translation);
     if snap_demo_clip {
         rig.current_look = desired_look;
         rig.current_roll = 0.0;

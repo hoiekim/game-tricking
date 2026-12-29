@@ -128,7 +128,8 @@ impl Flip {
     /// The form, for a push that starts from this much of a run `[0, 1]`.
     fn form(self, running: f32) -> Form {
         match self {
-            Flip::Front => FRONT,
+            // Nothing but the legs lifts a front flip from standing, so they push harder.
+            Flip::Front => Form { push: mix(STANDING_FRONT_PUSH, FRONT.push, ease(running / RUNS_BACK)), ..FRONT },
             Flip::Back => {
                 // Moving, there is no time to sink with the trunk down. The legs brake the run and throw the
                 // body back over them, which takes more than from standing.
@@ -146,6 +147,8 @@ impl Flip {
     }
 }
 
+/// With the push of a front flip out of a run, one from standing came down before it was round.
+const STANDING_FRONT_PUSH: f32 = 0.83;
 /// From this much of a run on, a back flip is thrown out of the stride.
 const RUNS_BACK: f32 = 0.5;
 
