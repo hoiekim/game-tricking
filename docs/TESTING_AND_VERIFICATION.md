@@ -1,6 +1,6 @@
 # Testing, Visual Verification & CI Reference
 
-**STRIDE** enforces physics accuracy, biomechanical naturalness, and gameplay feel through **181 automated integration tests** across 24 suites (176 active, 5 `#[ignore]`), **68 unit tests** in `src/` and `examples/motion_guard`, and **9 deterministic headless visual-capture modes**.
+**STRIDE** enforces physics accuracy, biomechanical naturalness, and gameplay feel through **203 automated integration tests** across 26 suites (198 active, 5 `#[ignore]`), **70 unit tests** in `src/` and `examples/motion_guard`, and **9 deterministic headless visual-capture modes**.
 
 ---
 
@@ -129,8 +129,8 @@ Plays `ROOM_CASES` in the warehouse with the real physics, steering and camera, 
 ### `tests/fall_ends_trick_tests.rs` (9 tests)
 One for each trick: shoved over at many moments and in four directions, it falls, gets up and then only stands. No push, twist or flip that was still waiting goes on.
 
-### `tests/after_the_hands_tests.rs` (8 tests)
-What the keys make of a cartwheel after the push: push alone only jumps, tuck is a cart-front, bend and tuck a faster one from the same throw, head and tuck a Cart-Full, the head alone an upright turn. Keys pressed after take-off flip nothing, the momentum from the floor stays the same in the air, and the cart-fronts land at any frame rate.
+### `tests/after_the_hands_tests.rs` (18 tests)
+What the keys make of a cartwheel after the push: push alone only jumps, a tap of the head and then a tuck is a cart-front (to both sides, over a grid of timings, looking ahead before the hips fold), bend and tuck after the tap a faster one from the same throw, head and tuck together a Cart-Full (to both sides, at any frame rate), the head alone an upright turn, and tuck alone a jump with the knees up. Keys pressed after take-off flip nothing, the momentum from the floor stays the same in the air, the cart-fronts land at any frame rate and fold about as tight as a person, and the plain jump lands deep in the knees. The back stays straight until the tuck, the hands stay where they are set down, a push never waits until the body has stopped, and the jump is as high as the speed and the turn that are left of the cartwheel.
 
 ### `tests/landing_tests.rs` (6 tests)
 1. `falling_never_starts_on_the_way_up`: jumps, flips and pushes thrown off balance, at 0, 55 and 100 experience.
@@ -222,6 +222,6 @@ WGPU_BACKEND=vulkan CARGO_MANIFEST_DIR=/path/to/game-tricking \
 
 ## 4. CI & Deployment Workflows (`.github/workflows/`)
 
-- **[`ci.yml`](../.github/workflows/ci.yml)**: Runs on every push and PR to `main` on `ubuntu-latest`, installing X11 build headers and executing `cargo test -- --nocapture` across all active integration tests (176 of 181; 5 `#[ignore]`) and 68 unit tests.
+- **[`ci.yml`](../.github/workflows/ci.yml)**: Runs on every push and PR to `main` on `ubuntu-latest`, installing X11 build headers and executing `cargo test -- --nocapture` across all active integration tests (184 of 189; 5 `#[ignore]`) and 68 unit tests.
 - **[`motion-guard.yml`](../.github/workflows/motion-guard.yml)**: Runs on every push and PR to `main` (and `workflow_dispatch`), comparing every scene in `motion_guard/requirements.md` against `motion_guard/baseline/`, posting the Markdown report to the workflow summary, and uploading rendered comparison videos and contact sheets as the `motion-guard` artifact for 14 days.
 - **[`deploy-web.yml`](../.github/workflows/deploy-web.yml)**: Runs on every push to `main` (and `workflow_dispatch`), compiling the `wasm32-unknown-unknown` release bundle via `trunk build --release --public-url /game-tricking/` and publishing `dist/` directly to GitHub Pages.

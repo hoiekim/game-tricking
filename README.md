@@ -104,11 +104,11 @@ A flip starts from a body part that is still moving when the feet push: press th
 
 - **Corkscrew**: Run `[W]` -> Swing Kick `[2]` + Arch `[K]` / Arms Up `[U]` + `[Space]` -> Wrap `[Shift + Q]` -> release `[Shift]` to land.
 - **Out of a Cartwheel**: Run `[W]` -> Plant `[O + J/L]` (triggers Hand-Plant Slow-Mo) -> Push `[Space]`, and then hold the keys for what you want until just before the landing:
-  - **Cart-Full**: Head `[Q/E]` + Tuck `[Shift]`, a back flip with a full twist.
-  - **Cart-Front**: Tuck `[Shift]` alone. The body goes on turning the way it came off the hands, half way round, and flips forward.
-  - **Faster Cart-Front**: Bend `[I]` + Tuck `[Shift]`. The same throw in a tighter ball.
-  - Head `[Q/E]` alone turns the jump around upright, without a flip. No keys: just a jump.
-  - The keys have to be down before the feet leave the floor. Without a throw from the floor, nothing flips in the air.
+  - **Cart-Full**: Head `[Q/E]` + Tuck `[Shift]` held together, a back flip with a full twist.
+  - **Cart-Front**: Tap the head `[Q/E]` (up to about a quarter of a second) and let go, then Tuck `[Shift]`. It turns half way round to that side to look ahead, and only then folds into a front flip.
+  - **Faster Cart-Front**: The same tap, then Bend `[I]` + Tuck `[Shift]`. The same throw in a tighter ball.
+  - Head `[Q/E]` held alone turns the jump around upright, without a flip. Tuck `[Shift]` alone: a jump with the knees up. No keys: just a jump.
+  - The head has to turn before the feet leave the floor: without a throw from the floor, nothing flips in the air. The tuck after a tap may come up to about a quarter of a second after take-off.
 - **Backflip / Frontflip / Sideflip**: Arch `[K]` / Bend `[I]` / Roll `[J/L]` pressed together with `[Space]` -> Tuck `[Shift]` in the air (without it the flip doesn't come all the way round) -> release to land.
 - **Butterfly Twist (B-Twist)**: Run `[W]` -> Dip `[I]` + Head `[Q/E]` + `[Space]` -> Wrap `[Shift + Q/E]`.
 - **Wall-Kick Flip**: Jump toward any brick wall -> Tap `[Space + K/Q]` on wall contact -> Tuck `[Shift]`.
@@ -122,7 +122,7 @@ A landing is stable, shaky or lost, depending on where the feet are and how the 
 
 ## Automated CI Suite
 
-All tests (181 integration tests across 24 suites—176 active, 5 `#[ignore]`—plus 68 unit tests in `src/` and `examples/motion_guard`) run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml), alongside motion-regression video checks in [`.github/workflows/motion-guard.yml`](.github/workflows/motion-guard.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
+All tests (203 integration tests across 26 suites—198 active, 5 `#[ignore]`—plus 70 unit tests in `src/` and `examples/motion_guard`) run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml), alongside motion-regression video checks in [`.github/workflows/motion-guard.yml`](.github/workflows/motion-guard.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
 
 | Test Suite | Tests | Scope |
 | :--- | :---: | :--- |

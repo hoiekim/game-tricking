@@ -3,13 +3,13 @@
 status,approved
 by,Hoie
 date,2026-12-29
-commit,e9ee8ff
-note,Lower jump and bent landing. Approved from the video of Dec 28 (cart-full-lower-and-bent.mp4), with the turning camera's scene that plays the same trick
-wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0005,0.0016,0.0013,0.0011,0.0019,0.0014,0.0029,0.0061,0.0244,0.0282,0.0192,0.0447,0.0633,0.0606,0.0435,0.0356,0.0457,0.0423,0.0351,0.0296,0.0275,0.0273,0.0251,0.0229,0.0245
-path_wobble,0.0741
+commit,bca7413
+note,straight-back-still-hands-no-pause.mp4: still hands, straight back into the tuck, a jump as high as the momentum left
+wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0005,0.0010,0.0013,0.0025,0.0019,0.0015,0.0029,0.0061,0.0244,0.0282,0.0196,0.0447,0.0635,0.0603,0.0436,0.0372,0.0482,0.0436,0.0359,0.0299,0.0280,0.0276,0.0251,0.0230,0.0247
+path_wobble,0.0756
 camera_rate,401.0724,0.0000
-camera_rolled,719.9996,0.0002
+camera_rolled,719.9998,0.0001
 camera_reversals,0.0000,0.0000
 limb_gap,0.0550,0.0034
-into_floor,4.1897,0.0051
-worst_jolt,16.9882,2.0399
+into_floor,4.1897,0.2408
+worst_jolt,17.0985,0.1763
