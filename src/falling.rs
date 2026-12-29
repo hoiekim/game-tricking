@@ -976,7 +976,9 @@ impl ParkourWorld {
         self.begin_fall_phase(FallPhase::Limp);
         self.set_limp_contacts(true);
         // The floor has no bounce of its own, and contacts use the average of both.
-        self.set_body_surface(0.80, 0.75);
+        // Flesh gives back less of a hard hit, or the whole body jumps up like a ball.
+        let hard = ((self.fall.impact_speed - 4.0) / 2.0).clamp(0.0, 1.0);
+        self.set_body_surface(0.80 - 0.45 * hard, 0.75);
         if self.collisions.thrown {
             // Feet that end up under the body slide out from there, and the hips settle on the floor.
             let slide = self.throw().map_or(FEET_SLIDE, |t| t.feet_slide);
