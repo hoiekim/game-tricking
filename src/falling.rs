@@ -698,11 +698,12 @@ impl ParkourWorld {
                         // Nobody who is thrown back stays up.
                         Some(true) if self.collisions.thrown => {}
                         Some(true) => {
-                            let runs_on = self.recovery.runs_on;
+                            let (runs_on, walks_off) = (self.recovery.runs_on, self.recovery.walks_off);
                             self.end_fall();
                             self.fall.runs_on = runs_on;
                             self.fall.just_saved = !runs_on;
-                            self.fall.landing_watch = LANDING_WATCH;
+                            // (One fight straight after the other would go on for seconds.)
+                            self.fall.landing_watch = if walks_off { 0.0 } else { LANDING_WATCH };
                             return input;
                         }
                         Some(false) => self.leave_the_feet(Landing::Lost),

@@ -126,12 +126,15 @@ fn land(seed: u32, lean: f32, turn: f32) -> (Vec<f32>, bool) {
 fn small_leans_are_saved_with_the_head_up_and_lost_ones_still_fall() {
     let small: Vec<_> = (0..200).map(|i| land(i, 0.3, 1.2)).collect();
     let lost = small.iter().filter(|s| s.1).count();
+    let longest = small.iter().map(|s| s.0.len() as f32 * DT).fold(0.0, f32::max);
     let mut tilts: Vec<f32> = small.into_iter().filter(|s| !s.1).flat_map(|s| s.0).collect();
     tilts.sort_by(f32::total_cmp);
     let (usual, most) = (tilts[tilts.len() / 2].to_degrees(), tilts[tilts.len() * 95 / 100].to_degrees());
-    println!("[stumble] {lost} of 200 lost, head tilted {usual:.0} degrees, {most:.0} at the 95th percentile");
+    println!("[stumble] {lost} of 200 lost, {longest:.1} s at most, head tilted {usual:.0} degrees, {most:.0} at the 95th percentile");
     assert!(lost <= 30, "{lost} of 200 small leans were lost, 38 before the fix");
     assert!(usual < 14.0 && most < 32.0, "The head flops: {usual:.0} and {most:.0} degrees");
+    // Upright after 2 s it walks off, instead of starting the next fight at once.
+    assert!(longest < 2.4, "one fight for balance after the other for {longest:.1} s");
     let far = (0..30).filter(|&i| land(i, 0.9, 5.0).1).count();
     assert!(far >= 28, "Only {far} of 30 hopeless landings fell");
 }
