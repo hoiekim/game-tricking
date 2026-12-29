@@ -707,9 +707,13 @@ impl ParkourWorld {
                     speed = (speed * speed - 2.0 * LEGS_STOP * left).max(0.0).sqrt();
                     eased = true;
                 }
-                let ray = Ray::new(point![com.x, self.fall.floor + TRIPS_BELOW, com.z], -n);
-                let filter = Self::env_query_filter();
-                let low = self.query_pipeline.cast_ray(&self.rigid_body_set, &self.collider_set, &ray, 1.1, true, filter).is_none();
+                // Something tall may be met with one shoulder only, past the middle of the body.
+                let at = *self.rigid_body_set[self.part_handle(part)].translation();
+                let low = [com, at].iter().all(|p| {
+                    let ray = Ray::new(point![p.x, self.fall.floor + TRIPS_BELOW, p.z], -n);
+                    let filter = Self::env_query_filter();
+                    self.query_pipeline.cast_ray(&self.rigid_body_set, &self.collider_set, &ray, 1.1, true, filter).is_none()
+                });
                 let c = &mut self.collisions;
                 if c.since_touch > NEW_HIT_AFTER || c.hit.is_none() || (c.reacted && speed > LETS_GO_FROM) {
                     c.hit = Some(Hit { part, normal: [n.x, n.y, n.z], speed, height, low, change: 0.0 });

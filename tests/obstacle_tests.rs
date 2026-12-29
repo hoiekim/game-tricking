@@ -594,3 +594,25 @@ fn landing_a_big_jump_in_front_of_a_wall_is_no_crash() {
         assert!(jumped && t.torso_up_dot > 0.97, "nudged by {nudge}: ends leaning, up {:.2}", t.torso_up_dot);
     }
 }
+
+/// Bumped back by something tall, the head used to hang and swing as if the character had passed out.
+#[test]
+fn whoever_stumbles_back_from_a_hit_holds_the_head_up() {
+    for name in ["wall-jog", "column-jog", "container-jog", "crate-jog"] {
+        let case = ObstacleCase::find(name).unwrap();
+        let mut tilts = vec![];
+        for nudge in -2..=2 {
+            let mut w = nudged(&case, nudge as f32);
+            for _ in 0..(case.seconds() / DT) as usize {
+                if w.step(DT, case.input()).fall_phase == FallPhase::Recovering {
+                    let head = w.rigid_body_set[w.part_handle(BodyPart::Head)].position().rotation * Vector::y();
+                    tilts.push(head.y.clamp(-1.0, 1.0).acos().to_degrees());
+                }
+            }
+        }
+        tilts.sort_by(f32::total_cmp);
+        let most = tilts[tilts.len() * 8 / 10];
+        println!("[head] {name}: within {most:.0} degrees of level for four fifths of the stumble");
+        assert!(most < 27.0, "{name}: the head tilts by {most:.0} degrees");
+    }
+}

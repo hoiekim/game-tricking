@@ -387,6 +387,11 @@ impl ParkourWorld {
         self.collisions.stunned > 0.0 || self.collisions.thrown
     }
 
+    /// Thrown back or tripped, which hardly anybody stays up from.
+    fn goes_down_from_the_hit(&self) -> bool {
+        self.collisions.thrown || self.collisions.tripped()
+    }
+
     fn balance_motion(&self) -> Motion {
         let (com, vel) = self.compute_com_state();
         let up = |p: BodyPart| {
@@ -1165,7 +1170,14 @@ impl ParkourWorld {
             let reach = pose.lerp(&self.reaching_pose(), over);
             (pose.shoulder, pose.elbow) = (reach.shoulder, reach.elbow);
         }
-        let level = if self.by_a_hit() { 0.0 } else { 1.0 - tl.max(self.trick_landing) };
+        let level = if self.goes_down_from_the_hit() {
+            0.0
+        } else if self.by_a_hit() {
+            // The blow itself still snaps the head, and then the neck catches it.
+            smooth(self.fall.time / 0.15)
+        } else {
+            1.0 - tl.max(self.trick_landing)
+        };
         if level > 0.0 {
             let neck = self.level_head();
             for n in 0..3 {
