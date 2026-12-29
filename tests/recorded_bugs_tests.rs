@@ -57,3 +57,37 @@ fn a_run_with_only_the_stick_never_falls_and_never_counts_as_a_trick() {
     }
     assert_eq!((falls, tricks), (0, 0), "fights for balance and false tricks in 60 runs");
 }
+
+/// From standing the hands that one sees used to hover 15 to 30 cm above the floor all the way through
+/// a cartwheel: a planted hand let go as soon as its arm was 1.5 cm too short.
+#[test]
+fn both_hands_stand_on_the_floor_in_a_cartwheel_from_standing() {
+    for (name, torso_roll, torso_pitch) in [("left", -1.0, 0.0), ("right", 1.0, 0.0), ("bent over", 0.0, 1.0)] {
+        let mut w = standing();
+        let mut det = TrickDetector::new(100.0);
+        let (mut on_floor, mut moved) = ([0.0f32; 2], [0.0f32; 2]);
+        let mut spot = [None; 2];
+        for i in 0..240 {
+            let held = i < 114;
+            let k = LimbInput {
+                torso_roll: if held { torso_roll } else { 0.0 },
+                torso_pitch: if held { torso_pitch } else { 0.0 },
+                arm_raise: if held { -1.0 } else { 0.0 },
+                ..Default::default()
+            };
+            let dt = DT * det.time_scale;
+            let n = w.step(dt, k);
+            det.update(DT, dt, &n, &k);
+            let joints = w.rendered_bones().joints();
+            for (side, wrist) in [joints[8], joints[12]].into_iter().enumerate() {
+                if wrist.y < 0.05 {
+                    on_floor[side] += dt;
+                    let at = *spot[side].get_or_insert(wrist);
+                    moved[side] = moved[side].max((wrist.x - at.x).hypot(wrist.z - at.z));
+                }
+            }
+        }
+        assert!(on_floor.iter().all(|&t| t > 0.09), "{name}: hands on the floor for {on_floor:?} s");
+        assert!(moved.iter().all(|&m| m < 0.05), "{name}: the planted hands slid {moved:?} m");
+    }
+}
