@@ -28,6 +28,8 @@ const STOPPED: f32 = 0.12;
 const NOTHING_LEFT: f32 = 0.35;
 /// The longest that one foot stands and waits for the other (s).
 const WAITS: f32 = 0.25;
+/// How far the trunk may sink again meanwhile (cosine of its lean).
+const TIPS_BACK: f32 = 0.10;
 const JUMP_ALONG: f32 = 0.59;
 /// The same for a cart-front, and how far the trunk has turned over by then (deg) and leans to the side it turns to (rad).
 const FRONT_ALONG: f32 = 0.212;
@@ -990,9 +992,15 @@ impl ParkourWorld {
                 }
                 let stood = self.cartwheel.stood;
                 self.cartwheel.carry = self.momentum_left();
-                if stood > WAITS || stood > STOPPED && self.cartwheel.carry < NOTHING_LEFT {
+                // Standing on one foot the body came upright and now tips over again: nothing left to jump with either.
+                let up = telem.torso_up_dot;
+                self.cartwheel.upright = if stood > 0.0 { self.cartwheel.upright.max(up) } else { up };
+                let tips = up < self.cartwheel.upright - TIPS_BACK;
+                if tips || stood > WAITS || stood > STOPPED && self.cartwheel.carry < NOTHING_LEFT {
                     // It came down on one foot and stopped there. The push is spent, and does not wait for the other foot.
                     self.end_cart_full();
+                    // From here it is a landing like any other, and may turn out to be none.
+                    self.fall.landing_watch = crate::falling::LANDING_WATCH;
                     return;
                 }
                 self.cartwheel.rebound_timer = 0.78;
