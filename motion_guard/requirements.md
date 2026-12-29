@@ -168,13 +168,13 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Asked:** Dec 24, 2026; updated Dec 25, 2026 (light hand push, explosive jump off both feet). Dec 28, 2026: a lower jump, and the landing bent forward.
 
 ### cart-front: Cart-front
-- **Wanted:** The cartwheel, the push and the jump of the Cart-Full, and then only a tuck: half way round the way the body came off the hands, forward over in a tuck as tight as a person's, and down on the feet facing the way of the run, chest forward.
-- **Look for:** A twist that starts or stops in mid-air without a cause, more than half a turn, a landing to the side or backward, legs that open too late, a jump much higher than a person's.
+- **Wanted:** The cartwheel, the push and the jump of the Cart-Full, with a tap of the head and then a tuck: half way round to the side of the head as it jumps off, stretched, until it looks ahead, only then forward over in a tuck as tight as a person's, and down on the feet facing the way of the run, chest forward.
+- **Look for:** A tuck that closes before the half turn is done, a twist that starts or stops in mid-air without a cause, more than half a turn, a landing to the side or backward, legs that open too late, a jump much higher than a person's.
 - **Limits:** `recognised = 1`, `fell = 0`, `flip >= 400`, `twist 150..330`, `braced_going_up = 0`, `peak 1.5..2.0`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
-- **Asked:** Dec 28, 2026: after the push only what the player holds, tuck alone for a cart-front.
+- **Asked:** Dec 28, 2026: after the push only what the player holds, tuck alone for a cart-front. Dec 29, 2026: the half turn first, looking ahead, and then the tuck. A brief turn of the head, let go of, starts it.
 
 ### cart-front-bent: Cart-front, bent
-- **Wanted:** The same cart-front with the back bent as well: the same throw in a tighter ball, so it is over sooner, kicks out and waits for the floor.
+- **Wanted:** The same cart-front, with the back bent as well as the tuck: the same throw in a tighter ball, so it is over sooner, kicks out and waits for the floor.
 - **Look for:** The same as in the cart-front, and turning over too far.
 - **Limits:** `recognised = 1`, `fell = 0`, `flip >= 400`, `twist 150..330`, `braced_going_up = 0`, `peak 1.5..2.0`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
 - **Asked:** Dec 28, 2026: bend and tuck should be an even faster front.

@@ -73,6 +73,12 @@ pub struct CartwheelState {
     pub open: f32,
     /// Keys held since the push on the hands: turn of the head, and tuck.
     pub keys: (f32, bool),
+    /// The side of a turn of the head that was let go of again since the push, and how long the head has been
+    /// turned by now (s).
+    pub tap: f32,
+    pub head_for: f32,
+    /// How long the head and the tuck have been held together (s).
+    pub both_for: f32,
     /// The back is bent forward.
     pub bends: bool,
     /// How much of a flip the jump off both feet throws, 0 (just up) to 1.
@@ -122,6 +128,9 @@ impl Default for CartwheelState {
             flight: 0.0,
             open: 0.0,
             keys: (0.0, false),
+            tap: 0.0,
+            head_for: 0.0,
+            both_for: 0.0,
             bends: false,
             thrown: 0.0,
             wrap: 0.0,

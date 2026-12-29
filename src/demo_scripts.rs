@@ -132,14 +132,21 @@ fn after_the_hands(t: f32, keys: LimbInput) -> LimbInput {
     }
 }
 
-/// Tuck after the push: a cart-front.
+/// A tap of the head after the push, and then a tuck: a cart-front.
 pub fn cart_front(t: f32) -> LimbInput {
-    after_the_hands(t, LimbInput { arm_tuck: true, ..Default::default() })
+    let head = if t < 1.130 { -1.0 } else { 0.0 };
+    after_the_hands(t, LimbInput { head_turn: head, arm_tuck: t > 1.250, ..Default::default() })
 }
 
-/// Bend and tuck after the push: the same in a tighter ball.
+/// The same with the back bent as well: a tighter ball.
 pub fn cart_front_bent(t: f32) -> LimbInput {
-    after_the_hands(t, LimbInput { arm_tuck: true, torso_pitch: 1.0, ..Default::default() })
+    let keys = cart_front(t);
+    LimbInput { torso_pitch: if keys.arm_tuck && t > 1.010 { 1.0 } else { keys.torso_pitch }, ..keys }
+}
+
+/// Tuck alone after the push: a jump with the knees up.
+pub fn cartwheel_and_tuck(t: f32) -> LimbInput {
+    after_the_hands(t, LimbInput { arm_tuck: true, ..Default::default() })
 }
 
 /// Nothing after the push: a jump.

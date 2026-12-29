@@ -12,21 +12,29 @@ struct Held {
     bend: bool,
     /// Pressed this long after the push, and let go of 1.15 s after it (s).
     from: f32,
+    /// The head let go of again after this long (s), and the tuck pressed this long after that. Without it both stay.
+    tap: Option<(f32, f32)>,
 }
 
-const NOTHING: Held = Held { head: 0.0, tuck: false, bend: false, from: 0.25 };
+const NOTHING: Held = Held { head: 0.0, tuck: false, bend: false, from: 0.25, tap: None };
+const TAP: Held = Held { tap: Some((0.12, 0.12)), tuck: true, ..NOTHING };
 const PUSHED: f32 = 0.75;
 
 /// A run into a cartwheel to one side (-1 `J`, 1 `L`), a tap on `Space`, and then the keys.
 fn keys(t: f32, side: f32, held: Held) -> LimbInput {
     let on_hands = (0.38..PUSHED + 0.02).contains(&t);
-    let after = (held.from..1.15).contains(&(t - PUSHED));
+    let since = t - PUSHED;
+    let (head, after) = match held.tap {
+        Some((long, gap)) => (held.from..held.from + long, held.from + long + gap..1.15),
+        None => (held.from..1.15, held.from..1.15),
+    };
+    let after = after.contains(&since);
     LimbInput {
         move_dir: [0.0, if t < 0.72 { 1.0 } else { 0.0 }],
         torso_roll: if on_hands { side } else { 0.0 },
         arm_raise: if on_hands { -1.0 } else { 0.0 },
         push_off: (PUSHED..PUSHED + 0.12).contains(&t),
-        head_turn: if after { held.head } else { 0.0 },
+        head_turn: if head.contains(&since) { held.head } else { 0.0 },
         arm_tuck: after && held.tuck,
         torso_pitch: if after && held.bend { 1.0 } else { 0.0 },
         ..Default::default()
@@ -48,6 +56,8 @@ struct Flight {
     /// The smallest angle between trunk and thighs in the air, and the smallest in the knees after it (deg; 180 is straight).
     fold: f32,
     knees: f32,
+    /// How far the chest looks down (-1) or up (1) when the hips have folded half way.
+    ahead: f32,
 }
 
 fn inertia(w: &ParkourWorld, axis: Vector<f32>) -> f32 {
@@ -79,7 +89,7 @@ fn folds(w: &ParkourWorld) -> (f32, f32) {
 fn fly(input: impl Fn(f32) -> LimbInput, rate: f32, experience: f32) -> Flight {
     let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
     let mut d = TrickDetector::new(experience);
-    let mut f = Flight { over: 0.0, around: 0.0, momentum: [f32::MAX, 0.0], inertia: f32::MAX, faces: 0.0, named: vec![], fell: false, fold: 180.0, knees: 180.0 };
+    let mut f = Flight { over: 0.0, around: 0.0, momentum: [f32::MAX, 0.0], inertia: f32::MAX, faces: 0.0, named: vec![], fell: false, fold: 180.0, knees: 180.0, ahead: 0.0 };
     let (mut t, mut jumped, mut landed) = (0.0f32, None, false);
     while t < 4.6 {
         let dt = d.time_scale / rate;
@@ -101,6 +111,9 @@ fn fly(input: impl Fn(f32) -> LimbInput, rate: f32, experience: f32) -> Flight {
                 if l.norm() > 12.0 {
                     f.inertia = f.inertia.min(inertia(&w, l.normalize()));
                 }
+            }
+            if f.fold > 110.0 && folds(&w).0 <= 110.0 {
+                f.ahead = (w.rigid_body_set[w.part_handle(BodyPart::Torso)].position().rotation * -Vector::z()).y;
             }
             f.fold = f.fold.min(folds(&w).0);
         } else if jumped.is_some_and(|j| t > j + 0.3 && t < j + 1.2) {
@@ -134,18 +147,56 @@ fn the_push_alone_only_jumps() {
     }
 }
 
-/// Tuck alone: the body goes on turning the way it came off the hands, half way round, and over forward.
+/// A tap of the head and then a tuck: half way round to the side of the head, and over forward.
 #[test]
-fn a_tuck_makes_it_a_cart_front() {
+fn a_tap_of_the_head_and_a_tuck_make_it_a_cart_front() {
     for side in [-1.0, 1.0] {
-        for bend in [false, true] {
-            for from in [0.0, 0.25, 0.4] {
-                let f = after(side, Held { tuck: true, bend, from, ..NOTHING });
-                assert!((300.0..420.0).contains(&f.over), "{f:?}");
-                assert!((130.0..250.0).contains(&(f.around * side)), "{f:?}");
+        for head in [-1.0, 1.0] {
+            for bend in [false, true] {
+                let f = after(side, Held { head, bend, ..TAP });
+                assert!((290.0..420.0).contains(&f.over), "{f:?}");
+                assert!((110.0..250.0).contains(&(f.around * -head)), "{f:?}");
                 assert!(!f.fell && f.faces > 0.7, "{f:?}");
                 assert_eq!(names(&f), [RecognizedTrick::CartFront]);
             }
+        }
+    }
+}
+
+/// Short or long, early or late, and with the tuck a little before the head is let go of or well after it.
+#[test]
+fn the_tap_and_the_tuck_need_no_exact_timing() {
+    for head in [-1.0, 1.0] {
+        for from in [0.02, 0.2, 0.35, 0.5] {
+            for long in [0.03, 0.1, 0.16] {
+                for gap in [-0.1, 0.0, 0.1, 0.2] {
+                    let f = fly(|t| keys(t, -1.0, Held { head, from, tap: Some((long, gap)), ..TAP }), 60.0, 55.0);
+                    assert!(!f.fell && f.faces > 0.7, "tap {from} for {long}, tuck {gap} after: {f:?}");
+                    assert_eq!(names(&f), [RecognizedTrick::CartFront], "tap {from} for {long}, tuck {gap} after");
+                }
+            }
+        }
+    }
+}
+
+/// The body faces the way it goes over before it folds.
+#[test]
+fn a_cart_front_looks_ahead_before_the_tuck_closes() {
+    for script in [cart_front as fn(f32) -> LimbInput, cart_front_bent] {
+        let f = fly(script, 60.0, 55.0);
+        assert!(f.ahead < -0.8, "chest to the floor when the hips fold: {f:?}");
+    }
+}
+
+/// Without the head there is no turn and no flip: a jump with the knees up.
+#[test]
+fn a_tuck_alone_is_a_jump_with_the_knees_up() {
+    for side in [-1.0, 1.0] {
+        for bend in [false, true] {
+            let f = after(side, Held { tuck: true, bend, ..NOTHING });
+            assert!(f.over.abs() < 90.0 && f.around.abs() < 45.0 && f.fold < 60.0, "{f:?}");
+            assert!(!f.fell && f.faces < -0.7, "{f:?}");
+            assert_eq!(names(&f), [RecognizedTrick::Cartwheel]);
         }
     }
 }
@@ -199,7 +250,7 @@ fn too_late_a_key_flips_nothing() {
 /// Nothing pushes or turns the body in the air.
 #[test]
 fn what_the_floor_gave_stays_the_same_in_the_air() {
-    for held in [Held { tuck: true, ..NOTHING }, Held { head: -1.0, tuck: true, ..NOTHING }, Held { head: 1.0, ..NOTHING }] {
+    for held in [Held { head: 1.0, ..TAP }, Held { head: -1.0, tuck: true, ..NOTHING }, Held { head: 1.0, ..NOTHING }] {
         let [least, most] = after(1.0, held).momentum;
         assert!(most - least < 0.02 * most, "{held:?}: {least} to {most}");
     }
