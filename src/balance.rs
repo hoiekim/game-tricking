@@ -317,6 +317,8 @@ pub struct Recovery {
     top_speed: f32,
     /// Balance came back at speed, so the body carries on running.
     pub(crate) runs_on: bool,
+    /// Saved because it stands up straight by now, though it is still moving: ordinary steps do the rest.
+    pub(crate) walks_off: bool,
     /// Hip and knee targets of the last substep.
     leg_targets: Option<[[f32; 3]; 2]>,
     /// Smoothed speed of those targets (rad/s).
@@ -710,6 +712,7 @@ impl ParkourWorld {
         // Long enough. Whoever stands up straight by now takes ordinary steps from here on.
         let upright = lean < UPRIGHT_ENOUGH && pelvis_y - m.floor > 0.75 && m.spin.norm() < 2.5;
         if time > GIVE_UP_TIME && !self.collisions.thrown {
+            self.recovery.walks_off = upright;
             return Some(upright && !self.by_a_hit());
         }
 
@@ -773,6 +776,7 @@ impl ParkourWorld {
         let absorbing = m.vel.y < ABSORBED && r.steps == 0 && self.collisions.stunned <= 0.0;
         if !swinging && planted > 0 && out > OUT_OF_BALANCE && !absorbing {
             if r.steps >= MAX_STEPS {
+                self.recovery.walks_off = upright;
                 return Some(upright && !self.by_a_hit());
             }
             self.balance_step(&m, stop);
