@@ -528,6 +528,8 @@ pub struct ParkourWorld {
     pub flip: crate::flip_form::FlipForm,
     /// The corkscrew under way (corkscrew_form.rs).
     pub(crate) corkscrew: crate::corkscrew_form::Corkscrew,
+    /// The butterfly twist under way (butterfly_form.rs).
+    pub(crate) butterfly: crate::butterfly_form::Butterfly,
     /// Previously applied joint targets for smooth slew-rate blending across conscious/subconscious transitions
     pub prev_pose: Option<crate::subconscious::CoordinatedPoseTargets>,
     /// Per-step tactile event flags pulsed on vault, roll, wall-kick, or touchdown
@@ -752,6 +754,7 @@ impl ParkourWorld {
             push: crate::push_off::PushOff::default(),
             flip: crate::flip_form::FlipForm::default(),
             corkscrew: Default::default(),
+            butterfly: Default::default(),
             prev_pose: None,
             step_vaulted: false,
             step_cleared: false,
@@ -1372,6 +1375,7 @@ impl ParkourWorld {
             self.hold_the_twist(&mut input);
             self.follow_landing(actual_dt);
             self.follow_corkscrew(actual_dt, &input);
+            self.follow_butterfly(actual_dt, &input);
             self.momentum.update(actual_dt, &input);
             if pre.hands_grounded {
                 self.cartwheel.recent_hand_plant_timer = 0.22;
@@ -1713,6 +1717,7 @@ impl ParkourWorld {
         );
         self.shape_vault(&mut raw_pose);
         self.shape_corkscrew(&mut raw_pose, &input, heading_fwd);
+        self.shape_butterfly(&mut raw_pose);
         self.shape_flip(&mut raw_pose, &input, telem);
         self.shape_side_flip(&mut raw_pose, telem.feet_grounded);
         self.visual.trick_wrist_pitch = [0.0; 2];
@@ -2261,7 +2266,7 @@ impl ParkourWorld {
             && (input.wants_hand_plant()
                 || (telem.hands_grounded && telem.torso_up_dot < 0.45 && !input.arm_tuck));
 
-        let wrapped = self.corkscrew_stays_wrapped();
+        let wrapped = self.corkscrew_stays_wrapped() || self.butterfly_stays_wrapped();
         let tight_ball_tuck = input.arm_tuck
             && !telem.feet_grounded
             && !telem.hands_grounded
@@ -2391,7 +2396,7 @@ impl ParkourWorld {
             (sh_stiff * g, sh_damp * g.sqrt(), el_stiff * g, el_damp * g.sqrt())
         };
         let torso_rot_inv = self.rigid_body_set[torso_h].rotation().inverse();
-        let cart_full = self.cart_full_arms().or_else(|| self.corkscrew_arms());
+        let cart_full = self.cart_full_arms().or_else(|| self.corkscrew_arms()).or_else(|| self.butterfly_arms());
         let apply_shoulder = |joint_h: ImpulseJointHandle,
                               uarm_h: RigidBodyHandle,
                               euler: [f32; 3],
@@ -2498,7 +2503,7 @@ impl ParkourWorld {
         let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) =
             if self.safety_roll.is_active() {
                 (7400.0, 142.0, 5200.0, 7400.0, 140.0)
-            } else if let Some([k, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()) {
+            } else if let Some([k, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()).or_else(|| self.butterfly_legs()) {
                 (k, d, k, 5200.0, 120.0)
             } else if input.arm_tuck && !telem.feet_grounded && !telem.hands_grounded {
                 (5200.0, 122.0, 4800.0, 4400.0, 110.0)
@@ -2541,7 +2546,7 @@ impl ParkourWorld {
                 knee_damp * g.sqrt(),
             )
         };
-        let hip_y_stiff = if let Some([k, _]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()) {
+        let hip_y_stiff = if let Some([k, _]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()).or_else(|| self.butterfly_legs()) {
             k
         } else if wall_kick_legs {
             4200.0
@@ -2550,7 +2555,7 @@ impl ParkourWorld {
         } else {
             1400.0
         };
-        let hip_y_damp = if let Some([_, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()) {
+        let hip_y_damp = if let Some([_, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()).or_else(|| self.butterfly_legs()) {
             d
         } else if wall_kick_legs {
             108.0
@@ -2629,7 +2634,10 @@ impl ParkourWorld {
         let cmd = vector![input.move_dir[0], 0.0, -input.move_dir[1]] * max_ground_speed;
         let cmd_speed = cmd.norm();
         let winds_up = self.corkscrew_faces(heading_fwd);
-        let mut desired_vel = if self.push.is_side_flip() && cmd_speed > 1e-3 {
+        let bent = self.butterfly_aims();
+        let mut desired_vel = if let Some((_, _, slow)) = bent {
+            heading_fwd * slow
+        } else if self.push.is_side_flip() && cmd_speed > 1e-3 {
             cmd * 0.72
         } else if let Some((_, _, back)) = winds_up {
             pelvis_linvel * (-back / pelvis_linvel.norm().max(back))
@@ -2682,7 +2690,7 @@ impl ParkourWorld {
         } else {
             vertical_support * support_scale
         };
-        let most = if winds_up.is_some() { crate::corkscrew_form::BRAKES } else { 560.0 };
+        let most = if winds_up.is_some() || bent.is_some() { crate::corkscrew_form::BRAKES } else { 560.0 };
         let fx = ((desired_vel.x - pelvis_linvel.x) * horiz_gain).clamp(-most, most)
             * propulsion_scale;
         let fz = ((desired_vel.z - pelvis_linvel.z) * horiz_gain).clamp(-most, most)
@@ -2733,6 +2741,12 @@ impl ParkourWorld {
             vector![fx * torso_h_share, vertical_support * 0.42, fz * torso_h_share],
         ];
         let mut torques = [tilt_torque, torso_tilt];
+        if let Some((aims, [k, d], _)) = bent {
+            for (i, (iso, w)) in [(pelvis_iso, pelvis_angvel), (torso_iso, torso_angvel)].into_iter().enumerate() {
+                let turn = (aims[i] * iso.rotation.inverse()).scaled_axis();
+                torques[i] = turn * k - w * d;
+            }
+        }
         let held = 1.0 - self.collisions.let_go;
         if held < 1.0 {
             forces = forces.map(|f| vector![f.x * held, f.y * (0.4 + 0.6 * held), f.z * held]);
@@ -3777,7 +3791,7 @@ impl ParkourWorld {
             in_parkour_roll: self.safety_roll.is_active(),
             total_angular_momentum: [l_com.x, l_com.y, l_com.z],
             fall_phase: self.fall.phase,
-            balance_steps: self.recovery.steps,
+            balance_steps: self.recovery.steps - self.recovery.put_down,
             can_get_up: self.fall.get_up_ready,
             in_cartwheel_rebound: self.cartwheel.in_takeoff_or_rebound(
                 self.takeoff_drive.remaining > 0.0 || pelvis_rb.linvel().y > 1.0,

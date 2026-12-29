@@ -67,7 +67,7 @@ scenes also have real people on file, in `motion_guard/person/SCENE/`, as poses 
 | `front-flip` | one from a video |
 | `side-flip` | two from videos, one tucked tight and one loose, off a box onto the floor |
 | `corkscrew` | one full corkscrew from flat ground, and two double corks for the wind-up, all from videos of one person |
-| `butterfly-twist` | a butterfly *kick*, motion capture: the same jump without the twist. Only the wind-up and take-off can be compared |
+| `butterfly-twist` | a butterfly *kick*, motion capture: the same jump without the twist. Only the wind-up and take-off can be compared. The game's key poses were set by hand beside a clip that may be looked at but not kept, so neither the clip nor poses made from it are here |
 | `cart-full` | two motion-capture takes joined at take-off: a cartwheel into a back flip, and a back flip with a full twist |
 
 - **What is compared:** the line "Like a person" in the requirement. For example `arms_up 30`: the arms may be raised at

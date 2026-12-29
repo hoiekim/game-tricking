@@ -214,11 +214,11 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Asked:** Included because the game has it.
 
 ### butterfly-twist: Butterfly twist
-- **Wanted:** Out of a run with the chest dipped, a full twist with the body close to level, and down on the feet.
-- **Look for:** Going over head first instead of level (that is a corkscrew), a jump with the chest up that tips over later, arms that open early.
-- **Limits:** `recognised = 1`, `fell = 0`, `twist >= 220`, `braced_going_up = 0`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
+- **Wanted:** Out of a run a wide step onto one leg, side on. The chest dips and swings round level, the back leg swings up behind, and the body jumps off the front leg, no higher than a person goes. A full twist with the body close to level and the arms wrapped, and down on the leg it jumped off, bent over, with the other leg still up behind.
+- **Look for:** Going over head first instead of level (that is a corkscrew), a jump with the chest up that tips over later, leaving the floor off both feet, a hand that touches the floor before the jump, arms that open early, standing up in the air, a landing on both feet with the trunk upright.
+- **Limits:** `recognised = 1`, `fell = 0`, `twist >= 220`, `braced_going_up = 0`, `peak 1.3..1.8`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
 - **Like a person:** `wind_up_knee 25`, `take_off_lean 20`, `tuck_knees 30`, `elbows_out 25`, `pose_wind_up 18`
-- **Asked:** Included because the game has it.
+- **Asked:** Included because the game has it. Dec 29, 2026: move like the person in a clip of a real one, which may be looked at but not kept here.
 
 ### wall-kick-flip: Wall-kick flip
 - **Wanted:** A jump at the wall, a kick off it, backward over in a tuck, and down on the feet.

@@ -255,6 +255,15 @@ pub fn judge_landing(t: &Touchdown) -> Landing {
 /// over a foot that stands, so its target moves back.
 const MOTOR_LAG: f32 = 0.035;
 
+/// While an obstacle pushes harder than this (N), the push of the floor can't be told from it.
+const JOLT: f32 = 500.0;
+
+/// From the heel, which `sole` gives, to the ball of the foot (m).
+const BALL_OF_FOOT: f32 = 0.18;
+
+/// Tripped at a run, the body runs on from this lean (rad) and hip height (m).
+const AFTER_A_TRIP: (f32, f32) = (0.55, 0.55);
+
 /// Force and torque about the center of mass that the ground gives through a point under the
 /// soles. `r` goes from the center of mass to that point, `up_force` is what the legs push with,
 /// `want_torque` what would right the body and `want_brake` the horizontal force that would stop it.
@@ -307,6 +316,8 @@ pub struct Recovery {
     feet: [Foot; 2],
     /// Balance steps taken so far.
     pub steps: u32,
+    /// Of these, the leg that comes down second after a landing on one leg: no step to catch a fall.
+    pub(crate) put_down: u32,
     /// Foot to move the weight to before the other one lifts.
     shift_to: Option<V>,
     /// Foot that is being brought next to the other one, which needs no balance step.
@@ -339,7 +350,7 @@ pub struct Recovery {
 }
 
 impl Recovery {
-    fn planted(&self, side: usize) -> Option<V> {
+    pub(crate) fn planted(&self, side: usize) -> Option<V> {
         if let Foot::Planted(p) = self.feet[side] { Some(p) } else { None }
     }
 }
@@ -368,13 +379,12 @@ fn flat(v: V) -> V {
 impl ParkourWorld {
     /// How it steps.
     fn fight(&self) -> &'static Fight {
-        if self.by_a_hit() { &HIT } else { &LANDED }
+        if self.by_a_hit() && !self.collisions.catches_itself() { &HIT } else { &LANDED }
     }
-
 
     /// How the standing legs push.
     fn legs(&self) -> &'static Fight {
-        if self.by_a_hit() || self.lands_a_trick() { &HIT } else { &LANDED }
+        if self.by_a_hit() && !self.collisions.catches_itself() || self.lands_a_trick() { &HIT } else { &LANDED }
     }
 
     /// The legs still take the landing of a trick, before any step.
@@ -588,7 +598,16 @@ impl ParkourWorld {
     /// The spot below a sole that is within `gap` of the floor.
     pub(crate) fn near_floor(&self, side: usize, gap: f32) -> Option<V> {
         let p = self.sole(side);
-        let floor = self.sample_surface_y(p.x, p.y + 0.35, p.z, 6.0);
+        let mut floor = self.sample_surface_y(p.x, p.y + 0.35, p.z, 6.0);
+        // On the edge of what it tripped over, the ball of the foot carries as well as the heel.
+        if self.collisions.catches_itself() {
+            let shin = self.rigid_body_set[self.part_handle([BodyPart::LeftShin, BodyPart::RightShin][side])].position().rotation;
+            let ball = p + flat(shin * -Vector::z()).try_normalize(1e-3).unwrap_or_default() * BALL_OF_FOOT;
+            let under = self.sample_surface_y(ball.x, p.y + 0.10, ball.z, 6.0);
+            if p.y - under < gap {
+                floor = floor.max(under);
+            }
+        }
         (p.y - floor < gap).then_some(vector![p.x, floor, p.z])
     }
 
@@ -656,11 +675,16 @@ impl ParkourWorld {
     /// legs then only add what is missing, so the ground never pushes twice.
     fn measure_contact(&mut self, m: &Motion, mass: f32, dt: f32) -> (V, V) {
         let spin = self.compute_angular_momentum_com();
+        // What the body ran into holds it back, but gives the soles nothing to push off from: legs
+        // that push against it as well only throw the body over it.
+        let held = if self.collisions.catches_itself() { self.held_by_obstacles(m.com, dt) } else { Default::default() };
         let r = &mut self.recovery;
-        if let Some((vel, l, push, twist, prev_dt)) = r.last {
+        // (The jolt of a blow says nothing about the floor.)
+        let jolted = held.0.norm() > JOLT;
+        if let Some((vel, l, push, twist, prev_dt)) = r.last.filter(|_| !jolted) {
             let step_dt = prev_dt.max(1e-4);
-            let force = (m.vel - vel) * (mass / step_dt) - self.gravity * mass - push;
-            let torque = (spin - l) / step_dt - twist;
+            let force = (m.vel - vel) * (mass / step_dt) - self.gravity * mass - push - held.0;
+            let torque = (spin - l) / step_dt - twist - held.1;
             r.contact.0 += (force.cap_magnitude(2.0 * LEGS_FORCE) - r.contact.0) * 0.4;
             r.contact.1 += (torque.cap_magnitude(LEGS_FORCE) - r.contact.1) * 0.4;
         }
@@ -742,7 +766,7 @@ impl ParkourWorld {
                 Foot::Swinging(a, b, t, d) => {
                     let t = t + dt / d;
                     // With nothing else under the body, a foot that is down stays down, wherever it is.
-                    let alone = !self.by_a_hit() && !matches!(self.recovery.feet[1 - i], Foot::Planted(_));
+                    let alone = (!self.by_a_hit() || self.collisions.catches_itself()) && !matches!(self.recovery.feet[1 - i], Foot::Planted(_));
                     match self.planted_now(i) {
                         Some(p) if t > 1.0 || (t > 0.5 && flat(p - b).norm() < STEP_ARRIVED) => Foot::Planted(p),
                         Some(p) if alone && t > ONLY_FOOT_HOLDS => Foot::Planted(p),
@@ -805,13 +829,15 @@ impl ParkourWorld {
         // Upright again but still moving fast, the body simply runs on.
         let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
         let ahead = m.vel.dot(&fwd);
+        // Whoever has tripped at a run and taken the rotation out with the next step runs it off.
+        let (most_lean, least_height) = if self.collisions.catches_itself() { AFTER_A_TRIP } else { (RUN_ON[1], 0.68) };
         if planted > 0
-            && !self.caught_at_a_run(time)
             && ahead > RUN_ON[0]
+            && self.way_is_clear(&m)
             && ahead > 0.6 * flat(m.vel).norm()
-            && lean < RUN_ON[1]
+            && lean < most_lean
             && m.spin.norm() < RUN_ON[2]
-            && pelvis_y - m.floor > 0.68
+            && pelvis_y - m.floor > least_height
         {
             self.recovery.runs_on = true;
             return Some(true);
@@ -829,6 +855,17 @@ impl ParkourWorld {
         self.recovery.upright = if standing { self.recovery.upright + dt } else { 0.0 };
         self.recovery.settled = if calm { self.recovery.settled + dt } else { 0.0 };
         (self.recovery.settled > 0.06 || self.recovery.upright > if after_hit { 0.10 } else { 0.20 }).then_some(true)
+    }
+
+    /// Whatever a leg has caught on no longer stands in the way of the next strides.
+    fn way_is_clear(&self, m: &Motion) -> bool {
+        let Some(way) = flat(m.vel).try_normalize(0.3).filter(|_| self.collisions.catches_itself()) else { return true };
+        // From the foot that trails to just ahead of the body.
+        let from = [0, 1].map(|i| (self.sole(i) - m.com).dot(&way)).into_iter().fold(0.0, f32::min);
+        (0..=8).all(|i| {
+            let p = m.com + way * (from + (0.35 - from) * i as f32 / 8.0);
+            self.sample_surface_y(p.x, m.com.y, p.z, 6.0) < m.floor + 0.10
+        })
     }
 
     /// The player can lean on the way the body stumbles, nothing more. Thrown back by a wall, it
@@ -859,6 +896,7 @@ impl ParkourWorld {
             .min_by(|a, b| a.1 .2.total_cmp(&b.1 .2));
         if let Some((side, (to, time, _))) = best {
             self.recovery.steps += 1;
+            self.butterfly_puts_down(side);
             self.recovery.stepped = side;
             self.recovery.gathering = None;
             self.start_swing(side, to, time);
@@ -919,6 +957,7 @@ impl ParkourWorld {
             .or_else(|| self.side_flip_landing())
             .or_else(|| self.cart_full_landing())
             .or_else(|| self.corkscrew_landing())
+            .or_else(|| self.butterfly_landing())
             .unwrap_or((toward, low));
 
         // Push of the ground through the planted soles.
@@ -978,7 +1017,7 @@ impl ParkourWorld {
                 let push = push.min((throw * (m.com.y - cop.y).max(0.3) / away.max(1e-3)).max(self.legs().least_push * mass * g));
                 let inertia = 9.0;
                 let upright = m.up.cross(&toward);
-                let righting = inertia * RIGHTING[0] * self.collisions.rights_itself(0.0);
+                let righting = inertia * RIGHTING[0];
                 let torque = upright * righting - m.spin * (inertia * RIGHTING[1]);
                 let brake = (want_vel - flat(m.vel)) * (mass * BRAKE);
                 // Upright again, the legs brake the drift.
@@ -1030,6 +1069,12 @@ impl ParkourWorld {
                 } else {
                     push
                 };
+                // Whoever has tripped runs on as fast as before, but no faster.
+                let arrest_top = if self.collisions.catches_itself() {
+                    arrest_top.max(self.collisions.speed_before())
+                } else {
+                    arrest_top
+                };
                 let (force, torque) = ground_reaction(r_cop, push, torque, brake, righting, m.vel, arrest_top);
                 let slower = self.no_faster_than_knocked(force, m.vel);
                 let torque = torque + (cop - m.com).cross(&(slower - force));
@@ -1037,7 +1082,7 @@ impl ParkourWorld {
                 self.recovery.peak_push = self.recovery.peak_push.max(force.y);
                 let mut missing = force - contact.0;
                 missing.y = missing.y.max(0.0);
-                let twist = flat(torque - contact.1) * self.collisions.rights_itself(0.7);
+                let twist = flat(torque - contact.1);
                 self.push_through_hips(missing, twist, m.com);
                 if let Some(last) = &mut self.recovery.last {
                     (last.2, last.3) = (missing, twist);
@@ -1158,14 +1203,22 @@ impl ParkourWorld {
         };
         let mut pose = pose;
         let out_of_a_flip = self.shape_flip_landing(&mut pose, trouble) || self.shape_cart_full_landing(&mut pose, trouble)
-            || self.shape_corkscrew_landing(&mut pose, trouble);
+            || self.shape_corkscrew_landing(&mut pose, trouble)
+            || self.shape_butterfly_landing(&mut pose, trouble);
         // Tripped and going over, they reach for where the chest is going to land instead.
         if self.collisions.tripped() {
             let over = smooth((REACHES_BELOW - m.up.y) / 0.25);
             let reach = pose.lerp(&self.reaching_pose(), over);
             (pose.shoulder, pose.elbow) = (reach.shoulder, reach.elbow);
         }
-        let level = if self.by_a_hit() { 0.0 } else { 1.0 - tl.max(self.trick_landing) };
+        let level = if self.collisions.thrown {
+            0.0
+        } else if self.by_a_hit() {
+            // The blow itself still snaps the head, and then the neck catches it.
+            smooth(self.fall.time / 0.15)
+        } else {
+            1.0 - tl.max(self.trick_landing)
+        };
         if level > 0.0 {
             let neck = self.level_head();
             for n in 0..3 {
@@ -1181,7 +1234,7 @@ impl ParkourWorld {
         } else {
             [500.0, 44.0]
         };
-        let trunk_tone = if !self.by_a_hit() && !self.lands_a_trick() {
+        let trunk_tone = if (!self.by_a_hit() || self.collisions.catches_itself()) && !self.lands_a_trick() {
             [TRUNK_STIFFNESS, 2.0 * TRUNK_STIFFNESS.sqrt()]
         } else if tl_spine > 0.05 && self.throw().is_none() && backward_lean < 0.12 {
             [2400.0, 98.0]
@@ -1303,7 +1356,7 @@ impl ParkourWorld {
         const FASTEST: f32 = 14.0;
         let now = [0, 1].map(|i| [hip[i][0], hip[i][2], knee[i]]);
         let last = self.recovery.leg_targets.replace(now).unwrap_or(now);
-        let tense = self.collisions.tense() * self.collisions.rights_itself(0.2);
+        let tense = self.collisions.tense();
         let (k, d) = (stiffness[0] * tense, stiffness[1] * tense.sqrt());
         let j = &self.rig.joints;
         for (i, (hj, kj)) in [(j.l_hip, j.l_knee), (j.r_hip, j.r_knee)].into_iter().enumerate() {
