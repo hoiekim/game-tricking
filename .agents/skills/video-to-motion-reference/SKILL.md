@@ -26,7 +26,8 @@ clip.mp4 --pose.py--> joints.npz --bake.py--> motion_guard/person/SCENE/NAME.tra
 - **More people are better.** One person's habit isn't how the trick is done. The CMU recordings
   (<http://mocap.cs.cmu.edu>, free for all uses, BVH copies in `una-dinosauria/cmu-mocap` on GitHub) have back
   flips (87_03, 87_04, 88_01), a side flip (90_08, a low one with the legs split, more like an aerial), cartwheels (49_06 to 49_08, 90_02 to 90_04, 87_05), a cartwheel straight into a
-  back flip (88_05, 0 to 2.6 s in the file) and a back flip with a full twist (88_02, 26.0 to 27.35 s).
+  back flip (88_05, 0 to 2.6 s in the file), a back flip with a full twist (88_02, 26.0 to 27.35 s) and a butterfly kick (87_01). **No butterfly twist** was found on Dec 28, 2026 that may be used: not there, not in PkVision, not in a search of GitHub,
+  Zenodo and Wikimedia. Sets that have one are made from other people's public videos.
 
 The clips used so far are in the `.csv` files, on their `source` line.
 
@@ -75,6 +76,9 @@ python3 scripts/video_reference/bake.py joints.npz back-flip gym \
 python3 scripts/video_reference/bake.py 87_03.bvh back-flip cmu-87_03 --by "..." --source "..."
 ```
 
+When there is more in the file than the trick, `--cut FROM TO` takes a part of it. When the camera walks along, the floor seems to
+rise or sink and the flight comes out wrong: read off the film when the feet leave and come back, and give it as `--feet OFF ON`.
+
 Read what it prints:
 
 | It says | Fine | Otherwise |
@@ -103,7 +107,7 @@ In `motion_guard/requirements.md`, under the scene:
 
 Each number may be that far outside what the people on file do. The numbers are in `TRAITS` in
 `examples/motion_guard/person.rs`. Leave out what the clip can't tell: the landing and the height of a trick that
-came off a box, or the turn of a double when the game does a single.
+came off a box, or the turn of a double when the game does a single. Count the turns yourself: a double cork is easily taken for a single.
 
 A side flip needs numbers of its own: the ones that say `turned` are about the axis from left to right, and a side flip turns
 about the one from back to front. `flipped_` finds the axis by itself.

@@ -101,7 +101,8 @@ def read_video(path, args):
     hip = 0.5 * (P[:, I["l_hip"]] + P[:, I["r_hip"]])
     P = P + (hip / hip[:, 2:] * (smooth(hip[:, 2:], 10.0) - hip[:, 2:]))[:, None]
     P = np.einsum("tij,tkj->tki", turned, P) * [1, -1, -1]
-    return P, t, apart, unc.mean(1)
+    keep = (t >= args.cut[0]) & (t <= args.cut[1])
+    return P[keep], t[keep] - t[keep][0], apart[keep], unc.mean(1)[keep]
 
 
 def read_bvh(path, args):
@@ -179,8 +180,12 @@ def lowest(P, side):
     return np.min([p[:, 1] for p in pts], 0)
 
 
-def flight(P, t, guess=None):
+def flight(P, t, guess=None, seen=None):
     """Last frame on the floor, first frame back on it. Around the highest moment of the body."""
+    if seen:
+        low = np.minimum(lowest(P, "l_"), lowest(P, "r_"))
+        a, b = (int(np.argmin(abs(t - s))) for s in seen)
+        return a, b, (low[a - 1], low[b])
     com = center_of_mass(P)[:, 1]
     top = int(np.argmin(abs(t - guess))) if guess is not None else int(com.argmax())
     low = np.minimum(lowest(P, "l_"), lowest(P, "r_"))
@@ -350,6 +355,8 @@ def main():
     p.add_argument("name", help="short name of this take")
     p.add_argument("--cut", type=float, nargs=2, default=(0, 1e9), help="part of a recording to use (s)")
     p.add_argument("--top", type=float, help="about when the body is highest (s), if it isn't the highest moment")
+    p.add_argument("--feet", type=float, nargs=2, metavar=("OFF", "ON"), help="when the feet leave the floor and come back (s after the cut), "
+                   "read off the film: for a camera that walks, whose floor seems to rise or sink")
     p.add_argument("--rest", type=float, help="a moment (s) at which the person stands straight, for recordings without a rest pose")
     p.add_argument("--clock", type=float, help="how many times slower than the file to play (default: from free fall)")
     p.add_argument("--mirror", action="store_true", help="swap left and right, for a person who goes round the other way than the game")
@@ -375,7 +382,7 @@ def main():
     )
     size = (np.linalg.norm(OFF[14]) + np.linalg.norm(OFF[15])) / leg(P)
     P, rest = P * size, rest * size
-    off, on, ground = flight(P, t, args.top)
+    off, on, ground = flight(P, t, args.top, args.feet)
     fall, _ = free_fall(center_of_mass(smooth(P, 1.0)), t, off + 1, on - 1)
     clock = args.clock or np.sqrt(max(-fall[1], 0.1) / G)
     t = (t - t[0]) * clock
@@ -383,7 +390,7 @@ def main():
     P, apart, t = resample(P, t, to), resample(apart, t, to), to
     P = smooth(P, args.smooth)
     com = center_of_mass(P)
-    off, on, ground = flight(P, t, args.top and args.top * clock)
+    off, on, ground = flight(P, t, args.top and args.top * clock, args.feet and [s * clock for s in args.feet])
     acc, miss = free_fall(com, t, off + 1, on - 1)
     turn = np.degrees(np.arctan2(np.hypot(acc[0], acc[2]), -acc[1]))
     print(f"off the floor {t[off]:.2f} s, back {t[on]:.2f} s, in the air {t[on] - t[off]:.2f} s")
