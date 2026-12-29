@@ -246,10 +246,15 @@ fn whoever_lies_face_down_pushes_up_from_the_front() {
 /// for that: the second hand never got down, and most pushes off the hands ended in a fall.
 #[test]
 fn a_run_turns_into_the_cartwheel_on_the_way_down() {
+    const TRIES: usize = 96;
     let mut fell = vec![];
-    for i in 0..24 {
-        let (run, push) = (0.5 + 0.05 * (i % 6) as f32, 0.30 + 0.06 * (i / 6) as f32);
-        let mut w = standing();
+    for i in 0..TRIES {
+        let (run, push) = (0.5 + 0.05 * (i % 6) as f32, 0.30 + 0.06 * (i / 6 % 4) as f32);
+        // Each from four starts a hair apart: about one landing in a hundred is lost, and which one differs between processors.
+        let mut w = ParkourWorld::new_runway_at(vector![0.0004 * (i / 24) as f32, 0.94, 0.0]);
+        for _ in 0..30 {
+            w.step(DT, LimbInput::default());
+        }
         let mut hands = [0.0f32; 2];
         let mut turned = [0.0f32; 2];
         let mut fall = false;
@@ -288,5 +293,5 @@ fn a_run_turns_into_the_cartwheel_on_the_way_down() {
             fell.push(i);
         }
     }
-    assert!(fell.len() <= 1, "pushing off the hands ends in a fall: {fell:?}");
+    assert!(fell.len() * 24 <= TRIES, "pushing off the hands ends in a fall: {fell:?}");
 }
