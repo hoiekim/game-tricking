@@ -2384,7 +2384,7 @@ impl ParkourWorld {
             (sh_stiff * g, sh_damp * g.sqrt(), el_stiff * g, el_damp * g.sqrt())
         };
         let torso_rot_inv = self.rigid_body_set[torso_h].rotation().inverse();
-        let cart_full = self.cart_full_arms();
+        let cart_full = self.cart_full_arms().or_else(|| self.corkscrew_arms());
         let apply_shoulder = |joint_h: ImpulseJointHandle,
                               uarm_h: RigidBodyHandle,
                               euler: [f32; 3],
@@ -2621,8 +2621,11 @@ impl ParkourWorld {
         let max_ground_speed = 6.2 - 3.0 * self.ground_tuck;
         let cmd = vector![input.move_dir[0], 0.0, -input.move_dir[1]] * max_ground_speed;
         let cmd_speed = cmd.norm();
+        let winds_up = self.corkscrew_faces(heading_fwd);
         let mut desired_vel = if self.push.is_side_flip() && cmd_speed > 1e-3 {
             cmd * 0.72
+        } else if let Some((_, _, back)) = winds_up {
+            pelvis_linvel * (-back / pelvis_linvel.norm().max(back))
         } else if let Some(keeps) = self.plants_both_feet() {
             pelvis_linvel.cap_magnitude(max_ground_speed) * keeps
         } else if cmd_speed > 1e-3 {
@@ -2672,9 +2675,10 @@ impl ParkourWorld {
         } else {
             vertical_support * support_scale
         };
-        let fx = ((desired_vel.x - pelvis_linvel.x) * horiz_gain).clamp(-560.0, 560.0)
+        let most = if winds_up.is_some() { crate::corkscrew_form::BRAKES } else { 560.0 };
+        let fx = ((desired_vel.x - pelvis_linvel.x) * horiz_gain).clamp(-most, most)
             * propulsion_scale;
-        let fz = ((desired_vel.z - pelvis_linvel.z) * horiz_gain).clamp(-560.0, 560.0)
+        let fz = ((desired_vel.z - pelvis_linvel.z) * horiz_gain).clamp(-most, most)
             * propulsion_scale;
 
         let target_up = vector![
@@ -2690,7 +2694,8 @@ impl ParkourWorld {
         let local_fwd_xz = vector![local_fwd.x, 0.0, local_fwd.z];
         let yaw_err = if local_fwd_xz.norm_squared() > 1e-4 {
             let lf = local_fwd_xz.normalize();
-            lf.cross(&heading_fwd).y.atan2(lf.dot(&heading_fwd))
+            let to = winds_up.map_or(heading_fwd, |w| w.0);
+            lf.cross(&to).y.atan2(lf.dot(&to)) * winds_up.map_or(1.0, |w| w.1)
         } else {
             0.0
         };

@@ -667,6 +667,12 @@ impl ParkourWorld {
             let room = (corkscrew::LEG_STRAIGHT - telem.height_above_ground).max(0.05);
             let (from, to) = (com_vel.y.max(0.0), self.push.target_vel[1]);
             self.push.extend_time = (2.0 * room / (from + to).max(1.0)).clamp(0.05, 0.16);
+            // The step takes the run's speed. The leg pushes on in the same direction, or it would jump on the spot.
+            let short = corkscrew::TRAVELS * self.push.running - com_vel.dot(&fwd);
+            if short > 0.0 {
+                self.push.target_vel[0] += fwd.x * short;
+                self.push.target_vel[2] += fwd.z * short;
+            }
         }
         self.push.phase = PushPhase::Extend;
         self.push.time = 0.0;
