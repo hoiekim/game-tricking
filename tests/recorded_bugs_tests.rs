@@ -205,3 +205,39 @@ fn a_flip_saved_after_bracing_counts_and_a_fallen_one_does_not() {
         assert_eq!(play(FallPhase::None, true, 1.0, 0.2, 0.3), counted, "after {end:?}");
     }
 }
+
+/// Out of a deep split, face down, the body used to flip over onto its back to get up from there.
+#[test]
+fn whoever_lies_face_down_pushes_up_from_the_front() {
+    let mut d = Dice(4242);
+    let (mut lying, mut rolled) = (0, vec![]);
+    for i in 0..90 {
+        let mut r = || d.roll() * 2.0 - 1.0;
+        let keys = LimbInput {
+            torso_pitch: r(),
+            kick_left: r() > 0.0,
+            kick_right: r() > 0.0,
+            ..Default::default()
+        };
+        let mut w = standing();
+        w.launch_body(
+            vector![0.0, 1.7 + 0.5 * r(), 0.0],
+            Rotation::from_euler_angles(1.4 * r(), 0.5 * r(), r()),
+            vector![1.5 * r(), 2.0 * r(), 3.0 * r()],
+            vector![7.0 * r(), 3.0 * r(), 3.0 * r()],
+        );
+        let falls = (0..400).any(|f| w.step(DT, if f < 60 { keys } else { LimbInput::default() }).can_get_up);
+        let chest = w.rendered_bones().rot[2];
+        if !falls || (chest * bevy::math::Vec3::NEG_Z).y > -0.45 {
+            continue;
+        }
+        lying += 1;
+        w.step(DT, LimbInput { get_up: true, ..Default::default() });
+        let how = w.get_up.map(|g| g.describe()).unwrap_or_default();
+        if !how.starts_with("front") {
+            rolled.push((i, how));
+        }
+    }
+    println!("[face down] {lying} falls, {} got up another way", rolled.len());
+    assert!(lying > 15 && rolled.is_empty(), "of {lying} falls: {rolled:?}");
+}
