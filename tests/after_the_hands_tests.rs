@@ -1,5 +1,5 @@
 //! What a cartwheel turns into after the push on the hands: only what the player holds, thrown from the floor.
-use game_tricking::demo_scripts::{cart_front, cart_front_bent};
+use game_tricking::demo_scripts::{cart_front, cart_front_bent, cartwheel_and_jump};
 use game_tricking::physics::{BodyPart, LimbInput, ParkourWorld};
 use game_tricking::tricks::{RecognizedTrick, TrickDetector};
 use rapier3d::prelude::*;
@@ -45,6 +45,9 @@ struct Flight {
     faces: f32,
     named: Vec<(RecognizedTrick, bool)>,
     fell: bool,
+    /// The smallest angle between trunk and thighs in the air, and the smallest in the knees after it (deg; 180 is straight).
+    fold: f32,
+    knees: f32,
 }
 
 fn inertia(w: &ParkourWorld, axis: Vector<f32>) -> f32 {
@@ -58,10 +61,25 @@ fn inertia(w: &ParkourWorld, axis: Vector<f32>) -> f32 {
     BodyPart::ALL.iter().map(of).sum()
 }
 
+/// The angle between trunk and thighs, and the one in the knees (deg).
+fn folds(w: &ParkourWorld) -> (f32, f32) {
+    let part = |p| {
+        let at = w.rigid_body_set[w.part_handle(p)].position();
+        (at.translation.vector, at.rotation * Vector::y())
+    };
+    let (chest, up) = part(BodyPart::Torso);
+    let neck = chest + up * 0.2;
+    let legs = [(BodyPart::LeftThigh, BodyPart::LeftShin), (BodyPart::RightThigh, BodyPart::RightShin)].map(|(thigh, shin)| {
+        let ((at, thigh), (_, shin)) = (part(thigh), part(shin));
+        ((neck - at - thigh * 0.2).angle(&-thigh).to_degrees(), 180.0 - thigh.angle(&shin).to_degrees())
+    });
+    ((legs[0].0 + legs[1].0) / 2.0, (legs[0].1 + legs[1].1) / 2.0)
+}
+
 fn fly(input: impl Fn(f32) -> LimbInput, rate: f32, experience: f32) -> Flight {
     let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
     let mut d = TrickDetector::new(experience);
-    let mut f = Flight { over: 0.0, around: 0.0, momentum: [f32::MAX, 0.0], inertia: f32::MAX, faces: 0.0, named: vec![], fell: false };
+    let mut f = Flight { over: 0.0, around: 0.0, momentum: [f32::MAX, 0.0], inertia: f32::MAX, faces: 0.0, named: vec![], fell: false, fold: 180.0, knees: 180.0 };
     let (mut t, mut jumped, mut landed) = (0.0f32, None, false);
     while t < 4.6 {
         let dt = d.time_scale / rate;
@@ -84,6 +102,10 @@ fn fly(input: impl Fn(f32) -> LimbInput, rate: f32, experience: f32) -> Flight {
                     f.inertia = f.inertia.min(inertia(&w, l.normalize()));
                 }
             }
+            f.fold = f.fold.min(folds(&w).0);
+        } else if jumped.is_some_and(|j| t > j + 0.3 && t < j + 1.2) {
+            f.knees = f.knees.min(folds(&w).1);
+            landed = true;
         } else if jumped.is_some_and(|j| t > j + 0.3) {
             landed = true;
         }
@@ -194,4 +216,21 @@ fn a_cart_front_lands_at_any_frame_rate() {
             }
         }
     }
+}
+
+/// The knees give way about as far as a person's do from this high, and the feet stay where they came down.
+#[test]
+fn a_plain_jump_lands_deep_in_the_knees() {
+    for rate in [30.0, 60.0, 120.0, 144.0] {
+        let f = fly(cartwheel_and_jump, rate, 55.0);
+        assert!(!f.fell && (80.0..115.0).contains(&f.knees), "{rate} fps: {f:?}");
+    }
+}
+
+/// A recorded person folds to 54 degrees between trunk and thighs.
+#[test]
+fn a_cart_front_folds_like_a_person() {
+    let (tuck, bent) = (fly(cart_front, 60.0, 55.0), fly(cart_front_bent, 60.0, 55.0));
+    assert!(tuck.fold < 74.0, "{tuck:?}");
+    assert!(bent.fold < tuck.fold - 8.0, "{bent:?}");
 }

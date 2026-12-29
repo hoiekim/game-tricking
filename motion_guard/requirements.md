@@ -168,7 +168,7 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Asked:** Dec 24, 2026; updated Dec 25, 2026 (light hand push, explosive jump off both feet). Dec 28, 2026: a lower jump, and the landing bent forward.
 
 ### cart-front: Cart-front
-- **Wanted:** The cartwheel, the push and the jump of the Cart-Full, and then only a tuck: half way round the way the body came off the hands, forward over in a tuck, and down on the feet facing the way of the run, chest forward.
+- **Wanted:** The cartwheel, the push and the jump of the Cart-Full, and then only a tuck: half way round the way the body came off the hands, forward over in a tuck as tight as a person's, and down on the feet facing the way of the run, chest forward.
 - **Look for:** A twist that starts or stops in mid-air without a cause, more than half a turn, a landing to the side or backward, legs that open too late, a jump much higher than a person's.
 - **Limits:** `recognised = 1`, `fell = 0`, `flip >= 400`, `twist 150..330`, `braced_going_up = 0`, `peak 1.5..2.0`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
 - **Asked:** Dec 28, 2026: after the push only what the player holds, tuck alone for a cart-front.
@@ -180,8 +180,8 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Asked:** Dec 28, 2026: bend and tuck should be an even faster front.
 
 ### cartwheel-jump: Cartwheel and a jump
-- **Wanted:** The same push with no key after it: a jump off both feet, facing back, without a flip or a twist.
-- **Look for:** Any flip or twist, a landing on one leg.
+- **Wanted:** The same push with no key after it: a jump off both feet, facing back, without a flip or a twist, and down on both feet with the knees bent to about a right angle.
+- **Look for:** Any flip or twist, a landing on one leg or on stiff legs, a step to catch it.
 - **Limits:** `recognised = 1`, `fell = 0`, `flip <= 300`, `twist <= 150`, `braced_going_up = 0`, `peak 1.3..1.8`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
 - **Asked:** Dec 28, 2026: the push alone must not start a twist.
 

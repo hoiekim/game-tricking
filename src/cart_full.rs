@@ -20,9 +20,11 @@ const PUSH_TIME: f32 = 0.16;
 const JUMP: f32 = 4.22;
 const JUMP_ALONG: f32 = 0.59;
 /// The same for a cart-front, and how far the trunk has turned over by then (deg) and leans to the side it turns to (rad).
-const FRONT_ALONG: f32 = 0.48;
-const FRONT_LEAN: f32 = 344.2;
-const LEANS_ASIDE: f32 = 0.23;
+const FRONT_ALONG: f32 = 0.264;
+/// A plain jump goes nearly straight up, so that it can come down deep in the knees and stay there.
+const PLAIN_ALONG: f32 = 0.305;
+const FRONT_LEAN: f32 = 346.8;
+const LEANS_ASIDE: f32 = 0.260;
 /// The toes leave the floor this long after the legs are straight (s), and reach this far below the soles (m).
 const TOES_LEAVE: f32 = 0.01;
 const TOES_REACH: f32 = 0.09;
@@ -39,39 +41,39 @@ const TWISTS: f32 = 380.0;
 /// Without a turn of the head: the hips turned with the hands from the side to the back, and nothing stops them there.
 /// The arms only end the turn once the body faces the way it runs, half way round (deg, and as a share of the flight).
 const HALF: f32 = 180.0;
-const HALF_BY: f32 = 0.30;
+const HALF_BY: f32 = 0.349;
 /// What that turn leaves in the jump (kg m2/s).
-const TURN_LEFT: f32 = 15.7;
+const TURN_LEFT: f32 = 15.34;
 /// What the feet give a cart-front to turn over with.
-const TURN_OVER_FRONT: f32 = 0.152;
+const TURN_OVER_FRONT: f32 = 0.147;
 /// The jump throws a flip when a key for one is held this long before the feet leave the floor (s), and takes this
 /// long to change its mind (s).
 const DECIDES: f32 = 0.05;
 const THROWS_IN: f32 = 0.06;
 /// A front flip pulls its legs in once the body has turned this far around (deg), and takes this long for it (s).
-const FOLDS_FROM: f32 = 96.5;
+const FOLDS_FROM: f32 = 107.7;
 const FOLDS_IN: f32 = 0.128;
 /// It opens in time to come down with the trunk turned over this far (deg), as well as the eyes can tell: how fast it
 /// opens or pulls in again for a turn that will be too much or too little. The inertia when open (kg m2), the time in
 /// which it still turns like a ball (s), and from how far over it can see the floor (deg).
-const FRONT_LANDS: f32 = 365.0;
-const SEES: f32 = 2.6;
-const OPEN_FRONT: f32 = 8.7;
-const HALF_OPEN: f32 = 0.08;
+const FRONT_LANDS: f32 = 363.5;
+const SEES: f32 = 6.03;
+const OPEN_FRONT: f32 = 8.670;
+const HALF_OPEN: f32 = 0.090;
 const OPENS_PAST: f32 = 100.0;
 /// The legs reach for the floor for this long (s), and give up a long kick this long before it (s). They reach out
 /// this much less for every degree that the trunk will hang back more than this (deg).
 const REACHES_AT: f32 = 0.08;
-const KICKS_UNTIL: f32 = 0.113;
-const FRONT_REACHES: f32 = -0.32;
-const FRONT_REACHES_FROM: f32 = -9.0;
+const KICKS_UNTIL: f32 = 0.107;
+const FRONT_REACHES: f32 = 0.036;
+const FRONT_REACHES_FROM: f32 = -10.46;
 /// Folded up in a jump without a flip, the legs come down again this long before the floor (s).
 const UNFOLDS_BEFORE: f32 = 0.22;
 /// Trunk at the end of a jump that throws no flip (deg).
-const STRAIGHT_UP: f32 = 395.0;
+const STRAIGHT_UP: f32 = 397.3;
 /// How fast a plain jump leaves the floor still turning over, in radians per second times the
 /// body's inertia: enough to bring it from that lean to upright by the time it lands.
-const UPRIGHT_AGAIN: f32 = 2.0;
+const UPRIGHT_AGAIN: f32 = 2.40;
 /// Arms and legs take this long to wrap up or let go (s).
 const WRAPS_IN: f32 = 0.10;
 const TWISTED_BY: f32 = 0.2;
@@ -493,11 +495,12 @@ const WRAP: [[f32; 4]; 2] = [[0.20, -0.62, -0.34, 2.14], [0.04, 0.72, 0.30, 2.18
 
 /// Long and with the arms in, for as long as the body turns around on its own.
 const LONG: Shape = s(0.0, 0.05, [0.7, 0.05, 1.9], [0.05, -0.10]);
-/// The tuck, and the same with the back bent over the legs: a fifth less inertia, so it turns over a quarter faster.
-const BALL: Shape = s(-0.200, 0.1, [0.570, 0.089, 0.598], [1.929, -2.162]);
-const BENT: Shape = s(-1.473, 0.1, [0.435, -0.20, 1.087], [2.079, -2.171]);
+/// The tuck, and the same with the back bent over the legs: a sixth less inertia, so it turns over a fifth faster.
+/// A recorded person folds the hips to 54 deg between trunk and thigh; these reach about 65 and 50.
+const BALL: Shape = s(-0.608, 0.1, [0.625, -0.026, 0.966], [2.222, -2.334]);
+const BENT: Shape = s(-1.623, 0.1, [0.170, -0.20, 0.916], [2.402, -2.300]);
 /// Legs ahead for the floor. With time left before it they kick out long, and the arms go up: that turns the slowest.
-const OPENED: Shape = s(0.13, 0.0, [FRONT.open_arm, FRONT.open_out, FRONT.open_elbow], [1.052, -1.902]);
+const OPENED: Shape = s(0.158, 0.0, [FRONT.open_arm, FRONT.open_out, FRONT.open_elbow], [0.932, -1.911]);
 const KICKED: Shape = s(0.0, 0.0, [2.4, 0.4, 0.4], [0.35, -0.45]);
 /// Around its own axis without a flip the body turns like a top: long, over its feet.
 const TOP: Shape = s(-0.2, 0.05, [0.5, 0.7, 0.4], [0.3, -0.12]);
@@ -974,7 +977,13 @@ impl ParkourWorld {
         let share = (dt / left).clamp(0.0, 1.0);
         let up = JUMP * self.push_effort();
         let front = self.cartwheel.keys.0 == 0.0 && self.cartwheel.thrown > 0.5;
-        let along = if front { FRONT_ALONG } else { JUMP_ALONG };
+        let along = if front {
+            FRONT_ALONG
+        } else if self.cartwheel.keys.0 == 0.0 {
+            PLAIN_ALONG + (JUMP_ALONG - PLAIN_ALONG) * self.cartwheel.thrown
+        } else {
+            JUMP_ALONG
+        };
         let want_v = way * (along + (telem.speed_horiz * 0.016).min(0.06)) + V::y() * up;
         let trunk = [BodyPart::Pelvis, BodyPart::Torso, BodyPart::Head];
         // The trunk comes up over the feet and square to the run.
@@ -1133,7 +1142,9 @@ fn fades(t: f32, gone: f32) -> f32 {
 /// push the body up. It only sets aims. Whoever keeps the body on its feet does the pushing, through the soles.
 impl ParkourWorld {
     fn lands_as(&self) -> &'static Landing {
-        if self.cartwheel.thrown < 0.5 {
+        if self.cartwheel.thrown < 0.5 && self.cartwheel.twist[1].abs() > 1.5 {
+            &OUT_OF_A_TURN
+        } else if self.cartwheel.thrown < 0.5 {
             &OUT_OF_A_JUMP
         } else if self.cartwheel.front {
             &OUT_OF_A_FRONT
@@ -1248,7 +1259,11 @@ const OUT_OF_A_FRONT: Landing = Landing {
     elbow: FRONT.land_elbow,
 };
 
-const OUT_OF_A_JUMP: Landing = Landing { lean: [0.35, 0.6], gives: [0.30, 0.6], spine: -0.4, arm: [0.5, 0.45], elbow: 0.7 };
+/// Turned around by the head alone: some of that turn is still there, and a deep squat would tip over with it.
+const OUT_OF_A_TURN: Landing = Landing { lean: [0.580, 0.437], gives: [0.292, 0.400], spine: -0.446, arm: [0.812, 0.45], elbow: 0.7 };
+
+/// The knees bend to about a right angle, as they do under anyone who comes down from this high.
+const OUT_OF_A_JUMP: Landing = Landing { lean: [0.553, 0.972], gives: [0.597, 0.577], spine: -0.484, arm: [0.949, 0.45], elbow: 0.7 };
 
 fn landed_arm([up, out]: [f32; 2], side: f32) -> [f32; 3] {
     crate::falling::aim_arm(vector![side * out.sin(), -up.cos() * out.cos(), -up.sin() * out.cos()])

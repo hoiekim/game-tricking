@@ -122,7 +122,7 @@ A landing is stable, shaky or lost, depending on where the feet are and how the 
 
 ## Automated CI Suite
 
-All tests (181 integration tests across 24 suites—176 active, 5 `#[ignore]`—plus 68 unit tests in `src/` and `examples/motion_guard`) run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml), alongside motion-regression video checks in [`.github/workflows/motion-guard.yml`](.github/workflows/motion-guard.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
+All tests (189 integration tests across 25 suites—184 active, 5 `#[ignore]`—plus 68 unit tests in `src/` and `examples/motion_guard`) run automatically on every push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml), alongside motion-regression video checks in [`.github/workflows/motion-guard.yml`](.github/workflows/motion-guard.yml). See [docs/TESTING_AND_VERIFICATION.md](docs/TESTING_AND_VERIFICATION.md) for the full test breakdown and capture CLI reference.
 
 | Test Suite | Tests | Scope |
 | :--- | :---: | :--- |
