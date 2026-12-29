@@ -524,6 +524,8 @@ pub struct ParkourWorld {
     pub push: crate::push_off::PushOff,
     /// The front or back flip under way (flip_form.rs).
     pub flip: crate::flip_form::FlipForm,
+    /// The corkscrew under way (corkscrew_form.rs).
+    pub(crate) corkscrew: crate::corkscrew_form::Corkscrew,
     /// Previously applied joint targets for smooth slew-rate blending across conscious/subconscious transitions
     pub prev_pose: Option<crate::subconscious::CoordinatedPoseTargets>,
     /// Per-step tactile event flags pulsed on vault, roll, wall-kick, or touchdown
@@ -747,6 +749,7 @@ impl ParkourWorld {
             takeoff_drive: TakeoffDrive::default(),
             push: crate::push_off::PushOff::default(),
             flip: crate::flip_form::FlipForm::default(),
+            corkscrew: Default::default(),
             prev_pose: None,
             step_vaulted: false,
             step_cleared: false,
@@ -1366,6 +1369,7 @@ impl ParkourWorld {
             }
             self.hold_the_twist(&mut input);
             self.follow_landing(actual_dt);
+            self.follow_corkscrew(actual_dt, &input);
             self.momentum.update(actual_dt, &input);
             if pre.hands_grounded {
                 self.cartwheel.recent_hand_plant_timer = 0.22;
@@ -1706,6 +1710,7 @@ impl ParkourWorld {
             &pose_ctx,
         );
         self.shape_vault(&mut raw_pose);
+        self.shape_corkscrew(&mut raw_pose, &input, heading_fwd);
         self.shape_flip(&mut raw_pose, &input, telem);
         self.shape_side_flip(&mut raw_pose, telem.feet_grounded);
         self.visual.trick_wrist_pitch = [0.0; 2];
@@ -2254,6 +2259,7 @@ impl ParkourWorld {
             && (input.wants_hand_plant()
                 || (telem.hands_grounded && telem.torso_up_dot < 0.45 && !input.arm_tuck));
 
+        let wrapped = self.corkscrew_stays_wrapped();
         let tight_ball_tuck = input.arm_tuck
             && !telem.feet_grounded
             && !telem.hands_grounded
@@ -2293,7 +2299,9 @@ impl ParkourWorld {
             } else {
                 78.0 * g.sqrt()
             };
-            let (sp_stiff, sp_damp) = if self.vault.is_airborne() {
+            let (sp_stiff, sp_damp) = if wrapped {
+                (2534.0, 100.0)
+            } else if self.vault.is_airborne() {
                 (
                     crate::vault::SPINE_HOLDS,
                     2.0 * crate::vault::SPINE_HOLDS.sqrt(),
@@ -2301,7 +2309,7 @@ impl ParkourWorld {
             } else {
                 (sp_stiff, sp_damp)
             };
-            let (sp_y_stiff, sp_y_damp) = if self.safety_roll.is_active() {
+            let (sp_y_stiff, sp_y_damp) = if self.safety_roll.is_active() || wrapped {
                 (2400.0, 96.0)
             } else {
                 (800.0, 62.0)
@@ -2320,7 +2328,7 @@ impl ParkourWorld {
                 3400.0
             } else if in_cartwheel_motor {
                 2600.0
-            } else if tight_ball_tuck {
+            } else if tight_ball_tuck || wrapped {
                 2400.0
             } else {
                 (260.0 + 520.0 * self.subconscious.head) * g
@@ -2331,12 +2339,12 @@ impl ParkourWorld {
                 116.0
             } else if in_cartwheel_motor {
                 102.0
-            } else if tight_ball_tuck {
+            } else if tight_ball_tuck || wrapped {
                 98.0
             } else {
                 (36.0 + 30.0 * self.subconscious.head) * g.sqrt()
             };
-            let (neck_y_stiff, neck_y_damp) = if self.safety_roll.is_active() {
+            let (neck_y_stiff, neck_y_damp) = if self.safety_roll.is_active() || wrapped {
                 (2400.0, 96.0)
             } else {
                 (750.0, 58.0)
@@ -2349,7 +2357,7 @@ impl ParkourWorld {
         let wall_kick_arms = self.wall_kick.in_sequence() || self.wall_kick.foot_prep > 0.10;
         let (sh_stiff, sh_damp, el_stiff, el_damp) = if self.safety_roll.is_active() {
             (4600.0, 120.0, 4400.0, 114.0)
-        } else if input.arm_tuck {
+        } else if input.arm_tuck || wrapped {
             (7200.0, 130.0, 6400.0, 120.0)
         } else if wall_kick_arms {
             (4600.0, 114.0, 3400.0, 98.0)
@@ -2376,7 +2384,7 @@ impl ParkourWorld {
             (sh_stiff * g, sh_damp * g.sqrt(), el_stiff * g, el_damp * g.sqrt())
         };
         let torso_rot_inv = self.rigid_body_set[torso_h].rotation().inverse();
-        let cart_full = self.cart_full_arms();
+        let cart_full = self.cart_full_arms().or_else(|| self.corkscrew_arms());
         let apply_shoulder = |joint_h: ImpulseJointHandle,
                               uarm_h: RigidBodyHandle,
                               euler: [f32; 3],
@@ -2483,7 +2491,7 @@ impl ParkourWorld {
         let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) =
             if self.safety_roll.is_active() {
                 (7400.0, 142.0, 5200.0, 7400.0, 140.0)
-            } else if let Some([k, d]) = self.cart_full_legs() {
+            } else if let Some([k, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()) {
                 (k, d, k, 5200.0, 120.0)
             } else if input.arm_tuck && !telem.feet_grounded && !telem.hands_grounded {
                 (5200.0, 122.0, 4800.0, 4400.0, 110.0)
@@ -2526,7 +2534,7 @@ impl ParkourWorld {
                 knee_damp * g.sqrt(),
             )
         };
-        let hip_y_stiff = if let Some([k, _]) = self.cart_full_legs() {
+        let hip_y_stiff = if let Some([k, _]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()) {
             k
         } else if wall_kick_legs {
             4200.0
@@ -2535,7 +2543,7 @@ impl ParkourWorld {
         } else {
             1400.0
         };
-        let hip_y_damp = if let Some([_, d]) = self.cart_full_legs() {
+        let hip_y_damp = if let Some([_, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()) {
             d
         } else if wall_kick_legs {
             108.0
@@ -2613,8 +2621,11 @@ impl ParkourWorld {
         let max_ground_speed = 6.2 - 3.0 * self.ground_tuck;
         let cmd = vector![input.move_dir[0], 0.0, -input.move_dir[1]] * max_ground_speed;
         let cmd_speed = cmd.norm();
+        let winds_up = self.corkscrew_faces(heading_fwd);
         let mut desired_vel = if self.push.is_side_flip() && cmd_speed > 1e-3 {
             cmd * 0.72
+        } else if let Some((_, _, back)) = winds_up {
+            pelvis_linvel * (-back / pelvis_linvel.norm().max(back))
         } else if let Some(keeps) = self.plants_both_feet() {
             pelvis_linvel.cap_magnitude(max_ground_speed) * keeps
         } else if cmd_speed > 1e-3 {
@@ -2664,9 +2675,10 @@ impl ParkourWorld {
         } else {
             vertical_support * support_scale
         };
-        let fx = ((desired_vel.x - pelvis_linvel.x) * horiz_gain).clamp(-560.0, 560.0)
+        let most = if winds_up.is_some() { crate::corkscrew_form::BRAKES } else { 560.0 };
+        let fx = ((desired_vel.x - pelvis_linvel.x) * horiz_gain).clamp(-most, most)
             * propulsion_scale;
-        let fz = ((desired_vel.z - pelvis_linvel.z) * horiz_gain).clamp(-560.0, 560.0)
+        let fz = ((desired_vel.z - pelvis_linvel.z) * horiz_gain).clamp(-most, most)
             * propulsion_scale;
 
         let target_up = vector![
@@ -2682,7 +2694,8 @@ impl ParkourWorld {
         let local_fwd_xz = vector![local_fwd.x, 0.0, local_fwd.z];
         let yaw_err = if local_fwd_xz.norm_squared() > 1e-4 {
             let lf = local_fwd_xz.normalize();
-            lf.cross(&heading_fwd).y.atan2(lf.dot(&heading_fwd))
+            let to = winds_up.map_or(heading_fwd, |w| w.0);
+            lf.cross(&to).y.atan2(lf.dot(&to)) * winds_up.map_or(1.0, |w| w.1)
         } else {
             0.0
         };

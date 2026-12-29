@@ -32,14 +32,14 @@ impl DemoSequence {
                 ..Default::default()
             },
             DemoSequence::Corkscrew => {
-                // Phase 1 (0.00..0.47s): Sprint forward to build momentum
-                if t < 0.474 {
+                // Phase 1 (0.00..0.23s): Sprint forward to build momentum
+                if t < 0.234 {
                     LimbInput {
                         move_dir: [0.0, 1.0],
                         ..Default::default()
                     }
                 }
-                // Phase 2 (0.47..0.60s): Push with the kick, the arch and the arms together. The legs
+                // Phase 2 (0.23..0.60s): Push with the kick, the arch and the arms together. The legs
                 // coil first and the limbs are thrown as they extend, which is where the spin comes from.
                 else if t < 0.60 {
                     LimbInput {
@@ -53,7 +53,7 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 3 (0.60..1.40s): Toe-off at about 0.75 s, then airborne slow-mo! Turn head left + tight pencil wrap (arms across chest, legs pinched)
+                // Phase 3 (0.60..1.40s): Toe-off at about 0.80 s, then airborne slow-mo! Turn head left + tight pencil wrap (arms across chest, legs pinched)
                 else if t < 1.40 {
                     LimbInput {
                         head_turn: -1.0,
