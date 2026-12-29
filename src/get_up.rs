@@ -498,6 +498,9 @@ const LANDMARKS: [(usize, f32); 11] = [
     (19, 1.0),
 ];
 
+/// In a cartwheel the body is still on its way over the hands until it has turned this far (deg).
+const GOES_OVER: f32 = 200.0;
+
 impl ParkourWorld {
     /// The bones as rendered right now. The simulated body is a set of capsules, so in a fall
     /// whatever the skin has below the floor is lifted out of it.
@@ -518,7 +521,16 @@ impl ParkourWorld {
         const MAX_DROP: f32 = 0.14;
         const HOLDS_ON: f32 = 0.07;
         /// (Out of a run the arms are led by `carry_over_hands`, which needs less.)
-        const RUNNING: [f32; 2] = [0.115, 0.015];
+        const RUNNING: [f32; 2] = [0.145, 0.015];
+        /// Out of a run the palm goes down at most this far ahead and aside of where the shoulder will be by then (m),
+        /// which is this high (m), and the arm turns toward that place within this time (s).
+        const FIRST_HAND: [f32; 2] = [0.19, 0.04];
+        const SECOND_HAND: [f32; 2] = [0.22, 0.03];
+        const SHOULDER_AT: f32 = 0.42;
+        const TURNS_IN: f32 = 0.07;
+        /// How fast it comes down the last bit (1/s, and at least 1 m/s), and how high it waits for the shoulder (m).
+        const SETTLES: f32 = 30.0;
+        const WAITS_AT: f32 = 0.06;
         let [max_drop, holds_on] = if self.cartwheel.running { RUNNING } else { [MAX_DROP, HOLDS_ON] };
         let telem = self.compute_telemetry();
         let wants_plant = input.wants_hand_plant();
@@ -574,7 +586,10 @@ impl ParkourWorld {
         // with zero single-frame vertical body jolts!
         let mut target_drop = 0.0_f32;
         let min_foot_clear = telem.left_foot_pos[1].min(telem.right_foot_pos[1]) - telem.ground_y;
-        let exit_drop_w = if self.cartwheel.inverted {
+        // (Out of a run it is on the way over the hands for longer than that, with a foot still near the floor.)
+        let runs = self.cartwheel.running && !in_roll_plant;
+        let going_over = runs && self.cartwheel_turned() < GOES_OVER;
+        let exit_drop_w = if self.cartwheel.inverted && !going_over {
             if telem.feet_grounded {
                 0.0
             } else {
@@ -611,7 +626,8 @@ impl ParkourWorld {
                     can_latch && !self.visual.ground_hand_released[k] && clear <= 0.36;
                 if locked || near_contact {
                     let target_xz = self.visual.ground_hands[k]
-                        .map(|h| Vec3::new(h.at[0], floor + GROUND_PALM_H, h.at[2]))
+                        .map(|h| if runs { h.spot } else { h.at })
+                        .map(|at| Vec3::new(at[0], floor + GROUND_PALM_H, at[2]))
                         .unwrap_or(Vec3::new(w.x, floor + GROUND_PALM_H, w.z));
                     let horiz = (target_xz.x - s.x).hypot(target_xz.z - s.z);
                     // Stay straight (~99.6% reach) while approaching the floor; once planted,
@@ -629,7 +645,7 @@ impl ParkourWorld {
                 }
             }
         }
-        let drop_alpha = 1.0 - (-22.0 * dt).exp();
+        let drop_alpha = 1.0 - (if runs { -40.0 } else { -22.0 } * dt).exp();
         let drop_cap = if target_drop > prev_drop { 2.45 * dt } else { 1.85 * dt };
         let drop_step = ((target_drop - prev_drop) * drop_alpha).clamp(-drop_cap, drop_cap);
         self.visual.ground_hand_drop = (prev_drop + drop_step).clamp(0.0, max_drop);
@@ -677,6 +693,27 @@ impl ParkourWorld {
                 }
             }
             land
+        };
+        // Out of a run: under the palm that carries the body, as near as the arm that is seen can hold on to it for as
+        // long as the shoulder passes over it.
+        let torso = &self.rigid_body_set[self.part_handle(BodyPart::Torso)];
+        let aim = |k: usize, s: Vec3, floor: f32, w: Vec3| -> Vec3 {
+            let v = torso.velocity_at_point(&point![s.x, s.y, s.z]);
+            let time = ((s.y - floor - SHOULDER_AT) / (-v.y).max(0.5)).clamp(0.0, 0.25);
+            let then = Vec3::new(s.x + v.x * time, 0.0, s.z + v.z * time);
+            let palm = match self.cartwheel.hand_anchor[k] {
+                Some(a) => Vec3::new(a[0], 0.0, a[2]),
+                None if runs => {
+                    let p = if k == 0 { telem.left_hand_pos } else { telem.right_hand_pos };
+                    Vec3::new(p[0], 0.0, p[2])
+                }
+                None => Vec3::new(w.x, 0.0, w.z),
+            };
+            let off = palm - then;
+            let [ahead, aside] = if (k == 0) == (self.cartwheel.roll_sign < 0.0) { FIRST_HAND } else { SECOND_HAND };
+            then + tdir * off.dot(tdir).clamp(-0.05, ahead)
+                + tside * off.dot(tside).clamp(-aside, aside)
+                + Vec3::Y * (floor + GROUND_PALM_H)
         };
         let cw_back = Vec3::new(self.cartwheel.chest_yaw.sin(), 0.0, self.cartwheel.chest_yaw.cos());
         let compute_fingers = |k: usize, mid: usize| -> Vec3 {
@@ -747,6 +784,7 @@ impl ParkourWorld {
                                     weight: 1.0,
                                     planted: true,
                                     lifting: false,
+                                    spot: at.to_array(),
                                 });
                             }
                         }
@@ -766,6 +804,7 @@ impl ParkourWorld {
                                 weight: if self.cartwheel.from_bend { 0.06 } else { 0.02 },
                                 planted: false,
                                 lifting: false,
+                                spot: aim(k, s, floor, w).to_array(),
                             });
                         }
                     }
@@ -775,6 +814,32 @@ impl ParkourWorld {
                     // spot at full straight-arm extension so the elbow stays straight until touchdown!
                     if !can_latch || self.visual.ground_hand_released[k] || clear > 1.15 {
                         h.lifting = true;
+                    } else if runs {
+                        // The straight arm points at its place on the floor, and comes down right there.
+                        let straight_r = (reach - 0.005).max(0.05);
+                        let spot = Vec3::from_array(h.spot);
+                        let near = smootherstep((h.at[1] - floor - 0.10) / 0.20);
+                        let spot = spot + (aim(k, s, floor, w) - spot).clamp_length_max(4.0 * dt * near);
+                        let to = spot - s;
+                        h.weight = (h.weight + dt / TURNS_IN).min(1.0);
+                        h.spot = spot.to_array();
+                        let mut at = s + to.clamp_length_max(straight_r);
+                        // Slower near the floor, and not all the way down before the arm is long enough: then it comes
+                        // down once and never goes up again.
+                        let high = h.at[1] - spot.y;
+                        let short = smootherstep((to.length() - reach - 0.005) / 0.03);
+                        at.y = at
+                            .y
+                            .max(h.at[1] - (high * (1.0 - (-SETTLES * dt).exp())).max(dt))
+                            .max(spot.y + WAITS_AT * short);
+                        h.at = at.to_array();
+                        let desired_f = compute_fingers(k, mid);
+                        let prev_f = Vec3::from_array(h.fingers);
+                        h.fingers = prev_f.lerp(desired_f, (dt * 18.0).min(1.0)).normalize_or(desired_f).to_array();
+                        if to.length() <= reach + 0.012 && at.y - spot.y < 0.012 && h.weight >= 1.0 {
+                            h.at = spot.to_array();
+                            h.planted = true;
+                        }
                     } else {
                         let ramp_hi = if self.cartwheel.from_bend { 1.00 } else { 0.58 };
                         let ramp_lo = if self.cartwheel.from_bend { 0.24 } else { 0.15 };
@@ -988,7 +1053,13 @@ impl ParkourWorld {
                     let straight_r = (reach - 0.002).max(0.05);
                     if d > 1e-4 && d < straight_r {
                         let ext = j[root] + (to / d) * straight_r;
-                        if ext.y >= 0.04 { ext } else { raw_blend }
+                        if ext.y < 0.04 {
+                            raw_blend
+                        } else if self.cartwheel.running {
+                            ext.lerp(raw_blend, u)
+                        } else {
+                            ext
+                        }
                     } else {
                         raw_blend
                     }
@@ -1000,6 +1071,16 @@ impl ParkourWorld {
             let hint = (j[root] + target_at) * 0.5 + elbow_dir * 0.35;
             there.reach(root, mid, end, hint, target_at);
             let flat_hand = crate::character::palm_orientation(k, Vec3::NEG_Y, fingers);
+            if (h.planted || self.cartwheel.running) && !self.safety_roll.is_active() {
+                // Turning the forearm for the palm moves the wrist a little: once more, for it to stay where it is.
+                for _ in 0..3 {
+                    let mut turned = there;
+                    turned.rot[mid] = crate::character::pronate_forearm(there.rot[mid], flat_hand, 0.85 * u);
+                    let off = target_at - turned.joints()[end];
+                    let goal = there.joints()[end] + off;
+                    there.reach(root, mid, end, hint, goal);
+                }
+            }
             there.rot[mid] = crate::character::pronate_forearm(there.rot[mid], flat_hand, 0.85 * u);
             there.rot[end] = flat_hand;
             for b in [root, mid, end] {
@@ -1029,6 +1110,16 @@ impl ParkourWorld {
         if let Some(moment) = self.visual.foot_lock.run_moment() {
             crate::motion_edits::apply_to_pose(&self.visual.foot_lock.edit, moment, &mut pose);
             self.edit_run_pose(moment, &mut pose);
+        }
+        if self.cartwheel.running
+            && self.visual.ground_hand_drop > 0.0
+            && self.fall.phase == FallPhase::None
+            && self.cartwheel_turned() < GOES_OVER
+        {
+            // The hips sink for the arms, and the knee of a leg that is still near the floor gives way for it.
+            let j = pose.joints();
+            let floors = [15, 19].map(|b: usize| self.sample_surface_y(j[b].x, j[b].y + 0.35, j[b].z, 2.0));
+            pose.keep_feet_above(floors, 1.0);
         }
         if matches!(self.fall.phase, FallPhase::Bracing | FallPhase::Limp) && p.y < 3.0 + self.fall.floor {
             let joints = pose.joints();

@@ -377,6 +377,8 @@ pub(crate) struct GroundHand {
     pub weight: f32,
     pub planted: bool,
     pub lifting: bool,
+    /// Out of a run: the place on the floor that the arm reaches for, all the way down.
+    pub spot: [f32; 3],
 }
 
 /// High-level movement mode currently governing the character.
@@ -2275,6 +2277,7 @@ impl ParkourWorld {
             && !input.arm_tuck
             && self.has_real_airborne_spin();
         let firm_trick_land = trick_landing_pose > 0.05;
+        let back = self.cart_full_back();
         if let Some(j) = self.impulse_joint_set.get_mut(self.rig.joints.spine) {
             let t = sph_targets(pose.spine);
             let g = gain(auth.torso);
@@ -2319,6 +2322,9 @@ impl ParkourWorld {
             } else {
                 (800.0, 62.0)
             };
+            let back = back.map(|b| b[0]);
+            let [sp_stiff, sp_damp] = back.unwrap_or([sp_stiff, sp_damp]);
+            let [sp_y_stiff, sp_y_damp] = back.map_or([sp_y_stiff, sp_y_damp], |b| b.map(|x| 0.5 * x));
             j.data.set_motor_position(JointAxis::AngX, t[0], sp_stiff, sp_damp);
             j.data.set_motor_position(JointAxis::AngY, t[1], sp_y_stiff, sp_y_damp);
             j.data.set_motor_position(JointAxis::AngZ, t[2], sp_stiff, sp_damp);
@@ -2354,6 +2360,7 @@ impl ParkourWorld {
             } else {
                 (750.0, 58.0)
             };
+            let [neck_stiff, neck_damp] = back.map_or([neck_stiff, neck_damp], |b| b[1]);
             j.data.set_motor_position(JointAxis::AngX, t[0], neck_stiff, neck_damp);
             j.data.set_motor_position(JointAxis::AngY, t[1], neck_y_stiff, neck_y_damp);
             j.data.set_motor_position(JointAxis::AngZ, t[2], neck_stiff, neck_damp);
