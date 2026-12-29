@@ -119,6 +119,22 @@ impl Starts {
         (0..n).any(|i| (0..i).any(|j| between(&self.spots[i], &self.spots[j]).iter().any(|&d| d > SLACK)))
     }
 
+    /// The lowest and the highest `key` of all starts.
+    pub fn range(&self, key: &str) -> Option<(f32, f32)> {
+        let k = self.keys.iter().position(|x| x == key)?;
+        self.values.iter().map(|v| (v[k], v[k])).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    /// How far the joints of any start get from those of the scene as it is (m), look after look.
+    pub fn spread(&self) -> Vec<f32> {
+        let Some(as_it_is) = self.spots.get(self.spots.len() / 2) else { return Vec::new() };
+        let mut out = vec![0.0f32; as_it_is.len() / N];
+        for s in &self.spots {
+            out.iter_mut().zip(between(s, as_it_is)).for_each(|(o, d)| *o = o.max(d));
+        }
+        out
+    }
+
     /// In how many starts `key` is what `is` says; `None` if it wasn't measured.
     pub fn count(&self, key: &str, is: impl Fn(f32) -> bool) -> Option<Share> {
         let k = self.keys.iter().position(|x| x == key)?;

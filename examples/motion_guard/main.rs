@@ -423,6 +423,32 @@ mod tests {
         assert!(verdict(&RunEdits::parse(&back).unwrap()).needs_a_look());
     }
 
+    /// GitHub's machine rounds differently, so that it plays another of the falls in the kept version.
+    #[test]
+    fn another_of_the_kept_falls_is_no_change_but_another_motion_is() {
+        let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("motion_guard/baseline");
+        let verdicts = |id: &str, edits: &RunEdits, nudges: &[f32]| -> Vec<Verdict> {
+            let list = scenes(&[id.into()]).unwrap();
+            let (req, scene) = &list[0];
+            let base = Baseline::load(&kept, id).unwrap().unwrap();
+            let starts = compare::starts(scene, &scene.play(0.0, edits), Some(&base));
+            side_by_side(nudges, cores(), |&n| {
+                let played = scene.play(n, edits);
+                let values = measure::measure(scene, &played);
+                compare::judge(scene, req, &played, &values, starts.as_ref(), Some(&base)).verdict
+            })
+        };
+        let others: Vec<f32> = (-20..20).map(|i| (i as f32 + 0.5) * 0.23).collect();
+        for id in ["trip-pallets-jog", "wall-hit-jog", "wall-hit-sprint"] {
+            let odd = verdicts(id, RunEdits::shipped(), &others).iter().filter(|v| **v == Verdict::Changed).count();
+            println!("[another machine] {id}: {odd} of {} read as changed", others.len());
+            assert!(odd <= 1, "{id}: {odd}");
+        }
+        let less: String = (0..10).map(|i| format!("key,sprint,trunk_lean,{:.2},-6\n", i as f32 / 20.0)).collect();
+        let less = verdicts("wall-hit-sprint", &RunEdits::parse(&less).unwrap(), &others[..8]);
+        assert!(less.iter().all(|v| v.needs_a_look()), "{less:?}");
+    }
+
     #[test]
     fn the_same_motion_is_the_same_and_another_one_is_not() {
         let (list, other) = (scenes(&["jog".into()]).unwrap(), scenario::find("sprint").unwrap());

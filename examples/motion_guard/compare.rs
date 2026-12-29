@@ -411,7 +411,11 @@ pub fn judge(
         let name = measure::number(key).map_or(key, |n| n.name);
         let then = base.and_then(|b| b.number(key));
         let slack = measure::number(key).map_or(0.0, |n| n.slack);
-        let changed = then.is_some_and(|(v, by)| (now - v).abs() > slack.max(2.0 * by));
+        // (A scene that varies is one of many in the kept version, and another machine plays another
+        // one of them: no change as long as the kept starts did that too.)
+        let usual = base.and_then(|b| b.starts.as_ref()).and_then(|s| s.range(key));
+        let changed = then.is_some_and(|(v, by)| (now - v).abs() > slack.max(2.0 * by))
+            && usual.is_none_or(|(low, high)| now < low - slack || now > high + slack);
         let limit = req.limits.iter().find(|l| l.key == key);
         let breaks = limit.is_some_and(|l| !l.holds(now));
         if breaks {
@@ -473,10 +477,14 @@ pub fn judge(
         return Outcome { verdict, rows, distance: None, reasons, people: Vec::new() };
     };
     let d = distance(scene, &played.track, &base.track);
-    // Tenths of a second further apart than nudged starts ever are, and the average over those
+    // Tenths of a second further apart than nudged or kept starts ever are, and the average over those
     // that hardly vary.
     let wobble = |i: usize| base.wobble.get(i).or(base.wobble.last()).copied().unwrap_or(0.0);
-    let far = d.tenths.iter().enumerate().any(|(i, &x)| x > MOMENT_SLACK.max(3.0 * wobble(i)));
+    let spread = base.starts.as_ref().map(Starts::spread).unwrap_or_default();
+    // (A tenth of a second lies between two looks.)
+    let apart_at = |i: usize| spread.get(i).or(spread.last()).copied().unwrap_or(0.0);
+    let usual = |i: usize| (3.0 * wobble(i)).max(1.5 * apart_at(i).max(apart_at(i + 1)));
+    let far = d.tenths.iter().enumerate().any(|(i, &x)| x > MOMENT_SLACK.max(usual(i)));
     let calm: Vec<f32> = (0..d.tenths.len()).filter(|&i| wobble(i) < POSE_SLACK).map(|i| d.tenths[i]).collect();
     let off = !calm.is_empty() && calm.iter().sum::<f32>() / calm.len() as f32 > POSE_SLACK;
     let strayed = d.path > PATH_SLACK.max(3.0 * base.path_wobble);
