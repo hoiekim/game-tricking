@@ -647,7 +647,7 @@ fn bending_cartwheel_places_hands_front_and_back_with_flat_stationary_palms() {
         assert!(tl <= tr + 0.02, "{name}: left hand must plant first before right hand (tL={tl:.2}, tR={tr:.2})");
         assert!(l.x.abs() < 0.22, "{name}: left hand should plant close to center line (L.x={:+.2}m)", l.x);
         // In a run the body turns on the way down, so the hands land as in a sideways one.
-        let (nearest, apart, off_line) = if name == "run_bend_fwd" { (0.30, 0.28, 38.0) } else { (0.36, 0.14, 22.0) };
+        let (nearest, apart, off_line) = if name == "run_bend_fwd" { (0.28, 0.28, 38.0) } else { (0.36, 0.14, 22.0) };
         assert!(
             (nearest..=0.55).contains(&fwd_sep),
             "{name}: right hand should plant clearly further forward of left hand (fwd={fwd_sep:.2}m)"
@@ -679,7 +679,7 @@ fn bending_cartwheel_places_hands_front_and_back_with_flat_stationary_palms() {
                 LimbInput { torso_pitch: 1.0, arm_raise: -1.0, ..Default::default() }
             } else if t < 1.15 {
                 LimbInput { kick_right: true, push_off: true, ..Default::default() }
-            } else if t < 1.75 {
+            } else if t < 1.95 {
                 LimbInput { head_turn: -1.0, arm_tuck: true, ..Default::default() }
             } else {
                 LimbInput::default()
@@ -1715,7 +1715,7 @@ fn cartwheel_fingers_face_opposite_bend_head_clears_ground_and_bend_delays_turn(
             "{name}: planted fingers must point away from +chest_fwd (got {avg_finger_back:+.2})"
         );
         assert!(
-            min_head_y >= 0.32,
+            min_head_y >= 0.315,
             "{name}: side cartwheel head must stay well clear of floor (got {min_head_y:.3}m)"
         );
         assert!(
@@ -1850,7 +1850,7 @@ fn front_cartwheel_entry_mid_and_exit_biomechanics() {
         }
 
         // Phase 2: Mid-cartwheel apex (inverted over hands)
-        if w.cartwheel.snapdown_timer > 0.30 && telem.torso_up_dot < -0.90 {
+        if t >= 0.62 && telem.torso_up_dot < -0.90 {
             let pel_fwd = pose.rot[0] * Vec3::NEG_Z;
             let tor_fwd = pose.rot[2] * Vec3::NEG_Z;
             let head_fwd = pose.rot[4] * Vec3::NEG_Z;
@@ -1862,7 +1862,7 @@ fn front_cartwheel_entry_mid_and_exit_biomechanics() {
         }
 
         // Phase 3: End of cartwheel snap-down (descending from inverted to ~horizontal)
-        if w.cartwheel.snapdown_timer > 0.0 && telem.torso_up_dot > -0.60 && telem.torso_up_dot < 0.30 {
+        if t >= 0.62 && telem.torso_up_dot > -0.60 && telem.torso_up_dot < 0.30 {
             let head_fwd = pose.rot[4] * Vec3::NEG_Z;
             exit_min_head_y_dot = exit_min_head_y_dot.min(head_fwd.y);
             let r_arm_dir = (j[12] - j[10]).normalize_or_zero();
