@@ -2,19 +2,19 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-24
-commit,f6b9889
-note,The motion in the videos of f6b9889; Dec 24, 2026
-wobble,0.0000,0.0000,0.0001,0.0001,0.0001,0.0001,0.0001,0.0002,0.0002,0.0009,0.0037,0.0075,0.0129,0.0220,0.0547,0.0920,0.1181,0.1250,0.1170,0.1098,0.0999,0.0956,0.0971,0.0992,0.1010,0.1022
-path_wobble,0.0461
+date,2026-12-29
+commit,b420db8
+note,Dec 28 recording fixes, on the videos recording-bugs-compared.mp4 and changed-guard-scenes.mp4
+wobble,0.0000,0.0000,0.0001,0.0001,0.0001,0.0001,0.0001,0.0002,0.0002,0.0009,0.0028,0.0043,0.0064,0.0093,0.0126,0.0200,0.0220,0.0250,0.0361,0.0492,0.0674,0.0944,0.1245,0.1446,0.1478,0.1447
+path_wobble,0.0990
 fell,1.0000,0.0000
 braced_going_up,0.0000,0.0000
 brace_time,0.6500,0.0000
 impact,8.0548,0.0142
 hand_height,13.8810,0.0047
 face_to_ground,22.0995,0.0282
-rest_speed,0.0860,0.0800
-lying_height,17.6685,1.1264
-limb_gap,-6.6567,0.7985
-into_floor,1.8287,1.2319
-worst_jolt,20.5627,0.0171
+rest_speed,0.1904,0.1692
+lying_height,13.2281,3.3917
+limb_gap,0.3798,0.3313
+into_floor,2.4674,0.0795
+worst_jolt,20.0979,0.0169

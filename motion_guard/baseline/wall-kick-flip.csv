@@ -2,28 +2,28 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-28
-commit,3098f5d
-note,Approved current baselines; will rework later
-wobble,0.0000,0.0000,0.0001,0.0001,0.0000,0.0001,0.0002,0.0003,0.0003,0.0002,0.0003,0.0002,0.0003,0.0004,0.0007,0.0008,0.0009,0.0007,0.0011,0.0016,0.0107,0.0112,0.0075,0.0057,0.0065,0.0051,0.0064,0.0054,0.0049,0.0042
-path_wobble,0.0116
+date,2026-12-29
+commit,b420db8
+note,Dec 28 recording fixes, on the videos recording-bugs-compared.mp4 and changed-guard-scenes.mp4
+wobble,0.0000,0.0000,0.0001,0.0001,0.0000,0.0001,0.0002,0.0003,0.0003,0.0002,0.0003,0.0002,0.0003,0.0004,0.0007,0.0008,0.0009,0.0007,0.0008,0.0007,0.0006,0.0007,0.0008,0.0008,0.0010,0.0008,0.0008,0.0010,0.0020,0.0029
+path_wobble,0.0027
 crouch,10.3066,0.0017
 rise,207.7674,0.0169
 flight,1.1000,0.0000
-most_tilt,176.1609,0.0238
+most_tilt,176.1609,0.0237
 braced_going_up,0.0000,0.0000
-landing_tilt,30.3849,0.0851
+landing_tilt,30.3849,0.0843
 fell,0.0000,0.0000
-balance_time,1.1167,0.0167
-righted_from,4.2919,0.0979
+balance_time,1.3500,0.0000
+righted_from,5.7991,0.4018
 falls_at,12.4840,0.0002
 off_free_fall,13.3424,0.0005
-end_tilt,1.2513,0.1048
+end_tilt,5.7991,0.4018
 recognised,1.0000,0.0000
 flip,399.5851,0.1546
 twist,74.9260,0.0982
 peak,2.9412,0.0002
 lowest_head,116.8614,0.0486
-limb_gap,1.7752,0.3109
+limb_gap,1.6331,0.0105
 into_floor,5.4736,0.0722
-worst_jolt,14.7598,0.0018
+worst_jolt,14.7598,0.0016
