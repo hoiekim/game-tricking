@@ -186,7 +186,7 @@ impl PushOff {
     }
 
     /// It is the left leg.
-    pub(crate) fn turns_right(&self) -> bool {
+    pub fn turns_right(&self) -> bool {
         self.throw.kick_left
     }
 
@@ -556,6 +556,7 @@ impl ParkourWorld {
                 if self.push.time >= gather_time
                     && (block_yaw_ready || self.push.time >= gather_time + 0.06)
                     && support.count() > 0
+                    && (!self.push.is_corkscrew() || support.touching[usize::from(self.push.turns_right())])
                     && telem.pelvis_vel[1] > -0.6
                     && (!self.push.vaulting || self.last_foot_stands(&support) || self.push.time > gather_time + 0.12)
                 {
@@ -661,6 +662,12 @@ impl ParkourWorld {
             self.push.target_vel = self.vault_take_off(speed).into();
         }
         self.push.extend_time = (2.0 * stroke * FULL_STROKE / speed.max(1.0)).clamp(0.07, 0.16);
+        if kicked {
+            // The leg that stands is nearly straight, so its push ends when it has no length left.
+            let room = (corkscrew::LEG_STRAIGHT - telem.height_above_ground).max(0.05);
+            let (from, to) = (com_vel.y.max(0.0), self.push.target_vel[1]);
+            self.push.extend_time = (2.0 * room / (from + to).max(1.0)).clamp(0.05, 0.16);
+        }
         self.push.phase = PushPhase::Extend;
         self.push.time = 0.0;
         self.push.throw_left = 0.18;

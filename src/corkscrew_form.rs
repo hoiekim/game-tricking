@@ -34,24 +34,26 @@ type Row = (f32, [f32; 23]);
 /// With them the hands come as close to the chest, and the feet as close together, as the person's.
 #[rustfmt::skip]
 const CORKSCREW: &[Row] = &[
-    (-0.40, [-15.,   6.,  -3.,  -15.,   0.,   0.,  -40.,   0., -15.,  10.,  -40.,  -8.,  18.,  10.,   70.,  15.,   0., -55.,   -8., -10.,  12., -55.,   30.]),
-    (-0.30, [-14.,   3.,  -5.,  -12.,   0.,   0.,  -45.,   0., -14.,   8.,  -45.,  -8.,  18.,   8.,   70.,  15.,   0., -52.,  -12.,  -4.,  12., -60.,   34.]),
-    (-0.22, [-13.,   0.,  -5.,   -8.,   0.,   0.,  -12.,   3., -10.,  12.,  -25., -10.,  10.,   8.,   60.,  15.,   0., -55.,   -5.,   0.,  12., -40.,   30.]),
-    (-0.16, [-10.,   2.,  -4.,   -3.,   0.,   0.,   25.,  -8., -12.,  28.,   25., -15.,  12.,  20.,   50.,  15.,   0., -50.,   22.,   0.,  12., -28.,    4.]),
-    (-0.10, [ -5.,   0.,  -2.,    4.,   0.,   2.,   76.,  -5., -29.,  49.,   74.,  -4.,  28.,  42.,   30.,  10.,  -3., -38.,   52.,  -5.,   7., -44.,  -14.]),
-    (-0.05, [ -1.,  -1.,   1.,   10.,   0.,   2.,   92.,   0., -31.,  61.,   86.,   0.,  34.,  50.,   14.,   5.,  -6., -28.,   64.,  -8.,   4., -66.,  -26.]),
-    ( 0.00, [  3.,   1.,   7.,   20.,   5.,   4.,   78.,   0., -30.,  80.,   77.,   0.,  42.,  66.,    7.,   2.,  -8., -28.,   62., -10.,   1., -80.,  -30.]),
-    ( 0.10, [ -4.,   6.,  12.,   30.,  15.,   6.,   40., -42., -36., 130.,   44.,  43.,  38., 126.,   24.,  15.,  20., -70.,   45., -30., -30., -90.,    0.]),
-    ( 0.20, [-12.,   4.,   6.,   32.,  25.,   8.,   33., -53., -36., 130.,   26.,  45.,  34., 128.,   40.,  20.,  22., -88.,   52., -30., -30., -86.,    0.]),
-    ( 0.30, [-15.,   2.,   2.,   34.,  30.,  10.,   28., -53., -32., 130.,   14.,  51.,  28., 130.,   48.,  20.,  22., -90.,   54., -30., -28., -88.,    0.]),
-    ( 0.40, [-17.,  -1.,   2.,   36.,  32.,  12.,   32., -57., -32., 128.,    6.,  55.,  20., 132.,   52.,  20.,  24., -88.,   60., -28., -28., -94.,    0.]),
-    ( 0.50, [-21.,  -5.,   3.,   36.,  32.,  12.,   38., -59., -34., 120.,    0.,  51.,  14., 136.,   60., -20.,  24., -80.,   72.,  12., -28., -86.,    0.]),
-    ( 0.60, [-26.,  -5.,   4.,   36.,  28.,  10.,   42., -51., -34., 108.,    2.,  45.,  14., 138.,   74., -18.,  25., -84.,   76.,  12., -26., -88.,    0.]),
-    ( 0.70, [-28.,  -5.,   4.,   34.,  24.,   8.,   54., -26., -36.,  68.,   14.,  20.,  22.,  98.,   80.,   4.,  -4., -82.,   80.,  -8.,   6., -84.,    0.]),
-    ( 0.80, [-28.,  -3.,   2.,   30.,  18.,   5.,   66., -10., -38.,  60.,   32.,   4.,  32.,  92.,   88.,   6.,  -4., -68.,   88.,  -8.,   6., -72.,    0.]),
-    ( 0.90, [-29.,   0.,   0.,   20.,  10.,   2.,   72.,  10., -38.,  50.,   56., -14.,  36.,  84.,   88.,   6.,  -6., -48.,   88.,  -8.,   6., -54.,    0.]),
-    ( 1.00, [-30.,   2.,   0.,    8.,   4.,   0.,   68.,  20., -42.,  44.,   68., -24.,  38.,  70.,   76.,   6.,  -6., -36.,   76.,  -8.,   6., -40.,    0.]),
-    ( 1.20, [-26.,   0.,   0.,    0.,   0.,   0.,   50.,  10., -40.,  36.,   60., -14.,  34.,  50.,   66.,   6.,  -6., -60.,   66.,  -6.,   6., -62.,    0.]),
+    (-0.40, [ -15.,   6.,  -3.,  -15.,   0.,   0.,  -40.,   0., -15.,  10.,  -40.,  -8.,  18.,  10.,   70.,  15.,   0., -55.,   -8., -10.,  12., -55.,   30.]),
+    (-0.30, [ -14.,   3.,  -5.,  -12.,   0.,   0.,  -45.,   0., -14.,   8.,  -45.,  -8.,  18.,   8.,   70.,  15.,   0., -52.,  -12.,  -4.,  12.,-106.,   34.]),
+    (-0.22, [ -13.,   0.,  -5.,   -8.,   0.,   0.,  -12.,   3., -10.,  12.,  -25., -10.,  10.,   8.,   60.,  15.,   0., -55.,   -5.,   0.,  12., -86.,   30.]),
+    (-0.16, [ -10.,   2.,  -4.,   -3.,   0.,   0.,   25.,  -8., -12.,  28.,   25., -15.,  12.,  20.,   50.,  15.,   0., -50.,   22.,   0.,  12., -74.,    4.]),
+    (-0.10, [  -5.,   0.,  -2.,    4.,   0.,   2.,   76.,  -5., -29.,  49.,   74.,  -4.,  28.,  42.,   30.,  10.,  -3., -38.,    9.,  -5.,   7., -67.,  -14.]),
+    (-0.05, [  -1.,  -1.,   1.,   10.,   0.,   2.,   92.,   0., -31.,  61.,   86.,   0.,  34.,  50.,   14.,   5.,  -6., -28.,   21.,  -8.,   4., -89.,  -26.]),
+    ( 0.00, [   3.,   1.,   7.,   20.,   5.,   4.,   78.,   0., -30.,  80.,   77.,   0.,  42.,  66.,    7.,   2.,  -8., -28.,   19., -10.,   1.,-103.,  -30.]),
+    ( 0.02, [   3.,   1.,   7.,   20.,   5.,   4.,   78.,   0., -30.,  80.,   77.,   0.,  42.,  66.,    7.,   2.,  -8., -28.,   19., -10.,   1.,-103.,  -30.]),
+    ( 0.03, [   1.,   2.,   8.,   22.,   8.,   4.,   68., -10., -32.,  92.,   69.,  11.,  41.,  81.,   11.,   5.,  -1., -38.,   58., -15.,  -7., -82.,  -22.]),
+    ( 0.10, [  -4.,   6.,  12.,   30.,  15.,   6.,   40., -42., -36., 130.,   44.,  43.,  38., 126.,   24.,  15.,  20., -70.,   45., -30., -30., -90.,    0.]),
+    ( 0.20, [ -12.,   4.,   6.,   32.,  25.,   8.,   33., -53., -36., 130.,   26.,  45.,  34., 128.,   40.,  20.,  22., -88.,   52., -30., -30., -86.,    0.]),
+    ( 0.30, [ -15.,   2.,   2.,   34.,  30.,  10.,   28., -53., -32., 130.,   14.,  51.,  28., 130.,   48.,  20.,  22., -90.,   54., -30., -28., -88.,    0.]),
+    ( 0.40, [ -17.,  -1.,   2.,   36.,  32.,  12.,   32., -57., -32., 128.,    6.,  55.,  20., 132.,   52.,  20.,  24., -88.,   60., -28., -28., -94.,    0.]),
+    ( 0.50, [ -21.,  -5.,   3.,   36.,  32.,  12.,   38., -59., -34., 120.,    0.,  51.,  14., 136.,   60., -20.,  24., -80.,   72.,  12., -28., -86.,    0.]),
+    ( 0.60, [ -26.,  -5.,   4.,   36.,  28.,  10.,   42., -51., -34., 108.,    2.,  45.,  14., 138.,   74., -18.,  25., -84.,   76.,  12., -26., -88.,    0.]),
+    ( 0.70, [ -28.,  -5.,   4.,   34.,  24.,   8.,   54., -26., -36.,  68.,   14.,  20.,  22.,  98.,   80.,   4.,  -4., -82.,   80.,  -8.,   6., -84.,    0.]),
+    ( 0.80, [ -28.,  -3.,   2.,   30.,  18.,   5.,   66., -10., -38.,  60.,   32.,   4.,  32.,  92.,   88.,   6.,  -4., -68.,   88.,  -8.,   6., -72.,    0.]),
+    ( 0.90, [ -29.,   0.,   0.,   20.,  10.,   2.,   72.,  10., -38.,  50.,   56., -14.,  36.,  84.,   88.,   6.,  -6., -48.,   88.,  -8.,   6., -54.,    0.]),
+    ( 1.00, [ -30.,   2.,   0.,    8.,   4.,   0.,   68.,  20., -42.,  44.,   68., -24.,  38.,  70.,   76.,   6.,  -6., -36.,   76.,  -8.,   6., -40.,    0.]),
+    ( 1.20, [ -26.,   0.,   0.,    0.,   0.,   0.,   50.,  10., -40.,  36.,   60., -14.,  34.,  50.,   66.,   6.,  -6., -60.,   66.,  -6.,   6., -62.,    0.]),
 ];
 
 /// Muscles take this long to follow (s), so they get the posture that much ahead.
@@ -62,12 +64,31 @@ pub(crate) const WIND_UP: f32 = 0.28;
 const PUSH: f32 = 0.10;
 /// Share of the flight up to which the throw carries on even if the arms are not wrapped.
 const THROWN: f32 = 0.30;
+/// The hips ride this high (m) over the leg that stands: a person hardly sinks into a kick.
+const RIDES_AT: f32 = 0.90;
+/// The leg that stands steps down this long before toe-off, and takes this long for it (s).
+const STEPS_DOWN: f32 = 0.41;
+const STEPS_DOWN_IN: f32 = 0.114;
+/// The body is right over that foot this long before toe-off (s), and the foot this far behind the hip (m).
+const STANDS_BEHIND: f32 = 0.1044;
+const FOOT_BACK: f32 = 0.069;
+/// The hips are this high when that leg has no length left to push with (m).
+pub(crate) const LEG_STRAIGHT: f32 = 0.961;
+/// How far ahead of the table they aim while the body is on the floor (s), and how much further back the trunk
+/// leans (degrees), because it is slower to follow than a person's.
+const ARMS_FIRST: f32 = 0.01;
+const TRUNK_FIRST: f32 = 0.034;
+const LEANS_BACK: f32 = 11.65;
+/// The table's row for toe-off with the kick through.
+const OFF: f32 = 0.02;
+/// Stiffness and damping of the hips while the leg swings up.
+const LEGS_KICK: [f32; 2] = [12490.0, 220.8];
 /// Between these shares the body stops following the table and its legs reach for the floor.
 const LETS_GO: [f32; 2] = [0.776, 0.926];
 
 /// Angular momentum the take-off works towards, about the axis to the right (positive tips the body
 /// backwards), the vertical, and the heading (kg m^2/s), for a flight of `USUAL_FLIGHT`.
-const SPIN: [f32; 3] = [58.0, 13.14, -13.35];
+const SPIN: [f32; 3] = [57.71, 13.54, -13.75];
 /// Longer flights need less of it and shorter ones more (s).
 const USUAL_FLIGHT: f32 = 0.75;
 const MOST_SPIN: f32 = 1.8;
@@ -75,7 +96,7 @@ const MOST_SPIN: f32 = 1.8;
 /// this one by the time it falls as long as off the container.
 const LONG_FLIGHT: f32 = 0.6;
 const FAR_FLIGHT: f32 = 0.82;
-const FAR_SPIN: [f32; 3] = [97.5, 42.5, -4.5];
+const FAR_SPIN: [f32; 3] = [96.85, 44.77, -4.23];
 /// Height of the center of mass when the feet leave the floor, and when they come down with the hips bent (m).
 const TOES_OFF: f32 = 0.95;
 const FEET_DOWN: f32 = 0.9164;
@@ -83,7 +104,7 @@ const FEET_DOWN: f32 = 0.9164;
 /// Nobody jumps as high into a corkscrew as straight up. The hips of the person who does a single one from the
 /// floor rise 33 cm, and stay up for 0.57 s. Gravity is half as strong again in the game, so the same time takes
 /// 47 cm. Much lower, and the body comes down before it is round.
-pub(crate) const PUSH_SHARE: f32 = 0.649;
+pub(crate) const PUSH_SHARE: f32 = 0.687;
 /// How far from the center of mass the push may pass, with a leg swinging up that brings momentum of its
 /// own (m). A person's corkscrew gets by with about 0.18. The game's has less time and longer legs to turn over, so
 /// it needs more spin out of a smaller push.
@@ -94,20 +115,20 @@ const LEGS_HELD: [f32; 2] = [23590.0, 276.5];
 /// Inertia of the opened body (kg m^2), and how far short of upright it may come down (rad): after a long drop or
 /// without any speed over ground, and out of a run.
 const OPEN_INERTIA: f32 = 11.01;
-const COMES_DOWN: [f32; 2] = [0.87, 1.2512];
+const COMES_DOWN: [f32; 2] = [1.172, 1.058];
 /// Hip pitch and roll and knee (degrees) of both legs when they reach for the floor, for a twist to the left, and how
 /// far they get there.
 const LANDS_ON: [[f32; 3]; 2] = [[85.4, 27.3, -11.9], [16.2, -32.9, -33.1]];
-const LEGS_READY: f32 = 0.5788;
+const LEGS_READY: f32 = 0.652;
 /// On the feet: how far the trunk stays folded over them (rad), in the same two cases, and how long it takes
 /// until the legs and the back have pushed it up again (s).
-const BENT: [f32; 2] = [1.02, 1.0705];
-const STANDS_IN: f32 = 0.6418;
+const BENT: [f32; 2] = [1.065, 1.125];
+const STANDS_IN: f32 = 0.599;
 /// Folded up to this share of it counts as balanced.
 const MOST_BENT: f32 = 0.9155;
 /// How much lower the hips stay for it (m), and for how long (s).
-const GIVES: f32 = 0.1138;
-const GIVES_FOR: f32 = 0.3261;
+const GIVES: f32 = 0.108;
+const GIVES_FOR: f32 = 0.31;
 const LANDED_SPINE: f32 = -0.2719;
 /// Falling faster than this (m/s) is a long drop.
 const LONG_DROP: f32 = 6.0;
@@ -116,16 +137,16 @@ const LONG_DROP: f32 = 6.0;
 const ARMS_IN_BY: f32 = 0.16;
 const ARMS_IN_EARLY: f32 = 0.05;
 /// After the landing the arms are in front of the body, raised, spread and bent this much (rad).
-const ARMS_FORWARD: f32 = 1.0;
-const ARMS_OUT: f32 = 0.2688;
-const ELBOWS_BENT: f32 = 0.1687;
+const ARMS_FORWARD: f32 = 0.928;
+const ARMS_OUT: f32 = 0.345;
+const ELBOWS_BENT: f32 = 0.173;
 
 /// Most that a folded trunk takes away from the push, as a share. Here it is folded on
 /// purpose and swings with the push instead of hanging from it.
 pub(crate) const MOST_FOLDED: f32 = 0.33;
-/// The swing goes through the whole leg even from a shallow crouch, once there is a run-up.
+/// The swing goes through the whole leg even without a crouch, and a little more with a run-up.
 pub(crate) fn stroke(stroke: f32, run: f32) -> f32 {
-    stroke.max((run / 1.5).min(1.0))
+    stroke.max((run / 1.5).clamp(0.9, 1.0))
 }
 
 /// Posture at `at` on the table.
@@ -224,6 +245,10 @@ impl ParkourWorld {
                 v[k] += (inward[k] - v[k]) * soon;
             }
         }
+        if pushing {
+            // The arms go a little ahead.
+            v[6..14].copy_from_slice(&posture((at + ARMS_FIRST).min(OFF))[6..14]);
+        }
         let mirrored = self.push.turns_right();
         let side = if mirrored { -1.0 } else { 1.0 };
         let l = &self.joint_limits;
@@ -245,6 +270,9 @@ impl ParkourWorld {
         pose.r_hip = three(pose.r_hip, leg_r, [l.r_hip_x, l.r_hip_y, l.r_hip_z]);
         pose.l_knee_x = one(pose.l_knee_x, leg_l + 3, l.knee_x);
         pose.r_knee_x = one(pose.r_knee_x, leg_r + 3, l.knee_x);
+        if pushing {
+            self.stand_on_one_leg(pose, at - LEAD, fwd);
+        }
         // Reaching for the floor with bent knees and the feet close together, so that both legs take the weight.
         if at > from {
             let k = LEGS_READY * (1.0 - share) * self.corkscrew.bends;
@@ -259,9 +287,28 @@ impl ParkourWorld {
             }
         }
         if self.push.phase == PushPhase::Gather {
-            let (sin, cos) = v[22].to_radians().sin_cos();
+            let (sin, cos) = (posture((at + TRUNK_FIRST).min(0.0))[22] - LEANS_BACK).to_radians().sin_cos();
             pose.target_torso_up = (V::y() * cos + fwd * sin).into();
+            pose.target_pelvis_height = RIDES_AT;
         }
+    }
+
+    /// The leg that doesn't kick comes down under the body, `left` seconds after toe-off (negative before it), and stays on
+    /// its spot while the body goes over it.
+    fn stand_on_one_leg(&self, pose: &mut CoordinatedPoseTargets, left: f32, fwd: V) {
+        let side = usize::from(self.push.turns_right());
+        let (com, vel) = self.compute_com_state();
+        let ahead = (vel.dot(&fwd) * (-left - STANDS_BEHIND)).clamp(-0.35, 0.35) - FOOT_BACK;
+        let spot = self.hip(side) + fwd * ahead;
+        let floor = self.sample_surface_y(spot.x, com.y, spot.z, 6.0);
+        let there = ((left + STEPS_DOWN) / STEPS_DOWN_IN).clamp(0.0, 1.0);
+        let (hip, knee) = self.leg_to(side, vector![spot.x, floor + 0.10 * (1.0 - there) - 0.01, spot.z]);
+        let (h, k) =
+            if side == 1 { (&mut pose.r_hip, &mut pose.r_knee_x) } else { (&mut pose.l_hip, &mut pose.l_knee_x) };
+        for i in 0..3 {
+            h[i] += (hip[i] - h[i]) * there;
+        }
+        *k += (knee - *k) * there;
     }
 
     /// Follows it from toe-off until it stands again.
@@ -293,9 +340,17 @@ impl ParkourWorld {
         }
     }
 
+    /// The arms hold on against the spin and so does the back, for as long as it is in the air.
+    pub(crate) fn corkscrew_stays_wrapped(&self) -> bool {
+        self.push.launched && self.push.is_corkscrew() && self.corkscrew.wrapped
+    }
+
     /// How firmly the hips hold the legs in the air, and their damping: the spin pulls them outwards.
     pub(crate) fn corkscrew_legs(&self) -> Option<[f32; 2]> {
         let air = self.push.launched && self.push.is_corkscrew() && self.corkscrew.wrapped;
+        if self.push.is_corkscrew() && self.push.is_pushing() {
+            return Some(LEGS_KICK);
+        }
         air.then_some(LEGS_HELD)
     }
 

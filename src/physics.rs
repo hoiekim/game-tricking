@@ -2243,6 +2243,7 @@ impl ParkourWorld {
             && (input.wants_hand_plant()
                 || (telem.hands_grounded && telem.torso_up_dot < 0.45 && !input.arm_tuck));
 
+        let wrapped = self.corkscrew_stays_wrapped();
         let tight_ball_tuck = input.arm_tuck
             && !telem.feet_grounded
             && !telem.hands_grounded
@@ -2282,7 +2283,9 @@ impl ParkourWorld {
             } else {
                 78.0 * g.sqrt()
             };
-            let (sp_stiff, sp_damp) = if self.vault.is_airborne() {
+            let (sp_stiff, sp_damp) = if wrapped {
+                (2534.0, 100.0)
+            } else if self.vault.is_airborne() {
                 (
                     crate::vault::SPINE_HOLDS,
                     2.0 * crate::vault::SPINE_HOLDS.sqrt(),
@@ -2290,7 +2293,7 @@ impl ParkourWorld {
             } else {
                 (sp_stiff, sp_damp)
             };
-            let (sp_y_stiff, sp_y_damp) = if self.safety_roll.is_active() {
+            let (sp_y_stiff, sp_y_damp) = if self.safety_roll.is_active() || wrapped {
                 (2400.0, 96.0)
             } else {
                 (800.0, 62.0)
@@ -2309,7 +2312,7 @@ impl ParkourWorld {
                 3400.0
             } else if in_cartwheel_motor {
                 2600.0
-            } else if tight_ball_tuck {
+            } else if tight_ball_tuck || wrapped {
                 2400.0
             } else {
                 (260.0 + 520.0 * self.subconscious.head) * g
@@ -2320,12 +2323,12 @@ impl ParkourWorld {
                 116.0
             } else if in_cartwheel_motor {
                 102.0
-            } else if tight_ball_tuck {
+            } else if tight_ball_tuck || wrapped {
                 98.0
             } else {
                 (36.0 + 30.0 * self.subconscious.head) * g.sqrt()
             };
-            let (neck_y_stiff, neck_y_damp) = if self.safety_roll.is_active() {
+            let (neck_y_stiff, neck_y_damp) = if self.safety_roll.is_active() || wrapped {
                 (2400.0, 96.0)
             } else {
                 (750.0, 58.0)
@@ -2338,7 +2341,7 @@ impl ParkourWorld {
         let wall_kick_arms = self.wall_kick.in_sequence() || self.wall_kick.foot_prep > 0.10;
         let (sh_stiff, sh_damp, el_stiff, el_damp) = if self.safety_roll.is_active() {
             (4600.0, 120.0, 4400.0, 114.0)
-        } else if input.arm_tuck {
+        } else if input.arm_tuck || wrapped {
             (7200.0, 130.0, 6400.0, 120.0)
         } else if wall_kick_arms {
             (4600.0, 114.0, 3400.0, 98.0)
