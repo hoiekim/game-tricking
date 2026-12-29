@@ -135,3 +135,42 @@ fn small_leans_are_saved_with_the_head_up_and_lost_ones_still_fall() {
     let far = (0..30).filter(|&i| land(i, 0.9, 5.0).1).count();
     assert!(far >= 28, "Only {far} of 30 hopeless landings fell");
 }
+
+/// A front flip from standing came down seated in three of four tries, whenever the tuck was let go.
+#[test]
+fn a_front_flip_from_standing_lands_on_the_feet() {
+    let mut fell = vec![];
+    for (bend, tuck, open) in [
+        (0.30, 0.55, 2.2),
+        (0.30, 0.65, 1.5),
+        (0.30, 0.72, 2.9),
+        (0.38, 0.55, 2.9),
+        (0.38, 0.60, 2.2),
+        (0.38, 0.65, 1.5),
+        (0.38, 0.72, 2.2),
+        (0.46, 0.55, 1.5),
+        (0.46, 0.65, 2.9),
+        (0.46, 0.72, 2.2),
+    ] {
+        let mut w = standing();
+        let mut det = TrickDetector::new(100.0);
+        for i in 0..360 {
+            // The player's own time. The world runs slower during the trick.
+            let t = i as f32 * DT;
+            let k = LimbInput {
+                push_off: (0.28..tuck).contains(&t),
+                torso_pitch: if (bend..open).contains(&t) { 1.0 } else { 0.0 },
+                arm_tuck: (tuck..open).contains(&t),
+                ..Default::default()
+            };
+            let dt = DT * det.time_scale;
+            let n = w.step(dt, k);
+            det.update(DT, dt, &n, &k);
+            if n.fall_phase == FallPhase::Limp {
+                fell.push((bend, tuck, open));
+                break;
+            }
+        }
+    }
+    assert!(fell.len() <= 1, "Fell when bending, tucking and opening at {fell:?} s");
+}
