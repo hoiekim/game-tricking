@@ -904,6 +904,14 @@ impl ParkourWorld {
             self.steady_run_time = 0.0;
             self.turn_rate = 0.0;
         }
+        if phase.is_down() {
+            // Whatever waited for the feet or the floor waits no more, also when a shaky landing ends in a fall.
+            self.cartwheel = Default::default();
+            self.wall_kick = Default::default();
+            self.flip = Default::default();
+            self.side_flip = Default::default();
+            self.momentum = Default::default();
+        }
         self.fall.phase = phase;
         self.fall.time = 0.0;
         self.fall.get_up_ready = false;
@@ -1002,6 +1010,8 @@ impl ParkourWorld {
     pub(crate) fn end_fall(&mut self) {
         self.collisions.thrown = false;
         self.set_body_surface(0.0, 1.1);
+        // Nor does a jump that waited for the feet still follow, once the body has caught itself.
+        self.cartwheel.drop_the_jump();
         self.fall = FallState::default();
         self.prev_pose = None;
         self.prev_feet_grounded = true;

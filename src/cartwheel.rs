@@ -71,6 +71,21 @@ pub struct CartwheelState {
     pub flight: f32,
     /// How far it has opened for the landing, 0 to 1.
     pub open: f32,
+    /// Keys held since the push on the hands: turn of the head, and tuck.
+    pub keys: (f32, bool),
+    /// The back is bent forward.
+    pub bends: bool,
+    /// How much of a flip the jump off both feet throws, 0 (just up) to 1.
+    pub thrown: f32,
+    /// How far the body is wrapped up for a twist, 0 to 1.
+    pub wrap: f32,
+    /// How far the body is folded up, 0 (long) to 1 (a ball), and bent over the legs too.
+    pub ball: f32,
+    pub bent: f32,
+    /// How far the legs are kicked out again, with time left before the floor.
+    pub kicked: f32,
+    /// It comes down facing the way it runs, out of a front flip.
+    pub front: bool,
     /// What the jump off both feet is to turn the body with (kg m2/s).
     pub spin: [f32; 3],
     /// Which way the hips face in the twist, and how far they have twisted since the jump (rad).
@@ -106,6 +121,14 @@ impl Default for CartwheelState {
             speed: 0.0,
             flight: 0.0,
             open: 0.0,
+            keys: (0.0, false),
+            bends: false,
+            thrown: 0.0,
+            wrap: 0.0,
+            ball: 0.0,
+            bent: 0.0,
+            kicked: 0.0,
+            front: false,
             spin: [0.0; 3],
             twist: [0.0; 2],
             landing: None,
@@ -191,6 +214,13 @@ impl CartwheelState {
         if !wants_hand_plant && !telem.hands_grounded && telem.torso_up_dot > 0.55 {
             self.clear_entry();
         }
+    }
+
+    /// Forgets the push off the hands and the jump that was to follow it.
+    pub(crate) fn drop_the_jump(&mut self) {
+        self.full = CartFullStage::None;
+        (self.snapdown_timer, self.rebound_timer, self.punch_timer) = (0.0, 0.0, 0.0);
+        self.rebound_queued = false;
     }
 
     /// Clears entry-phase state and physics palm anchors.
@@ -871,7 +901,6 @@ impl ParkourWorld {
         }
 
         if push_triggered && has_hand_kick_intent && self.cartwheel.hand_push_cooldown <= 0.0 && self.cartwheel.active && !self.cartwheel.from_bend {
-            self.cartwheel.queued_twist = if input.head_turn.abs() > 0.1 { input.head_turn } else if self.momentum.head_twist_dir.abs() > 0.15 { self.momentum.head_twist_dir } else { -self.cartwheel.roll_sign };
             self.begin_cart_full();
             return;
         }
@@ -895,13 +924,7 @@ impl ParkourWorld {
             self.cartwheel.snapdown_timer = 0.48;
             self.cartwheel.rebound_timer = 0.78;
             self.cartwheel.rebound_queued = true;
-            self.cartwheel.queued_twist = if input.head_turn.abs() > 0.1 {
-                input.head_turn
-            } else if self.momentum.head_twist_dir.abs() > 0.15 {
-                self.momentum.head_twist_dir
-            } else {
-                -self.cartwheel.roll_sign
-            };
+            self.cartwheel.queued_twist = if input.head_turn.abs() > 0.1 { input.head_turn } else { 0.0 };
             self.cartwheel.hand_push_cooldown = 0.60;
             self.cartwheel.recent_hand_plant_timer = 0.0;
         }
@@ -1158,7 +1181,7 @@ impl ParkourWorld {
             let twist_sign = if self.cartwheel.queued_twist.abs() > 0.1 {
                 -self.cartwheel.queued_twist.signum()
             } else {
-                self.cartwheel.roll_sign
+                0.0
             };
             // Launch with strong flip momentum around wheel_axis and modest world-Y spin so
             // the engine's real Fröhlich tilt-twist (steer_twist) drives the Full Twist during

@@ -3,7 +3,7 @@
 //! `motion_guard/requirements.md`, under the same id.
 
 use bevy::math::{Quat, Vec3};
-use game_tricking::demo_scripts::DemoSequence;
+use game_tricking::demo_scripts::{self, DemoSequence};
 use game_tricking::obstacle_cases::ObstacleCase;
 use game_tricking::motion_edits::RunEdits;
 use game_tricking::move_edits::MoveMoment;
@@ -78,6 +78,8 @@ pub enum Kind {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Name {
     CartFull,
+    CartFront,
+    Cartwheel,
     Corkscrew,
     Frontflip,
     Backflip,
@@ -466,6 +468,39 @@ pub const SCENARIOS: &[Scenario] = &[
         seconds: 3.6,
         keys: |m| DemoSequence::CartFull.sample_input(m.t),
         kind: Kind::Trick(Name::CartFull),
+        view: TRICK_SIDE,
+        focus: (0.35, 2.6),
+    },
+    Scenario {
+        id: "cart-front",
+        place: MIDDLE,
+        throw: None,
+        warm: 0.0,
+        seconds: 3.6,
+        keys: |m| demo_scripts::cart_front(m.t),
+        kind: Kind::Trick(Name::CartFront),
+        view: TRICK_SIDE,
+        focus: (0.35, 2.6),
+    },
+    Scenario {
+        id: "cart-front-bent",
+        place: MIDDLE,
+        throw: None,
+        warm: 0.0,
+        seconds: 3.6,
+        keys: |m| demo_scripts::cart_front_bent(m.t),
+        kind: Kind::Trick(Name::CartFront),
+        view: TRICK_SIDE,
+        focus: (0.35, 2.6),
+    },
+    Scenario {
+        id: "cartwheel-jump",
+        place: MIDDLE,
+        throw: None,
+        warm: 0.0,
+        seconds: 3.6,
+        keys: |m| demo_scripts::cartwheel_and_jump(m.t),
+        kind: Kind::Trick(Name::Cartwheel),
         view: TRICK_SIDE,
         focus: (0.35, 2.6),
     },

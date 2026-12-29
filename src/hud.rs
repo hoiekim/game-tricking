@@ -515,7 +515,8 @@ pub fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 Text::new(
                     "TRICK RECIPES (Combine timing & momentum):\n\
                      - CORKSCREW:     Run [W] -> Kick [2] + Arch [K]/[U] + [Space] -> [Shift + Q]\n\
-                     - CART-FULL:     Run [W] -> Plant [O + J/L] -> Push [Space] -> [Shift + Q]\n\
+                     - CART-FULL:     Run [W] -> Plant [O + J/L] -> Push [Space] -> [Shift + Q/E]\n\
+                     - CART-FRONT:    The same, then only Tuck [Shift] (+ Bend [I]: faster)\n\
                      - BACKFLIP:      [K] + [U] + [Space] together -> Tuck [Shift]\n\
                      - FRONTFLIP:     Run [W] -> [I] + [Space] together -> Tuck [Shift]\n\
                      - SIDEFLIP:      Run [W] -> [J/L] + [Space] together -> Tuck [Shift]\n\
@@ -1196,7 +1197,7 @@ pub fn update_hud(
         } else if telem.fall_phase == FallPhase::GettingUp {
             "GETTING UP...".to_string()
         } else if detector.phase == TrickPhase::HandPlantEntry {
-            "HAND-PLANT!  ->  Push [Space]  ->  Wrap [Shift + Q/E] for CART-FULL".to_string()
+            "HAND-PLANT!  ->  Push [Space]  ->  [Shift] CART-FRONT  or  [Shift + Q/E] CART-FULL".to_string()
         } else if detector.phase == TrickPhase::AirborneTrick {
             if input.arm_tuck {
                 "WRAPPED!  Release [Shift] before touchdown to open & stick landing".to_string()

@@ -1,0 +1,29 @@
+# Written by `cargo motion-guard approve` or `record`. Number, value, and how far it moves
+# when the start of the scene is nudged by a few mm/s.
+status,approved
+by,Hoie
+date,2026-12-29
+commit,515880e
+note,yes on Dec 29 to the comparison video cartwheel-keys-compared.mp4
+wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0005,0.0016,0.0013,0.0013,0.0012,0.0010,0.0024,0.0037,0.0047,0.0097,0.0103,0.0190,0.0249,0.0215,0.0161,0.0186,0.0225,0.0250,0.0243,0.0198,0.0162,0.0112,0.0099,0.0066,0.0029,0.0027,0.0028,0.0028,0.0029,0.0031,0.0032
+path_wobble,0.0390
+crouch,17.8261,0.1979
+rise,97.6000,0.0887
+flight,0.5333,0.0000
+most_tilt,176.1922,0.0596
+braced_going_up,0.0000,0.0000
+landing_tilt,23.9797,0.6984
+fell,0.0000,0.0000
+balance_time,0.8167,0.0000
+righted_from,3.8443,0.0319
+falls_at,16.1459,0.0150
+off_free_fall,1.4955,0.0101
+end_tilt,3.8443,0.0319
+recognised,1.0000,0.0000
+flip,539.6917,0.8314
+twist,257.8785,1.2600
+peak,1.8395,0.0009
+lowest_head,33.2212,0.0555
+limb_gap,0.0550,0.0034
+into_floor,4.1897,0.0051
+worst_jolt,13.2255,0.2525
