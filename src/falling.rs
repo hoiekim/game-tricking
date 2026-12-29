@@ -72,8 +72,9 @@ const FALLING_SPEED: [f32; 2] = [1.0, 3.0];
 const NOTICE_BY_EXPERIENCE: [f32; 2] = [1.35, 0.68];
 /// A body toppling over its feet that hasn't reached the ground after this long lets go (s).
 const TOPPLE_TIME: f32 = 1.1;
-/// Hips this high above the lower foot (m) are those of somebody who stands.
-const STILL_STANDS: f32 = 0.65;
+/// Hips this high above the lower foot (m) are those of somebody who stands, or steps up on something
+/// with one foot, and not of somebody who sits or lies.
+const STILL_STANDS: f32 = 0.50;
 /// How far ahead the hands reach after a trip: where the body gets in this time (s).
 const REACHES_AHEAD: f32 = 0.45;
 /// A landing can still go wrong for this long after touchdown (s).
