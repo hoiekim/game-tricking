@@ -31,6 +31,7 @@ impl StyleGrade {
 pub enum RecognizedTrick {
     Corkscrew,
     CartFull,
+    CartFront,
     WallKickFlip,
     ButterflyTwist,
     Backflip,
@@ -48,6 +49,7 @@ impl RecognizedTrick {
         match self {
             RecognizedTrick::Corkscrew => "CORKSCREW",
             RecognizedTrick::CartFull => "CART-FULL",
+            RecognizedTrick::CartFront => "CART-FRONT",
             RecognizedTrick::WallKickFlip => "WALL-KICK FLIP",
             RecognizedTrick::ButterflyTwist => "B-TWIST",
             RecognizedTrick::Backflip => "BACKFLIP",
@@ -66,6 +68,7 @@ impl RecognizedTrick {
             RecognizedTrick::CartFull => 1500,
             RecognizedTrick::Corkscrew => 1400,
             RecognizedTrick::WallKickFlip => 1250,
+            RecognizedTrick::CartFront => 1200,
             RecognizedTrick::ButterflyTwist => 1150,
             RecognizedTrick::Backflip => 900,
             RecognizedTrick::Frontflip => 900,
@@ -83,6 +86,7 @@ impl RecognizedTrick {
             RecognizedTrick::CartFull => 9.0,
             RecognizedTrick::Corkscrew => 8.5,
             RecognizedTrick::WallKickFlip => 7.5,
+            RecognizedTrick::CartFront => 7.0,
             RecognizedTrick::ButterflyTwist => 7.0,
             RecognizedTrick::Backflip | RecognizedTrick::Frontflip | RecognizedTrick::Sideflip => 5.5,
             RecognizedTrick::Twist360 | RecognizedTrick::Cartwheel => 4.0,
@@ -120,6 +124,12 @@ pub struct TrickDetector {
     pub pitch_fwd_deg: f32,
     pub roll_deg: f32,
     pub had_hand_plant: bool,
+    /// Flip and twist (deg) since the body last left the floor, and in the flight that turned over the most.
+    flight: [f32; 2],
+    best_flight: [f32; 2],
+    in_flight: bool,
+    /// The head was turned for a twist in the air.
+    turned_head: bool,
     pub had_swing_kick_takeoff: bool,
     pub had_wall_kick: bool,
     pub had_vault: bool,
@@ -153,6 +163,8 @@ pub struct TrickDetector {
 const FULL_TWIST_DEG: f32 = 220.0;
 /// Same after a hand-plant, where the cartwheel makes a quarter of the turn on the hands.
 const HAND_PLANT_TWIST_DEG: f32 = 165.0;
+/// The half turn of a cart-front, in the flight after the hands, that nobody turns the head for.
+const HALF_AFTER_HANDS_DEG: f32 = 120.0;
 
 /// Sine of the furthest that the head may dip below level in a butterfly twist: 45 degrees, as in
 /// gymnastics (FIG aerobic code of points, element B457).
@@ -172,6 +184,10 @@ impl TrickDetector {
             pitch_fwd_deg: 0.0,
             roll_deg: 0.0,
             had_hand_plant: false,
+            flight: [0.0; 2],
+            best_flight: [0.0; 2],
+            in_flight: false,
+            turned_head: false,
             had_swing_kick_takeoff: false,
             had_wall_kick: false,
             had_vault: false,
@@ -392,6 +408,19 @@ impl TrickDetector {
                     }
                     self.roll_deg += telem.roll_flip_rate.abs().to_degrees() * sim_dt;
                 }
+                // Off the hands and the feet: only that is a second trick after a cartwheel.
+                if airborne && !self.landed_shaky {
+                    if !self.in_flight {
+                        self.flight = [0.0; 2];
+                    }
+                    self.turned_head |= input.head_turn.abs() > 0.2;
+                    self.flight[0] += telem.flip_rate.abs().to_degrees() * sim_dt;
+                    self.flight[1] += telem.twist_rate.abs().to_degrees() * sim_dt;
+                    if self.flight[0] > self.best_flight[0] {
+                        self.best_flight = self.flight;
+                    }
+                }
+                self.in_flight = airborne;
                 self.peak_height = self.peak_height.max(telem.pelvis_pos[1]);
                 self.min_torso_up_dot = self.min_torso_up_dot.min(telem.torso_up_dot);
 
@@ -429,6 +458,8 @@ impl TrickDetector {
         self.pitch_back_deg = 0.0;
         self.pitch_fwd_deg = 0.0;
         self.roll_deg = 0.0;
+        (self.flight, self.best_flight) = ([0.0; 2], [0.0; 2]);
+        (self.in_flight, self.turned_head) = (false, false);
         self.had_hand_plant = phase == TrickPhase::HandPlantEntry;
         self.had_swing_kick_takeoff = (input.kick_left || input.kick_right) && !self.had_hand_plant;
         self.peak_height = telem.pelvis_pos[1];
@@ -449,8 +480,11 @@ impl TrickDetector {
         // adds up to as many degrees as a flip.)
         let level = self.min_torso_up_dot > -MOST_BELOW_LEVEL && self.pitch_fwd_deg > self.pitch_back_deg;
 
-        let recognized = if self.had_hand_plant && self.flip_deg >= 210.0 && self.twist_deg >= HAND_PLANT_TWIST_DEG {
+        let [flip, twist] = self.best_flight;
+        let recognized = if self.had_hand_plant && flip >= 210.0 && self.turned_head && self.twist_deg >= HAND_PLANT_TWIST_DEG {
             Some(RecognizedTrick::CartFull)
+        } else if self.had_hand_plant && flip >= 210.0 && twist >= HALF_AFTER_HANDS_DEG {
+            Some(RecognizedTrick::CartFront)
         } else if self.had_wall_kick && (self.flip_deg >= 165.0 || self.twist_deg >= 220.0) {
             Some(RecognizedTrick::WallKickFlip)
         } else if !self.had_hand_plant

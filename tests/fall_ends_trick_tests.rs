@@ -1,5 +1,5 @@
 //! A fall ends whatever was under way. Nothing that was pressed or begun before it goes on once the body stands again.
-use game_tricking::demo_scripts::{DemoSequence, INVERSION_CASES};
+use game_tricking::demo_scripts::{cart_front, DemoSequence, INVERSION_CASES};
 use game_tricking::falling::FallPhase;
 use game_tricking::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
 use rapier3d::prelude::*;
@@ -94,6 +94,11 @@ fn scripted(name: &'static str) {
 #[test]
 fn cart_full() {
     none_goes_on("cart-full", flat, Box::new(|t, _| DemoSequence::CartFull.sample_input(t)));
+}
+
+#[test]
+fn cart_front_too() {
+    none_goes_on("cart-front", flat, Box::new(|t, _| cart_front(t)));
 }
 
 #[test]

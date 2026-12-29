@@ -167,6 +167,24 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Like a person:** `hands_time 0.2`, `split 40`, `legs_down 20`, `elbows_give 35`, `snap_time 0.08`, `snap_fold 30`, `one_foot_first 0.05`, `both_feet_time 0.06`, `legs_apart 20`, `hands_to_chest 10`, `twisted_quarter 50`, `twisted_half 70`, `twisted_three_quarters 70`, `twisted_whole 60`, `arms_up 35`, `take_off_lean 15`, `air_time 0.12`, `hips_rise 20`, `tuck_hips 40`, `tuck_knees 30`, `turned_half 40`, `touchdown_lean 35`, `landing_knee 30`, `arms_after 30`, `pose_hands 15`, `pose_air 18`, `pose_landing 25`
 - **Asked:** Dec 24, 2026; updated Dec 25, 2026 (light hand push, explosive jump off both feet). Dec 28, 2026: a lower jump, and the landing bent forward.
 
+### cart-front: Cart-front
+- **Wanted:** The cartwheel, the push and the jump of the Cart-Full, and then only a tuck: half way round the way the body came off the hands, forward over in a tuck, and down on the feet facing the way of the run, chest forward.
+- **Look for:** A twist that starts or stops in mid-air without a cause, more than half a turn, a landing to the side or backward, legs that open too late, a jump much higher than a person's.
+- **Limits:** `recognised = 1`, `fell = 0`, `flip >= 400`, `twist 150..330`, `braced_going_up = 0`, `peak 1.5..2.0`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
+- **Asked:** Dec 28, 2026: after the push only what the player holds, tuck alone for a cart-front.
+
+### cart-front-bent: Cart-front, bent
+- **Wanted:** The same cart-front with the back bent as well: the same throw in a tighter ball, so it is over sooner, kicks out and waits for the floor.
+- **Look for:** The same as in the cart-front, and turning over too far.
+- **Limits:** `recognised = 1`, `fell = 0`, `flip >= 400`, `twist 150..330`, `braced_going_up = 0`, `peak 1.5..2.0`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
+- **Asked:** Dec 28, 2026: bend and tuck should be an even faster front.
+
+### cartwheel-jump: Cartwheel and a jump
+- **Wanted:** The same push with no key after it: a jump off both feet, facing back, without a flip or a twist.
+- **Look for:** Any flip or twist, a landing on one leg.
+- **Limits:** `recognised = 1`, `fell = 0`, `flip <= 300`, `twist <= 150`, `braced_going_up = 0`, `peak 1.3..1.8`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
+- **Asked:** Dec 28, 2026: the push alone must not start a twist.
+
 ### corkscrew: Corkscrew
 - **Wanted:** Off one leg with a swinging kick, over backward while twisting once round, arms wrapped, and down on the feet.
 - **Look for:** A twist without a flip or a flip without a twist, arms that open early, being stood up after a crooked landing.
