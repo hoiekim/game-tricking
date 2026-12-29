@@ -417,8 +417,8 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
         let mut detector = TrickDetector::new(80.0);
         let mut saw_hand_plant = false;
         let mut min_scale = 1.0_f32;
-        for f in 0..210 {
-            let t = f as f32 * dt;
+        let mut t = 0.0_f32;
+        while t < 5.5 {
             let inp = if t < 0.57 {
                 keys_to_input(&["W"])
             } else if t < 0.877 {
@@ -433,8 +433,11 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
             } else {
                 LimbInput::default()
             };
-            let telem = world.step(dt, inp);
-            detector.update(dt, dt, &telem, &inp);
+            // With slow motion as in the game, and time to stand after the landing.
+            let slow = dt * detector.time_scale;
+            let telem = world.step(slow, inp);
+            detector.update(dt, slow, &telem, &inp);
+            t += slow;
             assert_rom(&world, "human_cartfull_2key");
             if detector.phase == TrickPhase::HandPlantEntry {
                 saw_hand_plant = true;
@@ -462,21 +465,24 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
         let mut world = ParkourWorld::new_at(vector![2.5, 0.94, 2.0]);
         let mut detector = TrickDetector::new(80.0);
         let mut saw_hand_plant = false;
-        for f in 0..220 {
-            let t = f as f32 * dt;
+        let mut t = 0.0_f32;
+        while t < 5.5 {
             let inp = if t < 0.57 {
                 keys_to_input(&["A"])
-            } else if t < 0.857 {
+            } else if t < 0.877 {
                 keys_to_input(&["I", "O"])
-            } else if t < 1.077 {
+            } else if t < 1.097 {
                 keys_to_input(&["2", "Space"])
-            } else if t < 1.70 {
+            } else if t < 1.72 {
                 keys_to_input(&["Q", "Shift"])
             } else {
                 LimbInput::default()
             };
-            let telem = world.step(dt, inp);
-            detector.update(dt, dt, &telem, &inp);
+            // With slow motion as in the game, and time to stand after the landing.
+            let slow = dt * detector.time_scale;
+            let telem = world.step(slow, inp);
+            detector.update(dt, slow, &telem, &inp);
+            t += slow;
             assert_rom(&world, "human_cartfull_west");
             if detector.phase == TrickPhase::HandPlantEntry {
                 saw_hand_plant = true;
