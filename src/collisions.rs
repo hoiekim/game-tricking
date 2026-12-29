@@ -34,7 +34,11 @@ const HANDS_FROM: f32 = 0.60;
 /// Walking into something slower than this (m/s), a step stops the body before it touches.
 pub const STOPS_IN_A_STEP: f32 = 1.7;
 /// After a trip trunk and legs are back at full strength this much later (s).
-const TENSE_AFTER: f32 = 0.16;
+const TENSE_AFTER: f32 = 0.20;
+/// After a trip the body starts to right itself this much later (s), and does so fully after this
+/// much more (s).
+const RIGHTS_FROM: f32 = 0.15;
+const RIGHTS_OVER: f32 = 0.35;
 /// Tripping, the trunk this far over (cosine), or a knee on the floor, is a loss of balance whatever the hit did.
 const TIPPING: f32 = 0.70;
 /// Fastest that a caught leg tips the trunk over (rad/s).
@@ -66,6 +70,8 @@ const GIVES_MORE: f32 = 0.05;
 /// Still faster than this (m/s) after so long (s), the fight for balance is lost.
 const STAGGERS_FOR: f32 = 1.0;
 const STAGGERS_AT: f32 = 1.5;
+/// Tripped at a run, the fight for balance takes at least this long (s).
+const STILL_CAUGHT: f32 = 0.35;
 /// After this long (s) a body that is upright and slower than this (m/s) for a moment has its balance.
 const STEADY_AFTER: f32 = 0.4;
 const STEADY_AT: f32 = 0.6;
@@ -74,9 +80,6 @@ const STAGGERS_LESS: f32 = 1.25;
 /// A trip at this speed that takes this much out of it (m/s) can't be caught.
 const SPRINTS: f32 = 5.0;
 const HELD_FAST: f32 = 1.5;
-/// ... or that takes more than this out of it (m/s) within this long (s).
-const STOPPED_DEAD: f32 = 2.5;
-const STOPS_WITHIN: f32 = 0.35;
 const SQUAT: f32 = 0.52;
 /// Share of the weight that such a leg goes on carrying.
 const KEEPS_UP: f32 = 0.6;
@@ -93,11 +96,9 @@ const KNOCK: f32 = 1.5;
 const TRIP: f32 = 0.25;
 const SHIN_HEIGHT: f32 = 0.55;
 const TRIPS_BELOW: f32 = 0.75;
-/// A hit is over when the body no longer closes in, or after this long (s): then the legs start to
-/// fight for balance. Whoever has caught a foot feels it at once.
+/// A hit is over when the body no longer closes in, or after this long (s).
 const HIT_TIME: f32 = 0.30;
-const BRUSH_TIME: f32 = 0.10;
-const TRIP_TIME: f32 = 0.02;
+const TRIP_TIME: f32 = 0.10;
 /// This long after catching a foot, a knee on the floor is still part of it (s).
 const KNEES_WITHIN: f32 = 0.8;
 /// Without contact for this long (s), the next touch is a new hit.
@@ -212,25 +213,21 @@ pub struct Collisions {
 }
 
 impl Collisions {
-    /// How far trunk and legs have tensed again after a trip, 0.6 to 1. Muscles don't jump from
+    /// How far trunk and legs have tensed again after a trip, 0.05 to 1. Muscles don't jump from
     /// giving way to full strength.
     pub(crate) fn tense(&self) -> f32 {
         if !self.hit.is_some_and(|h| h.low) {
             return 1.0;
         }
         let t = (self.since_knock / TENSE_AFTER).clamp(0.0, 1.0);
-        0.6 + 0.4 * t * t * (3.0 - 2.0 * t)
+        0.05 + 0.95 * t * t * (3.0 - 2.0 * t)
     }
 
-    /// Tripped over something low, or past something tall at a run with one side only: it steps on
-    /// and catches itself. Whoever is bumped back or thrown back does not.
-    pub(crate) fn catches_itself(&self) -> bool {
-        self.stunned > 0.0 && !self.thrown && self.hit.is_some_and(|h| h.low || self.speed_before() >= THROWN_FROM)
-    }
-
-    /// Speed over ground before the hit (m/s).
-    pub(crate) fn speed_before(&self) -> f32 {
-        flat(self.before).norm()
+    /// How hard the body works to be upright again, `least` to 1: after a trip the trunk goes on over
+    /// for a moment first, or it would jerk back.
+    pub(crate) fn rights_itself(&self, least: f32) -> f32 {
+        let t = if self.tripped() { ((self.since_knock - RIGHTS_FROM) / RIGHTS_OVER).clamp(0.0, 1.0) } else { 1.0 };
+        least + (1.0 - least) * t
     }
 
     /// Thrown back, the body comes off the wall with this velocity.
@@ -669,31 +666,6 @@ impl ParkourWorld {
         (total > 1e-3).then(|| (sum, height / total - self.fall.floor, most.1))
     }
 
-    /// Force (N) of everything upright on the body in the last substep of `dt`, and its torque about
-    /// `com` (N m).
-    pub(crate) fn held_by_obstacles(&self, com: V, dt: f32) -> (V, V) {
-        let (mut force, mut torque) = (V::zeros(), V::zeros());
-        for ch in self.rig.colliders.into_iter().chain(self.rig.toes) {
-            for pair in self.narrow_phase.contact_pairs_with(ch).filter(|p| p.has_any_active_contact) {
-                let first = pair.collider1 == ch;
-                let other = if first { pair.collider2 } else { pair.collider1 };
-                if self.collider_set.get(other).is_some_and(|c| c.parent().is_some()) {
-                    continue;
-                }
-                let Some(at) = self.collider_set.get(pair.collider1).map(|c| *c.position()) else { continue };
-                for m in pair.manifolds.iter().filter(|m| m.data.normal.y.abs() <= 0.55) {
-                    let at = m.subshape_pos1.map_or(at, |p| at * p);
-                    for p in &m.points {
-                        let f = m.data.normal * (p.data.impulse * if first { -1.0 } else { 1.0 } / dt);
-                        force += f;
-                        torque += ((at * p.local_p1).coords - com).cross(&f);
-                    }
-                }
-            }
-        }
-        (force, torque)
-    }
-
     /// Follows the hits of the last substep and hands the body over when one costs its balance.
     /// `before` is the body's velocity before that substep.
     pub(crate) fn feel_collisions(&mut self, dt: f32, before: V, on_feet: bool) {
@@ -735,13 +707,9 @@ impl ParkourWorld {
                     speed = (speed * speed - 2.0 * LEGS_STOP * left).max(0.0).sqrt();
                     eased = true;
                 }
-                // Something tall may be met with one shoulder only, past the middle of the body.
-                let at = *self.rigid_body_set[self.part_handle(part)].translation();
-                let low = [com, at].iter().all(|p| {
-                    let ray = Ray::new(point![p.x, self.fall.floor + TRIPS_BELOW, p.z], -n);
-                    let filter = Self::env_query_filter();
-                    self.query_pipeline.cast_ray(&self.rigid_body_set, &self.collider_set, &ray, 1.1, true, filter).is_none()
-                });
+                let ray = Ray::new(point![com.x, self.fall.floor + TRIPS_BELOW, com.z], -n);
+                let filter = Self::env_query_filter();
+                let low = self.query_pipeline.cast_ray(&self.rigid_body_set, &self.collider_set, &ray, 1.1, true, filter).is_none();
                 let c = &mut self.collisions;
                 if c.since_touch > NEW_HIT_AFTER || c.hit.is_none() || (c.reacted && speed > LETS_GO_FROM) {
                     c.hit = Some(Hit { part, normal: [n.x, n.y, n.z], speed, height, low, change: 0.0 });
@@ -798,10 +766,8 @@ impl ParkourWorld {
         let trips = hit.low && hit.height < SHIN_HEIGHT && hit.speed > LETS_GO_FROM;
         // Who trips over something knows at once and throws the hands forward.
         let trunk = self.rigid_body_set[self.part_handle(BodyPart::Torso)].position().rotation * Vector::y();
-        // At a run past something tall, with one side only (or it would be thrown back).
-        let brushes = !hit.low && flat(self.collisions.before).norm() >= THROWN_FROM;
         let tipping = trips && (trunk.y < TIPPING || self.is_kneeling());
-        let over = tipping || -vel.dot(&n) < 0.1 || time > if trips && hit.speed > TRIPS_FROM[0] { TRIP_TIME } else if hit.low || brushes { BRUSH_TIME } else { HIT_TIME };
+        let over = tipping || -vel.dot(&n) < 0.1 || time > if trips { TRIP_TIME } else { HIT_TIME };
         if hit.speed > LETS_GO_FROM {
             self.set_bounce(BOUNCE);
             self.face_where_turned(dt);
@@ -878,10 +844,11 @@ impl ParkourWorld {
             let p = self.sole(i);
             (p.y, self.sample_surface_y(p.x, p.y + 0.15, p.z, 2.0))
         });
-        let stands = soles.iter().filter(|(y, floor)| y - floor < 0.12).map(|(_, floor)| *floor).reduce(f32::max);
-        let floor = stands.unwrap_or(soles[0].1.min(soles[1].1));
         // (A knee gets down on anything lower than this.)
-        if floor > under - 0.30 { under } else { floor }
+        if soles.iter().any(|(_, floor)| *floor > under - 0.30) {
+            return under;
+        }
+        soles.iter().filter(|(y, floor)| y - floor < 0.12).map(|(_, floor)| *floor).reduce(f32::max).unwrap_or(under)
     }
 
     /// How far past the stopping point a step lands, `usual` when nothing was hit.
@@ -895,28 +862,29 @@ impl ParkourWorld {
         if self.collisions.stunned > 0.0 { REACHES_DOWN * (late / 0.3).clamp(0.0, 1.0) } else { 0.0 }
     }
 
+    /// A leg was caught at a run just now: nobody runs on from that in the same moment.
+    pub(crate) fn caught_at_a_run(&self, time: f32) -> bool {
+        self.collisions.stunned > 0.0
+            && time < STILL_CAUGHT
+            && self.collisions.hit.is_some_and(|h| h.low && h.speed > TRIPS_FROM[0])
+    }
+
     /// Knocked back a while ago, upright and slow, nobody goes on stepping to and fro.
     pub(crate) fn stands_after_all(&self, time: f32, upright: bool, spin: f32, speed: f32) -> bool {
         self.collisions.stunned > 0.0 && upright && time > STEADY_AFTER && spin < 1.5 && speed < STEADY_AT
             && (self.thrown_back() == 0.0 || self.collisions.since_knock > self.stays_low() - 0.1)
     }
 
-    /// How much slower than before the hit the body is now (m/s).
-    fn speed_lost(&self, vel: V) -> f32 {
-        self.collisions.speed_before() - flat(vel).norm()
-    }
-
     /// Steps that haven't slowed the body down by now won't: it goes over. Nor does anyone stay up who
     /// trips and then hits the thing with hips or chest.
     pub(crate) fn staggers_on(&self, vel: V) -> bool {
-        let late = self.collisions.since_knock - STAGGERS_FOR - if self.collisions.catches_itself() { 1.0 } else { 0.0 };
+        let late = self.collisions.since_knock - STAGGERS_FOR;
         let struck = || {
             self.collisions.hit.is_some_and(|h| h.low && h.speed > TRIPS_FROM[1])
                 && [BodyPart::Pelvis, BodyPart::Torso].into_iter().any(|p| self.touches_upright(p))
         };
-        // Legs that were stopped dead at a sprint are too far behind to catch the body.
-        let stopped = || self.collisions.since_knock < STOPS_WITHIN && self.speed_lost(vel) > STOPPED_DEAD;
-        let held_fast = self.collisions.hit.is_some_and(|h| h.low && h.speed > SPRINTS && (h.change > HELD_FAST || stopped()));
+        // A foot that was held fast at a sprint is too far behind to catch the body.
+        let held_fast = self.collisions.hit.is_some_and(|h| h.low && h.speed > SPRINTS && h.change > HELD_FAST);
         self.collisions.stunned > 0.0
             && (held_fast || late > 0.0 && flat(vel).norm() > (STAGGERS_AT - STAGGERS_LESS * late).max(0.4) || struck())
     }

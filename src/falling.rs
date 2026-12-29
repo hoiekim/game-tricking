@@ -72,9 +72,6 @@ const FALLING_SPEED: [f32; 2] = [1.0, 3.0];
 const NOTICE_BY_EXPERIENCE: [f32; 2] = [1.35, 0.68];
 /// A body toppling over its feet that hasn't reached the ground after this long lets go (s).
 const TOPPLE_TIME: f32 = 1.1;
-/// Hips this high above the lower foot (m) are those of somebody who stands, or steps up on something
-/// with one foot, and not of somebody who sits or lies.
-const STILL_STANDS: f32 = 0.50;
 /// How far ahead the hands reach after a trip: where the body gets in this time (s).
 const REACHES_AHEAD: f32 = 0.45;
 /// A landing can still go wrong for this long after touchdown (s).
@@ -665,21 +662,11 @@ impl ParkourWorld {
                     self.end_fall();
                     return input;
                 }
-                let down = if thrown { self.thrown_to_the_floor() } else { self.floor_contact_except_shins() };
-                let still = self.collisions.tripped() && self.fall.time > 0.25 && com_vel.norm() < 0.25;
-                let stands = telem.torso_up_dot > 0.8 && (feet[0] || feet[1]) && {
-                    let lowest = telem.left_foot_pos[1].min(telem.right_foot_pos[1]);
-                    telem.pelvis_pos[1] - lowest > STILL_STANDS
-                };
-                if still && stands && !down {
-                    // The hands on what it tripped over have stopped the fall while it was still up.
-                    self.end_fall();
-                    self.fall.just_saved = true;
-                    self.fall.landing_watch = LANDING_WATCH;
-                    return input;
-                }
-                // Caught on the hands over what it tripped on, it slumps.
-                if down || still || (self.fall.toppling && self.fall.time > TOPPLE_TIME) {
+                if (if thrown { self.thrown_to_the_floor() } else { self.floor_contact_except_shins() })
+                    || (self.fall.toppling && self.fall.time > TOPPLE_TIME)
+                    // Caught on the hands over what it tripped on, it slumps.
+                    || (self.collisions.tripped() && self.fall.time > 0.25 && com_vel.norm() < 0.25)
+                {
                     self.hit_the_ground();
                 } else if (feet[0] || feet[1]) && !self.fall.toppling {
                     // Opening up may have brought the feet round in time.
