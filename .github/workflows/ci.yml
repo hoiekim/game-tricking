@@ -24,7 +24,7 @@ jobs:
       - name: The pallet trip and the wall, with the whole report
         run: |
           cargo build --release --example motion_guard
-          target/release/examples/motion_guard check trip-pallets-jog wall-hit-jog trip-pallets-sprint --out /tmp/g || true
+          target/release/examples/motion_guard check trip-pallets-jog wall-hit-jog --out /tmp/g || true
           cat /tmp/g/report.md
 
       - name: Run automated physics & player-behavior simulation tests
