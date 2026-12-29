@@ -427,8 +427,8 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
             } else if t < 1.097 {
                 // ONLY 2 keys: kick leg + push off hands!
                 keys_to_input(&["2", "Space"])
-            } else if t < 1.517 {
-                // ONLY 2 keys: turn head left + tuck, opened in time to land on the feet
+            } else if t < 1.72 {
+                // ONLY 2 keys: turn head left + tuck, held until the twist is nearly round
                 keys_to_input(&["Q", "Shift"])
             } else {
                 LimbInput::default()
@@ -470,7 +470,7 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
                 keys_to_input(&["I", "O"])
             } else if t < 1.077 {
                 keys_to_input(&["2", "Space"])
-            } else if t < 1.43 {
+            } else if t < 1.70 {
                 keys_to_input(&["Q", "Shift"])
             } else {
                 LimbInput::default()
