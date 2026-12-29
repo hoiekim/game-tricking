@@ -292,24 +292,38 @@ fn a_walk_or_a_jog_lifts_the_feet_over_low_things() {
 }
 
 #[test]
-fn whoever_trips_reaches_ahead_until_the_chest_lands() {
-    for name in ["pallets-jog", "pallets-sprint"] {
+fn whoever_goes_down_after_a_trip_reaches_ahead() {
+    // From a jog it steps on for a moment first, which turns the body a little to one side: then at least the
+    // hand on the far side gets ahead.
+    for (name, hands) in [("pallets-sprint", 2), ("pallets-jog", 1)] {
         let case = ObstacleCase::find(name).unwrap();
-        let mut w = case.start();
-        let falls = (0..(case.seconds() / DT) as usize).any(|_| w.step(DT, case.input()).fall_phase == FallPhase::Limp);
-        assert!(falls, "{name}: nobody stays up from this one");
-        let up = w.compute_telemetry().torso_up_dot;
-        assert!(up < 0.5, "{name}: the arms don't let go while the trunk is still up: {up:.2}");
-        let j = w.rendered_bones().joints();
-        let mut farthest = f32::MIN;
-        for (hand, arm) in [(RigBone::LeftHand, RigBone::LeftUpperArm), (RigBone::RightHand, RigBone::RightUpperArm)] {
-            let to = j[hand as usize] - j[arm as usize];
-            let ahead = to.x * case.course.dir[0] + to.z * case.course.dir[1];
-            // (Fighting on for longer turns the body a little, so one hand may lag behind.)
-            assert!(ahead > -0.30, "{name}: {hand:?} is {:.2} m behind the shoulder", -ahead);
-            farthest = farthest.max(ahead);
+        let mut fell = 0;
+        for nudge in -5..=5 {
+            let mut w = nudged(&case, nudge as f32);
+            let mut farthest = [f32::MIN; 2];
+            for _ in 0..(case.seconds() / DT) as usize {
+                match w.step(DT, case.input()).fall_phase {
+                    FallPhase::Limp => {
+                        let up = w.compute_telemetry().torso_up_dot;
+                        assert!(up < 0.5, "{name}, nudged by {nudge}: the arms let go while the trunk is still up: {up:.2}");
+                        let reach = farthest.iter().filter(|a| **a > 0.20).count();
+                        assert!(reach >= hands, "{name}, nudged by {nudge}: hands {farthest:.2?} m ahead of the shoulders");
+                        fell += 1;
+                        break;
+                    }
+                    FallPhase::Bracing => {
+                        let j = w.rendered_bones().joints();
+                        let arms = [(RigBone::LeftHand, RigBone::LeftUpperArm), (RigBone::RightHand, RigBone::RightUpperArm)];
+                        for (far, (hand, arm)) in farthest.iter_mut().zip(arms) {
+                            let to = j[hand as usize] - j[arm as usize];
+                            *far = far.max(to.x * case.course.dir[0] + to.z * case.course.dir[1]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
-        assert!(farthest > 0.10, "{name}: no hand reaches ahead, {farthest:.2} m");
+        assert!(fell > 7, "{name}: hardly anybody stays up from this one, not {} of 11", 11 - fell);
     }
 }
 
