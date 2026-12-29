@@ -1,6 +1,6 @@
 # Testing, Visual Verification & CI Reference
 
-**STRIDE** enforces physics accuracy, biomechanical naturalness, and gameplay feel through **193 automated integration tests** across 25 suites (188 active, 5 `#[ignore]`), **68 unit tests** in `src/` and `examples/motion_guard`, and **9 deterministic headless visual-capture modes**.
+**STRIDE** enforces physics accuracy, biomechanical naturalness, and gameplay feel through **203 automated integration tests** across 26 suites (198 active, 5 `#[ignore]`), **70 unit tests** in `src/` and `examples/motion_guard`, and **9 deterministic headless visual-capture modes**.
 
 ---
 
@@ -129,8 +129,8 @@ Plays `ROOM_CASES` in the warehouse with the real physics, steering and camera, 
 ### `tests/fall_ends_trick_tests.rs` (9 tests)
 One for each trick: shoved over at many moments and in four directions, it falls, gets up and then only stands. No push, twist or flip that was still waiting goes on.
 
-### `tests/after_the_hands_tests.rs` (14 tests)
-What the keys make of a cartwheel after the push: push alone only jumps, a tap of the head and then a tuck is a cart-front (to both sides, over a grid of timings, looking ahead before the hips fold), bend and tuck after the tap a faster one from the same throw, head and tuck together a Cart-Full (to both sides, at any frame rate), the head alone an upright turn, and tuck alone a jump with the knees up. Keys pressed after take-off flip nothing, the momentum from the floor stays the same in the air, the cart-fronts land at any frame rate and fold about as tight as a person, and the plain jump lands deep in the knees.
+### `tests/after_the_hands_tests.rs` (18 tests)
+What the keys make of a cartwheel after the push: push alone only jumps, a tap of the head and then a tuck is a cart-front (to both sides, over a grid of timings, looking ahead before the hips fold), bend and tuck after the tap a faster one from the same throw, head and tuck together a Cart-Full (to both sides, at any frame rate), the head alone an upright turn, and tuck alone a jump with the knees up. Keys pressed after take-off flip nothing, the momentum from the floor stays the same in the air, the cart-fronts land at any frame rate and fold about as tight as a person, and the plain jump lands deep in the knees. The back stays straight until the tuck, the hands stay where they are set down, a push never waits until the body has stopped, and the jump is as high as the speed and the turn that are left of the cartwheel.
 
 ### `tests/landing_tests.rs` (6 tests)
 1. `falling_never_starts_on_the_way_up`: jumps, flips and pushes thrown off balance, at 0, 55 and 100 experience.

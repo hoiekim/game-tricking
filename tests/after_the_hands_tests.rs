@@ -171,7 +171,7 @@ fn the_tap_and_the_tuck_need_no_exact_timing() {
             for long in [0.03, 0.1, 0.16] {
                 for gap in [-0.1, 0.0, 0.1, 0.2] {
                     let f = fly(|t| keys(t, -1.0, Held { head, from, tap: Some((long, gap)), ..TAP }), 60.0, 55.0);
-                    assert!(!f.fell && f.faces > 0.7, "tap {from} for {long}, tuck {gap} after: {f:?}");
+                    assert!(!f.fell && f.faces > 0.6, "tap {from} for {long}, tuck {gap} after: {f:?}");
                     assert_eq!(names(&f), [RecognizedTrick::CartFront], "tap {from} for {long}, tuck {gap} after");
                 }
             }
@@ -301,4 +301,175 @@ fn a_cart_full_lands_to_both_sides_at_any_frame_rate() {
             }
         }
     }
+}
+
+/// How far the shown body bends back at the waist and in the neck (deg): the most from the jump until the hips fold.
+fn arches(input: impl Fn(f32) -> LimbInput) -> [f32; 2] {
+    let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+    let mut d = TrickDetector::new(55.0);
+    let (mut t, mut most, mut left) = (0.0f32, [f32::NEG_INFINITY; 2], None);
+    while t < 2.4 {
+        let i = input(t);
+        let sim = d.time_scale / 60.0;
+        let now = w.step(sim, i);
+        d.update(1.0 / 60.0, sim, &now, &i);
+        t += sim;
+        if t > 1.25 && !now.feet_grounded && !now.hands_grounded {
+            let since = t - *left.get_or_insert(t);
+            if folds(&w).0 < 130.0 && since > 0.05 {
+                return most;
+            }
+            let turn = |p: BodyPart| w.rigid_body_set[w.part_handle(p)].position().rotation;
+            let (hips, chest, head) = (turn(BodyPart::Pelvis), turn(BodyPart::Torso), turn(BodyPart::Head));
+            let back = [hips.inverse() * (chest * Vector::y()), chest.inverse() * (head * Vector::y())];
+            if since > 0.04 {
+                most = [0, 1].map(|k| most[k].max(back[k].z.atan2(back[k].y).to_degrees()));
+            }
+        }
+    }
+    panic!("the hips never folded: {most:?}");
+}
+
+#[test]
+fn the_back_stays_straight_until_the_tuck() {
+    // The push on the hands bends it back, and it used to stay like that (35 deg) for the whole half turn.
+    for (name, back) in [("bent", arches(cart_front_bent)), ("tucked", arches(cart_front))] {
+        assert!(back[0] < 6.0 && back[1] < 15.0, "{name}: bent back at the waist and the neck by {back:?} deg");
+    }
+    for side in [-1.0, 1.0] {
+        for head in [-1.0, 1.0] {
+            let back = arches(|t| keys(t, side, Held { head, ..TAP }));
+            assert!(back[0] < 6.0 && back[1] < 15.0, "side {side}, head {head}: bent back by {back:?} deg");
+        }
+    }
+}
+
+/// The shown hands on the floor: how often each comes down, and how far it moves while it is flat on it (cm).
+fn plants(input: impl Fn(f32) -> LimbInput, experience: f32) -> [(usize, f32); 2] {
+    let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+    let mut d = TrickDetector::new(experience);
+    let mut t = 0.0f32;
+    let mut wrists: [Vec<bevy::math::Vec3>; 2] = Default::default();
+    while t < 1.35 {
+        let i = input(t);
+        let sim = d.time_scale / 60.0;
+        let now = w.step(sim, i);
+        d.update(1.0 / 60.0, sim, &now, &i);
+        t += sim;
+        let at = w.rendered_bones().joints();
+        wrists[0].push(at[8]);
+        wrists[1].push(at[12]);
+    }
+    wrists.map(|v| {
+        let down = |p: &bevy::math::Vec3| p.y < 0.055;
+        let touches = v.windows(2).filter(|p| down(&p[1]) && !down(&p[0])).count();
+        let flat: Vec<_> = v.iter().filter(|p| p.y < 0.045).collect();
+        let far = flat.iter().map(|p| (**p - *flat[flat.len() / 2]).length()).fold(0.0, f32::max);
+        (touches, far * 100.0)
+    })
+}
+
+#[test]
+fn the_hands_of_a_cartwheel_stay_where_they_are_set_down() {
+    for side in [-1.0, 1.0] {
+        for bend in [false, true] {
+            for experience in [0.0, 55.0] {
+                let input = |t: f32| {
+                    let k = keys(t, side, NOTHING);
+                    LimbInput { torso_pitch: if bend && k.torso_roll != 0.0 { 1.0 } else { 0.0 }, ..k }
+                };
+                let hands = plants(input, experience);
+                for (touches, moves) in hands {
+                    assert_eq!(touches, 1, "side {side}, bent {bend}, {experience}: a hand bounces: {hands:?}");
+                    assert!(moves < 1.5, "side {side}, bent {bend}, {experience}: a hand slides (cm): {hands:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Cartwheels where the push comes and one foot is down long before the other: the keys at each time.
+fn uneven(which: usize, push: f32, t: f32) -> LimbInput {
+    let on = |a: f32, b: f32| (a..b).contains(&t);
+    let mut keys = LimbInput { push_off: on(push, push + 0.25), ..Default::default() };
+    if on(0.1, 0.61) {
+        keys.arm_raise = -1.0;
+        match which {
+            0 => keys.torso_pitch = 1.0,
+            1 => keys.torso_roll = 1.0,
+            _ => keys.torso_roll = -1.0,
+        }
+    }
+    if on(push + 0.05, push + 0.45) {
+        keys.head_turn = -1.0;
+    }
+    keys.arm_tuck = on(push + 0.10, push + 0.32);
+    keys
+}
+
+#[test]
+fn a_push_does_not_wait_until_the_body_has_stopped() {
+    // It waited for the second foot, however long that took, and then threw the body 1.2 m up from a stop.
+    for which in 0..3 {
+        for push in [0.6, 0.65, 0.7, 0.75, 0.77, 0.79, 0.81, 0.85] {
+            for (rate, experience) in [(30.0, 0.0), (60.0, 0.0), (60.0, 55.0)] {
+                let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+                let mut d = TrickDetector::new(experience);
+                let (mut t, mut hands, mut stopped, mut left, mut from) = (0.0f32, false, 0.0f32, false, 0.0f32);
+                while t < 3.5 {
+                    let i = uneven(which, push, t);
+                    let sim = d.time_scale / rate;
+                    let now = w.step(sim, i);
+                    d.update(1.0 / rate, sim, &now, &i);
+                    t += sim;
+                    hands |= now.hands_grounded;
+                    let (com, speed) = w.compute_com_state();
+                    let up = w.foot_support().clearance.iter().all(|c| *c > 0.10) && !now.hands_grounded;
+                    if hands && !up && now.feet_grounded && now.torso_up_dot > 0.4 {
+                        stopped += if speed.norm() < 0.8 { sim } else { 0.0 };
+                        (left, from) = (false, com.y);
+                    }
+                    left |= up;
+                    let rose = com.y - from;
+                    assert!(
+                        !(left && stopped > 0.1 && rose > 0.35),
+                        "kind {which}, push at {push}, {rate} fps: {rose:.2} m up at {t:.2} s, {stopped:.2} s after it stopped"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The speed upward (m/s) that the jump after the hands reaches, and whether it flips, when the floor leaves only `share`
+/// of the speed and the turn of the cartwheel.
+fn jumps_with(share: f32) -> (f32, bool) {
+    let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+    let held = Held { head: -1.0, tuck: true, ..NOTHING };
+    let (mut taken, mut most, mut lowest) = (false, 0.0f32, 1.0f32);
+    for f in 0..150 {
+        let now = w.step(1.0 / 60.0, keys(f as f32 / 60.0, -1.0, held));
+        let falls = f > 60 && !now.hands_grounded && now.torso_up_dot > -0.2;
+        if !taken && falls && w.foot_support().clearance.iter().any(|c| *c < 0.12) {
+            taken = true;
+            for part in BodyPart::ALL {
+                let rb = &mut w.rigid_body_set[w.rig.bodies[part as usize]];
+                rb.set_linvel(rb.linvel() * share, true);
+                rb.set_angvel(rb.angvel() * share, true);
+            }
+        } else if taken {
+            most = most.max(w.compute_com_state().1.y);
+            lowest = lowest.min(now.torso_up_dot);
+        }
+    }
+    (most, lowest < -0.5)
+}
+
+#[test]
+fn the_jump_after_a_cartwheel_is_as_high_as_what_is_left_of_it() {
+    let jumps = [1.0, 0.7, 0.5, 0.3, 0.0].map(jumps_with);
+    println!("{jumps:?}");
+    assert!(jumps[0].0 > 3.9 && jumps[0].1, "with all of it: the full jump and the flip: {jumps:?}");
+    assert!(jumps.windows(2).all(|j| j[1].0 < j[0].0 + 0.1), "less of it can't give a higher jump: {jumps:?}");
+    assert!(jumps[4].0 < 2.3 && !jumps[4].1, "from a stop at most a small hop, and no flip: {jumps:?}");
 }

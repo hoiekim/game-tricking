@@ -8,7 +8,7 @@
 use rapier3d::prelude::*;
 
 use crate::cart_full::CartFullStage;
-use crate::physics::{wrap_pi, BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry, TakeoffDrive};
+use crate::physics::{wrap_pi, BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
 
 /// High-level phase of an active cartwheel / Cart-Full sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -54,6 +54,10 @@ pub struct CartwheelState {
     pub(crate) rebound_queued: bool,
     /// Brief two-foot punch/block timer on the floor immediately before the explosive Full Twist takeoff.
     pub(crate) punch_timer: f32,
+    /// How long a foot has stood on the floor after the hands, before the jump (s).
+    pub(crate) stood: f32,
+    /// How much of the cartwheel's speed and turn is left for the jump (0 to 1).
+    pub(crate) carry: f32,
     /// Queued head-turn twist direction for the two-foot Cart-Full launch.
     pub(crate) queued_twist: f32,
     /// True while airborne from a two-foot Cart-Full punch launch (syncs landed yaw cleanly).
@@ -118,6 +122,8 @@ impl Default for CartwheelState {
             rebound_timer: 0.0,
             rebound_queued: false,
             punch_timer: 0.0,
+            stood: 0.0,
+            carry: 1.0,
             queued_twist: 0.0,
             full_flight: false,
             recent_hand_plant_timer: 0.0,
@@ -274,8 +280,7 @@ impl ParkourWorld {
             self.step_cartwheel_hand_push(input, telem, heading_fwd, push_triggered);
         }
         if self.cartwheel.full == CartFullStage::None {
-            self.step_cartwheel_snapdown_and_rebound(dt, input, telem, push_triggered);
-            self.step_cartwheel_punch(dt, input, telem);
+            self.step_cartwheel_rebound(telem, push_triggered);
         } else {
             self.step_cart_full(dt, telem);
         }
@@ -885,8 +890,6 @@ impl ParkourWorld {
         }
 
         let pelvis_h = self.part_handle(BodyPart::Pelvis);
-        let pelvis_iso = *self.rigid_body_set[pelvis_h].position();
-        let pelvis_linvel = *self.rigid_body_set[pelvis_h].linvel();
 
         let cart_dir = if self.cartwheel.active {
             Vector::from(self.cartwheel.travel_dir)
@@ -912,311 +915,23 @@ impl ParkourWorld {
             );
         }
 
-        if push_triggered && has_hand_kick_intent && self.cartwheel.hand_push_cooldown <= 0.0 && self.cartwheel.active && !self.cartwheel.from_bend {
+        if push_triggered && has_hand_kick_intent && self.cartwheel.hand_push_cooldown <= 0.0 && self.cartwheel.active {
             self.begin_cart_full();
-            return;
-        }
-        if push_triggered && has_hand_kick_intent && self.cartwheel.hand_push_cooldown <= 0.0 {
-            // Light shoulder-block pop off the hands: match `ω = v / L_eff` using the actual
-            // vertical distance to the lowest palm so palms lift off upward with zero skid!
-            let hand_lever =
-                (pelvis_iso.translation.vector.y - telem.ground_y - 0.06).clamp(0.70, 0.88);
-            let cur_fwd = pelvis_linvel.dot(&cart_dir).clamp(4.8, 6.4);
-            let snap_v = cart_dir * cur_fwd + Vector::y() * 1.50;
-            let snap_w = wheel_axis * (cur_fwd / hand_lever).clamp(6.4, 8.8);
-            self.takeoff_drive = TakeoffDrive {
-                remaining: 0.044,
-                target_vel: [snap_v.x, snap_v.y, snap_v.z],
-                target_angvel: [snap_w.x, snap_w.y, snap_w.z],
-                drive_angvel: true,
-            };
-            self.cartwheel.active = false;
-            self.cartwheel.from_stand = false;
-            self.cartwheel.bend_turn_ready = false;
-            self.cartwheel.snapdown_timer = 0.48;
-            self.cartwheel.rebound_timer = 0.78;
-            self.cartwheel.rebound_queued = true;
-            self.cartwheel.queued_twist = if input.head_turn.abs() > 0.1 { input.head_turn } else { 0.0 };
-            self.cartwheel.hand_push_cooldown = 0.60;
-            self.cartwheel.recent_hand_plant_timer = 0.0;
         }
     }
 
-    /// Phase 3: Cartwheel Snap-Down & Rebound Window waiting for both feet to plant.
-    fn step_cartwheel_snapdown_and_rebound(
-        &mut self,
-        dt: f32,
-        input: LimbInput,
-        telem: &PhysicsTelemetry,
-        push_triggered: bool,
-    ) {
-        let pelvis_h = self.part_handle(BodyPart::Pelvis);
-        let torso_h = self.part_handle(BodyPart::Torso);
-        let head_h = self.part_handle(BodyPart::Head);
-        let pelvis_iso = *self.rigid_body_set[pelvis_h].position();
-        let pelvis_linvel = *self.rigid_body_set[pelvis_h].linvel();
-        let pelvis_angvel = *self.rigid_body_set[pelvis_h].angvel();
-        let torso_iso = *self.rigid_body_set[torso_h].position();
-        let torso_linvel = *self.rigid_body_set[torso_h].linvel();
-        let torso_angvel = *self.rigid_body_set[torso_h].angvel();
-
-        if self.cartwheel.snapdown_timer > 0.0 && self.takeoff_drive.remaining <= 0.0 {
-            if input.head_turn.abs() > 0.1 {
-                self.cartwheel.queued_twist = input.head_turn;
-            }
-            let cart_dir = Vector::from(self.cartwheel.travel_dir);
-            let wheel_axis = Vector::y().cross(&cart_dir);
-            // Turn hips a quarter-turn during snap-down so the athlete faces back toward the run-up
-            // (classic Cart-Full round-off punch position) ready to launch backward into the Full Twist!
-            let punch_yaw = cart_dir.x.atan2(cart_dir.z); // facing -cart_dir
-            let yd = wrap_pi(punch_yaw - self.facing_yaw);
-            self.facing_yaw = wrap_pi(self.facing_yaw + yd.clamp(-12.0 * dt, 12.0 * dt));
-
-            // Snap both legs briskly down onto concrete once palms clear 9 cm (and hold stationary
-            // positional palm anchors during the initial hand push-off window so palms lift cleanly
-            // without sliding, while never stalling a late grazing hand).
-            let local_up = pelvis_iso.rotation * Vector::y();
-            let torso_up = torso_iso.rotation * Vector::y();
-            let side_chest_fwd = vector![
-                -self.cartwheel.chest_yaw.sin(),
-                0.0,
-                -self.cartwheel.chest_yaw.cos()
-            ];
-            let snap_yaw_t = |rot: &Rotation<Real>,
-                              up: Vector<Real>,
-                              angvel: Vector<Real>,
-                              yk: f32,
-                              ycap: f32|
-             -> Vector<Real> {
-                let want_raw = side_chest_fwd - up * side_chest_fwd.dot(&up);
-                if want_raw.norm_squared() > 0.04 {
-                    let want = want_raw.normalize();
-                    let now = rot * (-Vector::z());
-                    let err = now.cross(&want).dot(&up).atan2(now.dot(&want));
-                    let spin_rate = angvel.dot(&up);
-                    up * (err * yk - spin_rate * 26.0).clamp(-ycap, ycap)
-                } else {
-                    Vector::zeros()
-                }
-            };
-            let min_palm_clear =
-                telem.left_hand_pos[1].min(telem.right_hand_pos[1]) - telem.ground_y;
-            if telem.hands_grounded && min_palm_clear <= 0.09 && self.cartwheel.snapdown_timer > 0.37
-            {
-                for (k, part) in [BodyPart::LeftForearm, BodyPart::RightForearm]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let palm = self.distal_point(part, vector![0.0, -0.17, 0.0]);
-                    let gy = self.sample_surface_y(palm.x, palm.y + 0.35, palm.z, 2.0);
-                    if palm.y - gy <= 0.12 {
-                        let a = *self.cartwheel.hand_anchor[k].get_or_insert([palm.x, gy, palm.z]);
-                        let fh = self.part_handle(part);
-                        let hv = self.rigid_body_set[fh].velocity_at_point(&Point::from(palm));
-                        let err = vector![a[0] - palm.x, 0.0, a[2] - palm.z];
-                        let farm_f = vector![
-                            err.x * 650.0 - hv.x * 145.0,
-                            0.0,
-                            err.z * 650.0 - hv.z * 145.0
-                        ]
-                        .cap_magnitude(650.0);
-                        self.rigid_body_set[fh].add_force_at_point(
-                            farm_f,
-                            Point::from(palm),
-                            true,
-                        );
-                        let core_f = vector![
-                            err.x * 1200.0 - hv.x * 200.0,
-                            0.0,
-                            err.z * 1200.0 - hv.z * 200.0
-                        ]
-                        .cap_magnitude(850.0);
-                        self.rigid_body_set[torso_h].add_force(core_f * 0.55, true);
-                        self.rigid_body_set[pelvis_h].add_force(core_f * 0.45, true);
-                    } else {
-                        self.cartwheel.hand_anchor[k] = None;
-                    }
-                }
-                let hand_lever =
-                    (pelvis_iso.translation.vector.y - telem.ground_y - 0.06).clamp(0.70, 0.88);
-                let cur_fwd = pelvis_linvel.dot(&cart_dir).max(3.0);
-                let desired_w = (cur_fwd / hand_lever).clamp(6.0, 8.6);
-                let cur_w = pelvis_angvel.dot(&wheel_axis);
-                let wt = wheel_axis * ((desired_w - cur_w) * 155.0).clamp(-380.0, 380.0);
-                let (py_k, ty_k) = if self.cartwheel.from_bend {
-                    (460.0, 340.0)
-                } else {
-                    (0.0, 0.0)
-                };
-                let py_t = snap_yaw_t(&pelvis_iso.rotation, local_up, pelvis_angvel, py_k, py_k);
-                let ty_t = snap_yaw_t(&torso_iso.rotation, torso_up, torso_angvel, ty_k, ty_k);
-                let fwd_f = cart_dir * ((5.8 - cur_fwd) * 240.0).clamp(-200.0, 520.0);
-                let head_h_above =
-                    self.rigid_body_set[head_h].position().translation.vector.y - telem.ground_y;
-                let head_clear_y = if head_h_above < 0.52 {
-                    ((0.52 - head_h_above) * 3400.0 - torso_linvel.y * 220.0).clamp(0.0, 1600.0)
-                } else {
-                    0.0
-                };
-                self.rigid_body_set[pelvis_h].add_force(
-                    vector![fwd_f.x * 0.78, head_clear_y * 0.30, fwd_f.z * 0.78],
-                    true,
-                );
-                self.rigid_body_set[torso_h].add_force(
-                    vector![fwd_f.x * 0.22, head_clear_y * 0.70, fwd_f.z * 0.22],
-                    true,
-                );
-                self.rigid_body_set[pelvis_h].add_torque(wt * 0.65 + py_t, true);
-                self.rigid_body_set[torso_h].add_torque(wt * 0.35 + ty_t, true);
-            } else {
-                self.cartwheel.hand_anchor = [None; 2];
-                // Complete sideways chest alignment around spine axis during snap-down so bend-entry
-                // cartwheels finish their quarter-turn into the Cart-Full punch without flipping front-facing.
-                let (py_k, ty_k) = if self.cartwheel.from_bend {
-                    (185.0, 105.0)
-                } else {
-                    (135.0, 55.0)
-                };
-                let py_t = snap_yaw_t(&pelvis_iso.rotation, local_up, pelvis_angvel, py_k, py_k);
-                let ty_t = snap_yaw_t(&torso_iso.rotation, torso_up, torso_angvel, ty_k, ty_k);
-                if telem.torso_up_dot < 0.65 {
-                    let desired_w = if telem.torso_up_dot > 0.25 {
-                        (17.4 - (telem.torso_up_dot - 0.25) * 18.0).max(8.5)
-                    } else {
-                        17.4
-                    };
-                    let cur_w = pelvis_angvel.dot(&wheel_axis);
-                    let wt = wheel_axis * ((desired_w - cur_w) * 205.0).clamp(-505.0, 505.0);
-                    self.rigid_body_set[pelvis_h].add_torque(wt * 0.65 + py_t, true);
-                    self.rigid_body_set[torso_h].add_torque(wt * 0.35 + ty_t, true);
-                } else {
-                    // Feet approaching concrete: stabilize upright so both soles plant solidly together
-                    let align_t = local_up.cross(&Vector::y()) * 320.0 - pelvis_angvel * 42.0;
-                    self.rigid_body_set[pelvis_h].add_torque(align_t * 0.65 + py_t, true);
-                    self.rigid_body_set[torso_h].add_torque(align_t * 0.35 + ty_t, true);
-                }
-            }
-
-            let support = self.foot_support();
-            let both_feet_planted = telem.feet_grounded
-                && support.clearance[0] <= 0.08
-                && support.clearance[1] <= 0.08;
-            let late_single_catch = self.cartwheel.snapdown_timer <= 0.06
-                && telem.feet_grounded
-                && support.clearance[0].min(support.clearance[1]) <= 0.045
-                && support.clearance[0].max(support.clearance[1]) <= 0.14
-                && telem.torso_up_dot > 0.65;
-            if (both_feet_planted && telem.torso_up_dot > 0.40) || late_single_catch {
-                self.cartwheel.snapdown_timer = 0.0;
-                if self.cartwheel.rebound_queued || input.push_off {
-                    self.cartwheel.punch_timer = 0.050;
-                } else {
-                    self.cartwheel.from_bend = false;
-                    self.cartwheel.from_stand = false;
-                }
-            }
-        } else if self.cartwheel.rebound_timer > 0.0
-            && self.cartwheel.punch_timer <= 0.0
+    /// Phase 3: the feet are down and the push comes only now: what is left of the cartwheel is what there is to jump with.
+    fn step_cartwheel_rebound(&mut self, telem: &PhysicsTelemetry, push_triggered: bool) {
+        let feet = self.foot_support().clearance;
+        if push_triggered
+            && self.cartwheel.rebound_timer > 0.0
+            && self.cartwheel.full == CartFullStage::None
             && self.takeoff_drive.remaining <= 0.0
+            && telem.feet_grounded
+            && feet.iter().all(|c| *c <= 0.08)
+            && telem.torso_up_dot > 0.40
         {
-            // Player waited until both feet hit the ground to press Space (or queued rebound just landed)
-            if input.head_turn.abs() > 0.1 {
-                self.cartwheel.queued_twist = input.head_turn;
-            }
-            let support = self.foot_support();
-            let both_feet_planted = telem.feet_grounded
-                && support.clearance[0] <= 0.08
-                && support.clearance[1] <= 0.08;
-            if both_feet_planted
-                && telem.torso_up_dot > 0.40
-                && (self.cartwheel.rebound_queued || push_triggered)
-            {
-                self.cartwheel.punch_timer = 0.050;
-                self.cartwheel.rebound_queued = true;
-            }
-        }
-    }
-
-    /// Phase 4: Two-foot squat absorption -> Explosive Full Twist takeoff.
-    fn step_cartwheel_punch(&mut self, dt: f32, input: LimbInput, telem: &PhysicsTelemetry) {
-        if !(self.cartwheel.punch_timer > 0.0 && self.takeoff_drive.remaining <= 0.0) {
-            return;
-        }
-
-        let pelvis_h = self.part_handle(BodyPart::Pelvis);
-        let torso_h = self.part_handle(BodyPart::Torso);
-        let pelvis_iso = *self.rigid_body_set[pelvis_h].position();
-        let pelvis_linvel = *self.rigid_body_set[pelvis_h].linvel();
-        let pelvis_angvel = *self.rigid_body_set[pelvis_h].angvel();
-        let torso_linvel = *self.rigid_body_set[torso_h].linvel();
-
-        if input.head_turn.abs() > 0.1 {
-            self.cartwheel.queued_twist = input.head_turn;
-        }
-        self.cartwheel.punch_timer = (self.cartwheel.punch_timer - dt).max(0.0);
-        let cart_dir = Vector::from(self.cartwheel.travel_dir);
-        let punch_yaw = cart_dir.x.atan2(cart_dir.z);
-        let yd = wrap_pi(punch_yaw - self.facing_yaw);
-        self.facing_yaw = wrap_pi(self.facing_yaw + yd.clamp(-14.0 * dt, 14.0 * dt));
-
-        // Absorb on BOTH planted feet (zero slide, athletic squat ~0.78m) then extend upward
-        // against the floor (~0.90m) right before explosive takeoff!
-        let extending = self.cartwheel.punch_timer <= 0.018;
-        let target_h = if extending { 0.90 } else { 0.78 };
-        let pelvis_h_above = pelvis_iso.translation.vector.y - telem.ground_y;
-        let avg_vy = pelvis_linvel.y * 0.6 + torso_linvel.y * 0.4;
-        let punch_support =
-            (920.0 + (target_h - pelvis_h_above) * 3200.0 - avg_vy * 620.0).clamp(0.0, 3800.0);
-        let local_up = pelvis_iso.rotation * Vector::y();
-        let punch_up_t = local_up.cross(&Vector::y()) * 340.0 - pelvis_angvel * 28.0;
-        self.rigid_body_set[pelvis_h].add_force(vector![0.0, punch_support * 0.6, 0.0], true);
-        self.rigid_body_set[pelvis_h].add_torque(punch_up_t * 0.6, true);
-        self.rigid_body_set[torso_h].add_force(vector![0.0, punch_support * 0.4, 0.0], true);
-        self.rigid_body_set[torso_h].add_torque(punch_up_t * 0.4, true);
-
-        for part in [BodyPart::LeftShin, BodyPart::RightShin] {
-            let sh = self.part_handle(part);
-            let v = *self.rigid_body_set[sh].linvel();
-            let grip_f = vector![-v.x * 160.0, 0.0, -v.z * 160.0].cap_magnitude(260.0);
-            self.rigid_body_set[sh].add_force(grip_f, true);
-        }
-
-        // Punch finished -> EXPLOSIVE TWO-FOOT FULL TWIST JUMP!
-        if self.cartwheel.punch_timer <= 0.0 {
-            let wheel_axis = Vector::y().cross(&cart_dir);
-            let chest_dir = cart_dir.cross(&Vector::y()) * self.cartwheel.roll_sign;
-            let speed_bonus = (telem.speed_horiz * 0.08).min(0.30);
-            // Human-scale explosive two-foot block jump: converts cartwheel travel into height (~2.14m)
-            // so the athlete rises vertically into the Full Twist and sticks the landing on the spot!
-            let launch_vy = (5.30 + speed_bonus) * self.push_effort();
-            let fwd_launch = 1.08 + speed_bonus * 0.20;
-            let twist_sign = if self.cartwheel.queued_twist.abs() > 0.1 {
-                -self.cartwheel.queued_twist.signum()
-            } else {
-                0.0
-            };
-            // Launch with strong flip momentum around wheel_axis and modest world-Y spin so
-            // the engine's real Fröhlich tilt-twist (steer_twist) drives the Full Twist during
-            // the wrap and stops the twist cleanly the moment the athlete opens for landing!
-            let launch_angvel =
-                wheel_axis * 5.58 + Vector::y() * (twist_sign * 2.48) + chest_dir * 0.14;
-            let target_v = cart_dir * fwd_launch + Vector::y() * launch_vy;
-
-            self.takeoff_drive = TakeoffDrive {
-                remaining: 0.075,
-                target_vel: [target_v.x, target_v.y, target_v.z],
-                target_angvel: [launch_angvel.x, launch_angvel.y, launch_angvel.z],
-                drive_angvel: true,
-            };
-            self.trick_flight = true;
-            self.cartwheel.full_flight = true;
-            self.cartwheel.from_bend = false;
-            self.cartwheel.from_stand = false;
-            self.cartwheel.rebound_timer = 0.0;
-            self.cartwheel.rebound_queued = false;
-            self.foot_push_cooldown = 0.35;
-            self.cartwheel.hand_push_cooldown = 0.55;
-            self.cartwheel.recent_hand_plant_timer = 0.25;
+            self.jump_out_of_a_cartwheel();
         }
     }
 }

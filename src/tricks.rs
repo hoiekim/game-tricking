@@ -160,12 +160,12 @@ pub struct TrickDetector {
 /// Air rotation about the long axis that counts as a full twist. Only the airborne part is counted,
 /// and the takeoff and the landing each turn the body a little more.
 const FULL_TWIST_DEG: f32 = 220.0;
-/// Same after a hand-plant, where the cartwheel makes a quarter of the turn on the hands.
-const HAND_PLANT_TWIST_DEG: f32 = 165.0;
-/// ...with this much more of the flip backward than forward (deg).
+/// Same in the flight after a hand-plant: a Cart-Full turns 400 deg and more, a cart-front with a late half turn 280 at most,
+const FULL_AFTER_HANDS_DEG: f32 = 330.0;
+/// ...and a Cart-Full with this much more of the flip backward than forward (deg).
 const MOSTLY_BACKWARD: f32 = 200.0;
 /// The half turn of a cart-front, in the flight after the hands.
-const HALF_AFTER_HANDS_DEG: f32 = 120.0;
+const HALF_AFTER_HANDS_DEG: f32 = 100.0;
 
 /// Sine of the furthest that the head may dip below level in a butterfly twist: 45 degrees, as in
 /// gymnastics (FIG aerobic code of points, element B457).
@@ -490,7 +490,7 @@ impl TrickDetector {
 
         let [flip, twist, backward] = self.best_flight;
         // (With a full twist it goes over backward. In a cart-front the half turn comes first, and then it goes forward.)
-        let full = backward > MOSTLY_BACKWARD && self.twist_deg >= HAND_PLANT_TWIST_DEG;
+        let full = backward > MOSTLY_BACKWARD && twist >= FULL_AFTER_HANDS_DEG;
         let recognized = if self.had_hand_plant && flip >= 210.0 && full {
             Some(RecognizedTrick::CartFull)
         } else if self.had_hand_plant && flip >= 210.0 && twist >= HALF_AFTER_HANDS_DEG {

@@ -18,18 +18,29 @@ type V = Vector<Real>;
 const PUSH_TIME: f32 = 0.16;
 /// Speed the jump leaves the floor with, up and along the run (m/s).
 const JUMP: f32 = 4.22;
+/// That much takes the speed and the turn of a cartwheel that goes on without a pause: this much energy (J/kg). With less
+/// the jump is lower, down to what the legs give from a stop (m/s).
+const FULL_ENERGY: f32 = 6.5;
+const HOP: f32 = 2.0;
+/// With less than this share left there is no flip in it. A body that has stopped (s) is done with the push.
+const FLIPS_WITH: f32 = 0.60;
+const STOPPED: f32 = 0.12;
+const NOTHING_LEFT: f32 = 0.35;
+/// The longest that one foot stands and waits for the other (s).
+const WAITS: f32 = 0.25;
 const JUMP_ALONG: f32 = 0.59;
 /// The same for a cart-front, and how far the trunk has turned over by then (deg) and leans to the side it turns to (rad).
-const FRONT_ALONG: f32 = 0.297;
+const FRONT_ALONG: f32 = 0.212;
 /// A plain jump goes nearly straight up, so that it can come down deep in the knees and stay there.
 const PLAIN_ALONG: f32 = 0.305;
 const FRONT_LEAN: f32 = 343.0;
-const LEANS_ASIDE: f32 = 0.354;
+const LEANS_ASIDE: f32 = 0.256;
 /// The toes leave the floor this long after the legs are straight (s), and reach this far below the soles (m).
 const TOES_LEAVE: f32 = 0.01;
 const TOES_REACH: f32 = 0.09;
 /// How much of a turn over and of a twist the feet get out of the floor.
 const TURN_OVER: f32 = 0.1434;
+const TURNS_LESS: f32 = 8.0;
 const TURN_ROUND: f32 = 23.0;
 /// The same with the arms out and no flip.
 const TURN_ALONE: f32 = 24.0;
@@ -44,15 +55,15 @@ const HALF: f32 = 180.0;
 const HALF_BY: f32 = 0.225;
 /// What the feet give that half turn for every radian that is left of it (kg m2/s), and how far they have turned the
 /// body themselves when they leave the floor (rad), over this long (s).
-const TURN_HALF: f32 = 9.18;
-const PIVOT: f32 = 0.900;
-const TURNS_ON_FEET: f32 = 0.062;
+const TURN_HALF: f32 = 10.26;
+const PIVOT: f32 = 0.749;
+const TURNS_ON_FEET: f32 = 0.068;
 /// A turn of the head that is not over when the feet leave counts as a tap up to this long (s).
 const BRIEF: f32 = 0.26;
 /// The head and the tuck held together this long and then both let go of were no tap (s).
 const BOTH: f32 = 0.15;
 /// What the feet give a cart-front to turn over with.
-const TURN_OVER_FRONT: f32 = 0.147;
+const TURN_OVER_FRONT: f32 = 0.143;
 /// The jump throws a flip when a key for one is held this long before the feet leave the floor (s), and takes this
 /// long to change its mind (s).
 const DECIDES: f32 = 0.05;
@@ -61,21 +72,21 @@ const THROWS_IN: f32 = 0.06;
 const AT_LEAST: f32 = 0.90;
 /// A front flip pulls its legs in once the body has turned this far around (deg), and takes this long for it (s).
 const FOLDS_FROM: f32 = 150.8;
-const FOLDS_IN: f32 = 0.080;
+const FOLDS_IN: f32 = 0.115;
 /// It opens in time to come down with the trunk turned over this far (deg), as well as the eyes can tell: how fast it
 /// opens or pulls in again for a turn that will be too much or too little. The inertia when open (kg m2), the time in
 /// which it still turns like a ball (s), and from how far over it can see the floor (deg).
-const FRONT_LANDS: f32 = 386.5;
-const SEES: f32 = 6.75;
-const OPEN_FRONT: f32 = 10.633;
-const HALF_OPEN: f32 = 0.080;
+const FRONT_LANDS: f32 = 370.6;
+const SEES: f32 = 7.71;
+const OPEN_FRONT: f32 = 10.668;
+const HALF_OPEN: f32 = 0.075;
 const OPENS_PAST: f32 = 100.0;
 /// The legs reach for the floor for this long (s), and give up a long kick this long before it (s). They reach out
 /// this much less for every degree that the trunk will hang back more than this (deg).
 const REACHES_AT: f32 = 0.08;
 const KICKS_UNTIL: f32 = 0.086;
-const FRONT_REACHES: f32 = -0.021;
-const FRONT_REACHES_FROM: f32 = -11.16;
+const FRONT_REACHES: f32 = -0.218;
+const FRONT_REACHES_FROM: f32 = -8.15;
 /// Folded up in a jump without a flip, the legs come down again this long before the floor (s).
 const UNFOLDS_BEFORE: f32 = 0.22;
 /// Trunk at the end of a jump that throws no flip (deg).
@@ -508,13 +519,13 @@ const AIR: &[(f32, [f32; 2])] = &[
 const WRAP: [[f32; 4]; 2] = [[0.20, -0.62, -0.34, 2.14], [0.04, 0.72, 0.30, 2.18]];
 
 /// Long and with the arms in, for as long as the body turns around on its own.
-const LONG: Shape = s(-0.201, -0.019, [0.156, 0.193, 1.894], [0.000, -0.184]);
+const LONG: Shape = s(-0.201, -0.214, [0.100, 0.400, 1.894], [0.000, -0.151]);
 /// The tuck, and the same with the back bent over the legs: less inertia, so it turns over about a sixth faster.
 /// A recorded person folds the hips to 54 deg between trunk and thigh; these reach about 51 and 40.
-const BALL: Shape = s(-0.330, 0.1, [0.688, -0.026, 0.966], [1.989, -2.334]);
-const BENT: Shape = s(-0.985, 0.1, [-0.072, -0.20, 0.643], [2.254, -2.300]);
+const BALL: Shape = s(-0.341, 0.1, [0.871, -0.026, 0.837], [1.972, -2.334]);
+const BENT: Shape = s(-0.985, 0.1, [-0.072, -0.20, 0.761], [2.193, -2.300]);
 /// Legs ahead for the floor. With time left before it they kick out long, and the arms go up: that turns the slowest.
-const OPENED: Shape = s(0.158, 0.0, [FRONT.open_arm, FRONT.open_out, FRONT.open_elbow], [1.019, -1.911]);
+const OPENED: Shape = s(0.254, 0.0, [FRONT.open_arm, FRONT.open_out, FRONT.open_elbow], [1.000, -1.911]);
 const KICKED: Shape = s(0.0, 0.0, [2.4, 0.4, 0.4], [0.35, -0.45]);
 /// How firmly the trunk and the head keep that line, and their damping.
 const BACK_HOLDS: f32 = 20000.0;
@@ -677,9 +688,9 @@ impl ParkourWorld {
         ((tilt.max(0.05) * need / rate).clamp(0.0, STEER), tilt)
     }
 
-    /// Out of a front flip the body comes down facing the way it runs.
+    /// Out of a front flip the body comes down facing the way it runs. (Not out of a full twist let go of half way.)
     fn comes_down_in_front(&self) -> bool {
-        self.cartwheel.keys.0 == 0.0 && self.hips_face().cos() > 0.3
+        self.cartwheel.keys.0 == 0.0 && self.cartwheel.tap != 0.0 && self.hips_face().cos() > 0.3
     }
 
     /// Out of a front flip the eyes see the floor come, and the body opens as fast as it takes to be over the feet then:
@@ -797,7 +808,24 @@ impl ParkourWorld {
         self.cartwheel.full = CartFullStage::OnHands;
         self.cartwheel.thrown = 0.0;
         self.cartwheel.queued_twist = 0.0;
+        (self.cartwheel.stood, self.cartwheel.carry) = (0.0, 1.0);
         (self.cartwheel.tap, self.cartwheel.head_for, self.cartwheel.both_for) = (0.0, 0.0, 0.0);
+    }
+
+    /// The push was pressed after both feet had come down.
+    pub(crate) fn jump_out_of_a_cartwheel(&mut self) {
+        self.begin_cart_full();
+        self.cartwheel.active = false;
+        self.cartwheel.carry = self.momentum_left();
+        self.cartwheel.punch_timer = PUSH_TIME;
+        self.cartwheel.full = CartFullStage::OnFeet(0.0);
+    }
+
+    /// Nothing comes of the push any more: the body stands up out of the cartwheel.
+    fn end_cart_full(&mut self) {
+        let c = &mut self.cartwheel;
+        c.full = CartFullStage::None;
+        (c.rebound_timer, c.snapdown_timer, c.punch_timer, c.rebound_queued) = (0.0, 0.0, 0.0, false);
     }
 
     /// A turn of the head that is let go of again is a tap, until the head turns again.
@@ -818,7 +846,21 @@ impl ParkourWorld {
     /// The feet throw a flip only for a turn of the head: with a tuck a full twist, before it a half turn. A tuck alone
     /// folds what is a plain jump.
     fn throws_a_flip(&self) -> bool {
-        self.half_turn() != 0.0 || self.cartwheel.keys.0 != 0.0 && self.cartwheel.keys.1
+        self.cartwheel.carry >= FLIPS_WITH
+            && (self.half_turn() != 0.0 || self.cartwheel.keys.0 != 0.0 && self.cartwheel.keys.1)
+    }
+
+    /// What is left of a cartwheel out of a run to jump with: its speed and its turn, as a share of their energy when
+    /// the feet come down without a pause (0 to 1).
+    fn momentum_left(&self) -> f32 {
+        let way = V::from(self.cartwheel.travel_dir);
+        let wheel = V::y().cross(&way);
+        let mass: f32 = self.rig.bodies.iter().map(|&h| self.rigid_body_set[h].mass()).sum();
+        let speed = self.compute_com_state().1.dot(&way).max(0.0);
+        let turn = self.compute_angular_momentum_com().dot(&wheel).max(0.0);
+        let inertia = wheel.dot(&(self.inertia_about_com() * wheel)).max(1.0);
+        let energy = 0.5 * speed * speed + 0.5 * turn * turn / (inertia * mass);
+        (energy / FULL_ENERGY).min(1.0)
     }
 
     /// The last moment before the feet leave the floor.
@@ -943,6 +985,16 @@ impl ParkourWorld {
                 self.cartwheel.snapdown_timer = 0.0;
             }
             CartFullStage::Down => {
+                if soles.iter().any(|c| *c < 0.03) {
+                    self.cartwheel.stood += dt;
+                }
+                let stood = self.cartwheel.stood;
+                self.cartwheel.carry = self.momentum_left();
+                if stood > WAITS || stood > STOPPED && self.cartwheel.carry < NOTHING_LEFT {
+                    // It came down on one foot and stopped there. The push is spent, and does not wait for the other foot.
+                    self.end_cart_full();
+                    return;
+                }
                 self.cartwheel.rebound_timer = 0.78;
                 self.cartwheel.rebound_queued = true;
                 self.cartwheel.snapdown_timer = 0.30;
@@ -1003,7 +1055,9 @@ impl ParkourWorld {
             }
             CartFullStage::Twist(t) => {
                 let landed = t > 0.25 && telem.feet_grounded;
-                let wraps = if self.cartwheel.keys.0 != 0.0 && self.cartwheel.keys.1 { 1.0 } else { 0.0 };
+                // (A full twist let go of half way stays folded as it is until it has to open for the floor.)
+                let let_go = self.cartwheel.keys.0 == 0.0 && self.cartwheel.tap == 0.0 && self.cartwheel.thrown > 0.5;
+                let wraps = if let_go || self.cartwheel.keys.0 != 0.0 && self.cartwheel.keys.1 { 1.0 } else { 0.0 };
                 if !self.push.opening {
                     self.cartwheel.wrap += (wraps - self.cartwheel.wrap).clamp(-dt / WRAPS_IN, dt / WRAPS_IN);
                     let folds = match self.cartwheel.keys {
@@ -1084,7 +1138,8 @@ impl ParkourWorld {
         let turned = if turned < 90.0 { turned + 360.0 } else { turned };
         let left = (PUSH_TIME - t).max(dt);
         let share = (dt / left).clamp(0.0, 1.0);
-        let up = JUMP * self.push_effort();
+        let carry = self.cartwheel.carry;
+        let up = (HOP * HOP + (JUMP * JUMP - HOP * HOP) * carry).sqrt() * self.push_effort();
         let half = if self.cartwheel.thrown > 0.5 { self.half_turn() } else { 0.0 };
         let front = half != 0.0;
         let along = if front {
@@ -1148,7 +1203,7 @@ impl ParkourWorld {
         };
         let over = if front { TURN_OVER_FRONT } else { TURN_OVER };
         // Enough to come round once, and to land a little short of upright, chest over the feet.
-        let around = 340.0 + (360.0 - turned).clamp(-20.0, 20.0);
+        let around = 340.0 + (360.0 - turned).clamp(TURNS_LESS, 20.0);
         // (Folded up, the same turns the body further.)
         let rights = match self.cartwheel.keys {
             (0.0, false) => UPRIGHT_AGAIN * (1.0 - thrown),
@@ -1374,8 +1429,8 @@ const OUT_OF_A_FULL: Landing = Landing {
 
 /// As out of any front flip.
 const OUT_OF_A_FRONT: Landing = Landing {
-    lean: [0.213, 1.070],
-    gives: [0.277, 0.563],
+    lean: [0.213, 1.151],
+    gives: [0.295, 0.515],
     spine: -FRONT.land_spine,
     arm: [FRONT.land_arm, FRONT.land_out],
     elbow: FRONT.land_elbow,
