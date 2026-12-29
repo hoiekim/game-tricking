@@ -17,7 +17,7 @@ type V = Vector<Real>;
 /// How long both feet push at the floor (s). The recorded pushes last 0.15 to 0.17 s.
 const PUSH_TIME: f32 = 0.16;
 /// Speed the jump leaves the floor with, up and along the run (m/s).
-const JUMP: f32 = 4.22;
+const JUMP: f32 = 4.32;
 /// That much takes the speed and the turn of a cartwheel that goes on without a pause: this much energy (J/kg). With less
 /// the jump is lower, down to what the legs give from a stop (m/s).
 const FULL_ENERGY: f32 = 6.5;
@@ -39,7 +39,7 @@ const LEANS_ASIDE: f32 = 0.256;
 const TOES_LEAVE: f32 = 0.01;
 const TOES_REACH: f32 = 0.09;
 /// How much of a turn over and of a twist the feet get out of the floor.
-const TURN_OVER: f32 = 0.1434;
+const TURN_OVER: f32 = 0.1445;
 const TURNS_LESS: f32 = 8.0;
 const TURN_ROUND: f32 = 23.0;
 /// The same with the arms out and no flip.
@@ -63,7 +63,7 @@ const BRIEF: f32 = 0.26;
 /// The head and the tuck held together this long and then both let go of were no tap (s).
 const BOTH: f32 = 0.15;
 /// What the feet give a cart-front to turn over with.
-const TURN_OVER_FRONT: f32 = 0.143;
+const TURN_OVER_FRONT: f32 = 0.140;
 /// The jump throws a flip when a key for one is held this long before the feet leave the floor (s), and takes this
 /// long to change its mind (s).
 const DECIDES: f32 = 0.05;
@@ -128,6 +128,18 @@ const HEEL_RISES: f32 = 0.80;
 /// How far the elbows bend under the weight (rad), and from how far over (deg).
 const ELBOWS_GIVE: f32 = 1.2;
 const ELBOWS_GIVE_FROM: f32 = 135.0;
+/// Out of a cartwheel from standing the legs close from here on, and over this much of the turn (deg).
+const CLOSES_FROM: f32 = 196.0;
+const CLOSES_IN: f32 = 30.0;
+/// Out of a run the pose of `WHEEL` closes them, from here on (deg).
+const RUN_CLOSES_FROM: f32 = 178.0;
+/// Each leg closes this fast at most (rad/s) and slows down by this much (rad/s2) to stop this far out (rad, out of a run
+/// and from standing), so that the legs come together side by side and don't swing past each other.
+const CLOSING: f32 = 8.0;
+const CLOSING_STOPS: f32 = 60.0;
+const CLOSED: [f32; 2] = [0.09, 0.2];
+/// A body that wheels on over its feet turns no faster than this on the hands (deg/s).
+const ROLLS_AT: f32 = 400.0;
 /// Hip and knee that reach for the floor at the end.
 const LANDING_HIP: f32 = 1.77;
 /// The legs reach further ahead by this much for every degree the hips will lean more than this (deg) at touchdown,
@@ -178,6 +190,10 @@ pub enum CartFullStage {
     OnFeet(f32),
     /// In the air with the twist. Holds the time since the jump (s).
     Twist(f32),
+    /// The roll is held: the legs stay apart and the cartwheel goes on over the feet (`crate::cart_roll`).
+    Rolls,
+    /// On the last foot, which pushes for a side flip. Holds the time since the push began (s).
+    OffOneFoot(f32),
 }
 
 /// A pose of the whole body: spine and neck bend, both arms and both legs alike.
@@ -380,8 +396,8 @@ const WHEEL: &[Wheel] = &[
         319.0,
         [0.16, -0.07, 0.33],
         [0.69, -0.11, 0.12],
-        [-0.26, -0.36, 0.02, -0.53],
-        [-0.05, -0.06, -0.88, 0.04],
+        [-0.26, -0.36, 0.08, -0.53],
+        [-0.05, -0.06, -1.02, 0.04],
     ),
     w(
         168.0,
@@ -390,8 +406,8 @@ const WHEEL: &[Wheel] = &[
         319.0,
         [0.22, -0.04, 0.24],
         [0.66, -0.10, 0.12],
-        [-0.29, -0.37, 0.03, -0.48],
-        [-0.22, -0.16, -0.63, 0.01],
+        [-0.29, -0.37, 0.22, -0.48],
+        [-0.22, -0.16, -0.98, 0.01],
     ),
     w(
         180.0,
@@ -400,8 +416,8 @@ const WHEEL: &[Wheel] = &[
         299.0,
         [0.28, -0.03, 0.12],
         [0.64, -0.08, 0.10],
-        [-0.27, -0.36, 0.08, -0.45],
-        [-0.28, -0.11, -0.37, -0.05],
+        [-0.27, -0.36, 0.36, -0.45],
+        [-0.28, -0.11, -0.86, -0.05],
     ),
     w(
         192.0,
@@ -410,8 +426,8 @@ const WHEEL: &[Wheel] = &[
         276.0,
         [0.30, -0.02, -0.03],
         [0.65, -0.06, 0.07],
-        [-0.11, -0.36, 0.19, -0.46],
-        [-0.14, -0.02, -0.06, -0.20],
+        [-0.11, -0.36, 0.36, -0.46],
+        [-0.14, -0.02, -0.62, -0.20],
     ),
     w(
         204.0,
@@ -421,7 +437,7 @@ const WHEEL: &[Wheel] = &[
         [0.22, -0.01, -0.16],
         [0.65, -0.02, 0.02],
         [0.25, -0.33, 0.22, -0.52],
-        [0.22, -0.05, 0.16, -0.36],
+        [0.22, -0.05, -0.35, -0.36],
     ),
     w(
         216.0,
@@ -430,8 +446,8 @@ const WHEEL: &[Wheel] = &[
         287.0,
         [0.07, -0.05, -0.19],
         [0.59, 0.02, -0.02],
-        [0.68, -0.31, 0.14, -0.55],
-        [0.62, -0.15, 0.16, -0.40],
+        [0.68, -0.31, 0.10, -0.55],
+        [0.62, -0.15, -0.15, -0.40],
     ),
     w(
         228.0,
@@ -440,8 +456,8 @@ const WHEEL: &[Wheel] = &[
         345.0,
         [-0.07, -0.08, -0.12],
         [0.52, 0.02, -0.04],
-        [1.03, -0.30, -0.02, -0.58],
-        [0.91, -0.12, 0.07, -0.44],
+        [1.03, -0.30, 0.03, -0.58],
+        [0.91, -0.12, -0.05, -0.44],
     ),
     w(
         240.0,
@@ -450,8 +466,8 @@ const WHEEL: &[Wheel] = &[
         408.0,
         [-0.17, -0.06, -0.07],
         [0.49, 0.01, -0.02],
-        [1.24, -0.26, -0.09, -0.64],
-        [1.08, -0.08, 0.02, -0.50],
+        [1.24, -0.26, 0.00, -0.64],
+        [1.08, -0.08, -0.02, -0.50],
     ),
     w(
         255.0,
@@ -486,6 +502,16 @@ const WHEEL: &[Wheel] = &[
 ];
 
 impl Wheel {
+    /// The same for a body that stays sideways and wheels on over its feet.
+    fn over(turned: f32, sideways: bool) -> Wheel {
+        let mut row = Wheel::at(turned);
+        if sideways {
+            row.chest = row.chest.max(-90.0);
+            row.rate = row.rate.min(ROLLS_AT);
+        }
+        row
+    }
+
     fn at(turned: f32) -> Wheel {
         let k = WHEEL.partition_point(|r| r.turned <= turned).clamp(1, WHEEL.len() - 1);
         let (a, b) = (&WHEEL[k - 1], &WHEEL[k]);
@@ -537,7 +563,7 @@ const TOP: Shape = s(-0.2, 0.05, [0.5, 0.7, 0.4], [0.3, -0.12]);
 
 
 /// The trunk turned over by `turned`, with its chest turned by `chest` from the way of the run (deg).
-fn facing(turned: f32, chest: f32, way: V, wheel: V) -> Rotation<Real> {
+pub(crate) fn facing(turned: f32, chest: f32, way: V, wheel: V) -> Rotation<Real> {
     let (s, c) = turned.to_radians().sin_cos();
     let up = V::y() * c + way * s;
     let front = way * c - V::y() * s;
@@ -724,9 +750,12 @@ impl ParkourWorld {
     /// How firmly the hips hold the legs, and their damping. In the twist they have to hold them together.
     pub(crate) fn cart_full_legs(&self) -> Option<[f32; 2]> {
         match self.cartwheel.full {
-            CartFullStage::None => None,
+            CartFullStage::None | CartFullStage::Rolls | CartFullStage::OffOneFoot(_) => None,
             CartFullStage::Twist(_) => Some([24000.0, 280.0]),
-            CartFullStage::Down => Some([14000.0, 200.0]),
+            CartFullStage::OnHands if self.cartwheel_turned() < CLOSES_FROM => Some([26000.0, 270.0]),
+            CartFullStage::Down if self.cartwheel.running => Some([14000.0, 500.0]),
+            CartFullStage::OnHands if self.cartwheel.running => Some([26000.0, 270.0]),
+            CartFullStage::Down | CartFullStage::OnHands => Some([14000.0, 1300.0]),
             _ => Some([26000.0, 270.0]),
         }
     }
@@ -753,9 +782,19 @@ impl ParkourWorld {
 
     /// The keys for the twist may come early. Until the jump they only say which way it will go.
     pub(crate) fn hold_the_twist(&mut self, input: &mut LimbInput) {
+        self.cartwheel.side_flight &= self.push.launched;
+        if self.cartwheel.side_flight {
+            // It has its turn from the floor. A head that is still held from the way down would tip it over.
+            input.head_turn = 0.0;
+        }
+        self.cartwheel.roll_key = if input.torso_roll.abs() > 0.2 { input.torso_roll } else { 0.0 };
         if matches!(
             self.cartwheel.full,
-            CartFullStage::OnHands | CartFullStage::Down | CartFullStage::OnFeet(_)
+            CartFullStage::OnHands
+                | CartFullStage::Down
+                | CartFullStage::OnFeet(_)
+                | CartFullStage::Rolls
+                | CartFullStage::OffOneFoot(_)
         ) {
             let head = if input.head_turn.abs() > 0.1 { input.head_turn } else { 0.0 };
             // (With the feet about to leave the floor it is too late to throw anything else.)
@@ -810,6 +849,10 @@ impl ParkourWorld {
         self.cartwheel.queued_twist = 0.0;
         (self.cartwheel.stood, self.cartwheel.carry) = (0.0, 1.0);
         (self.cartwheel.tap, self.cartwheel.head_for, self.cartwheel.both_for) = (0.0, 0.0, 0.0);
+        self.cartwheel.keys = (0.0, false);
+        if self.rolls_on() {
+            self.cartwheel.full = CartFullStage::Rolls;
+        }
     }
 
     /// The push was pressed after both feet had come down.
@@ -822,7 +865,7 @@ impl ParkourWorld {
     }
 
     /// Nothing comes of the push any more: the body stands up out of the cartwheel.
-    fn end_cart_full(&mut self) {
+    pub(crate) fn end_cart_full(&mut self) {
         let c = &mut self.cartwheel;
         c.full = CartFullStage::None;
         (c.rebound_timer, c.snapdown_timer, c.punch_timer, c.rebound_queued) = (0.0, 0.0, 0.0, false);
@@ -852,7 +895,7 @@ impl ParkourWorld {
 
     /// What is left of a cartwheel out of a run to jump with: its speed and its turn, as a share of their energy when
     /// the feet come down without a pause (0 to 1).
-    fn momentum_left(&self) -> f32 {
+    pub(crate) fn momentum_left(&self) -> f32 {
         let way = V::from(self.cartwheel.travel_dir);
         let wheel = V::y().cross(&way);
         let mass: f32 = self.rig.bodies.iter().map(|&h| self.rigid_body_set[h].mass()).sum();
@@ -861,6 +904,11 @@ impl ParkourWorld {
         let inertia = wheel.dot(&(self.inertia_about_com() * wheel)).max(1.0);
         let energy = 0.5 * speed * speed + 0.5 * turn * turn / (inertia * mass);
         (energy / FULL_ENERGY).min(1.0)
+    }
+
+    /// How fast the legs send the body up with this much momentum left (m/s).
+    pub(crate) fn jump_with(&self, carry: f32) -> f32 {
+        (HOP * HOP + (JUMP * JUMP - HOP * HOP) * carry).sqrt() * self.push_effort()
     }
 
     /// The last moment before the feet leave the floor.
@@ -886,7 +934,8 @@ impl ParkourWorld {
         if !self.has_a_hold() {
             return;
         }
-        let row = Wheel::at(turned);
+        let sideways = self.cartwheel.full == CartFullStage::Rolls && self.cartwheel.from_bend;
+        let row = Wheel::over(turned, sideways);
         let side = self.cartwheel.roll_sign;
         let way = V::from(self.cartwheel.travel_dir);
         let wheel = V::y().cross(&way);
@@ -898,7 +947,7 @@ impl ParkourWorld {
         })
         .to_radians()
             * pace;
-        let ahead = Wheel::at(turned + 6.0);
+        let ahead = Wheel::over(turned + 6.0, sideways);
         let per_rad = |a: f32, b: f32| (b - a) / 6.0_f32.to_radians();
         let want = facing(turned, row.chest * side, way, wheel);
         let up = want * V::y();
@@ -931,7 +980,7 @@ impl ParkourWorld {
     }
 
     /// Rubber on concrete: a sole on the floor stays where it is.
-    fn grip_soles(&mut self) {
+    pub(crate) fn grip_soles(&mut self) {
         let clear = self.foot_support().clearance;
         for (i, part) in [BodyPart::LeftShin, BodyPart::RightShin].into_iter().enumerate() {
             if clear[i] > 0.05 {
@@ -959,8 +1008,12 @@ impl ParkourWorld {
         if self.cartwheel.keys.0 != 0.0 && self.cartwheel.keys.1 {
             self.cartwheel.both_for += dt;
         }
+        self.choose_the_way_down(turned);
+        self.close_the_legs(dt);
         match self.cartwheel.full {
             CartFullStage::None => {}
+            CartFullStage::Rolls => self.wheel_on(dt, turned),
+            CartFullStage::OffOneFoot(t) => self.push_off_one_foot(dt, t, turned, way, wheel),
             CartFullStage::OnHands => {
                 let off = palms.iter().all(|c| *c > 0.10);
                 // The last palm on its way up has to push now: from the air it can't any more.
@@ -1139,7 +1192,7 @@ impl ParkourWorld {
         let left = (PUSH_TIME - t).max(dt);
         let share = (dt / left).clamp(0.0, 1.0);
         let carry = self.cartwheel.carry;
-        let up = (HOP * HOP + (JUMP * JUMP - HOP * HOP) * carry).sqrt() * self.push_effort();
+        let up = self.jump_with(carry);
         let half = if self.cartwheel.thrown > 0.5 { self.half_turn() } else { 0.0 };
         let front = half != 0.0;
         let along = if front {
@@ -1216,6 +1269,32 @@ impl ParkourWorld {
         self.grip_soles();
     }
 
+    /// Closing legs slow down before they meet, or they would swing past each other.
+    fn close_the_legs(&mut self, dt: f32) {
+        let hips = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position().rotation.inverse();
+        let out = [(BodyPart::LeftThigh, -1.0), (BodyPart::RightThigh, 1.0)].map(|(thigh, side)| {
+            let along = hips * (self.rigid_body_set[self.part_handle(thigh)].position().rotation * -V::y());
+            (along.x * side).clamp(-1.0, 1.0).asin()
+        });
+        let free = match self.cartwheel.full {
+            CartFullStage::OnHands => self.cartwheel_turned() < if self.cartwheel.running { RUN_CLOSES_FROM } else { CLOSES_FROM },
+            CartFullStage::Rolls => true,
+            CartFullStage::Down => false,
+            _ => return,
+        };
+        let stops = if self.cartwheel.running { CLOSED[0] } else { CLOSED[1] };
+        for (apart, out) in self.cartwheel.apart.iter_mut().zip(out) {
+            let left = (*apart - stops).max(0.0);
+            let rate = (2.0 * CLOSING_STOPS * left).sqrt().min(CLOSING);
+            *apart = if free { out } else { *apart - rate * dt };
+        }
+    }
+
+    fn keep_apart(&self, pose: &mut CoordinatedPoseTargets) {
+        let [l, r] = self.cartwheel.apart;
+        (pose.l_hip[2], pose.r_hip[2]) = (pose.l_hip[2].min(-l), pose.r_hip[2].max(r));
+    }
+
     /// The limbs of a Cart-Full, over what they would do otherwise.
     pub(crate) fn shape_cart_full(&self, pose: &mut CoordinatedPoseTargets) {
         match self.cartwheel.full {
@@ -1224,7 +1303,9 @@ impl ParkourWorld {
                 if !self.cartwheel.running
                     || !self.cartwheel.active
                     || self.cartwheel.inverted && self.cartwheel_turned() > OVER_THE_HANDS => {}
-            CartFullStage::None | CartFullStage::OnHands => {
+            CartFullStage::Rolls if !self.cartwheel.running || self.cartwheel_turned() > OVER_THE_HANDS => {}
+            CartFullStage::OffOneFoot(t) => self.shape_off_one_foot(t, pose),
+            CartFullStage::None | CartFullStage::OnHands | CartFullStage::Rolls => {
                 let turned = self.cartwheel_turned();
                 let row = Wheel::at(turned);
                 let side = self.cartwheel.roll_sign;
@@ -1240,6 +1321,15 @@ impl ParkourWorld {
                 } else {
                     (p.l_hip, p.l_knee_x, p.r_hip, p.r_knee_x) = (kick, row.kick[3], drive, row.drive[3]);
                 }
+                if !self.cartwheel.running {
+                    // From standing the body is sideways all the way, and its legs stay as wide as they swung up.
+                    let u = 1.0 - ((turned - CLOSES_FROM) / CLOSES_IN).clamp(0.0, 1.0);
+                    let wide = blend(&p, pose, u);
+                    (p.l_hip, p.l_knee_x, p.r_hip, p.r_knee_x) = (wide.l_hip, wide.l_knee_x, wide.r_hip, wide.r_knee_x);
+                }
+                if self.cartwheel.full == CartFullStage::OnHands {
+                    self.keep_apart(&mut p);
+                }
                 // The elbows give under the weight, as everyone's do.
                 let give = ELBOWS_GIVE * ((turned - ELBOWS_GIVE_FROM) / 25.0).clamp(0.0, 1.0);
                 (p.l_elbow_x, p.r_elbow_x) = (p.l_elbow_x.max(give), p.r_elbow_x.max(give));
@@ -1253,7 +1343,11 @@ impl ParkourWorld {
                 }
                 *pose = blend(pose, &p, if turned > 330.0 { 0.3 } else { (0.3 + turned / 60.0).min(1.0) });
             }
-            CartFullStage::Down => Shape::at(OVER, self.cartwheel_turned()).put(pose, 1.0),
+            CartFullStage::Down => {
+                let turned = self.cartwheel_turned();
+                Shape::at(OVER, turned).put(pose, 1.0);
+                self.keep_apart(pose);
+            }
             CartFullStage::OnFeet(t) => Shape::at(PUSH, (t + 0.03) / PUSH_TIME).put(pose, 1.0),
             CartFullStage::Twist(t) => {
                 let u = t / self.cartwheel.flight.max(0.3);

@@ -165,6 +165,12 @@ impl PushOff {
         matches!(self.phase, PushPhase::Gather | PushPhase::Extend)
     }
 
+    /// In the air in a side flip that another move has thrown, over the right shoulder (+1) or the left (-1).
+    pub(crate) fn launch_side_flip(&mut self, dir: f32) {
+        let throw = Throw { roll: dir, ..Default::default() };
+        *self = Self { launched: true, folded: true, side_flip_dir: dir, throw, held: self.held, ..Default::default() };
+    }
+
     /// The last step of a run-up, which takes `coil` (s) to load, this deep.
     pub(crate) fn begin_vault(&mut self, coil: f32, depth: f32) {
         *self = Self { phase: PushPhase::Gather, gather_time: coil, depth, vaulting: true, held: self.held, ..Default::default() };

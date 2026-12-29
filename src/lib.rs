@@ -1,6 +1,7 @@
 pub mod balance;
 pub mod camera_room;
 pub mod cart_full;
+pub mod cart_roll;
 pub mod cartwheel;
 pub mod character;
 pub mod character_mesh;

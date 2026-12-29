@@ -132,6 +132,8 @@ One for each trick: shoved over at many moments and in four directions, it falls
 ### `tests/after_the_hands_tests.rs` (18 tests)
 What the keys make of a cartwheel after the push: push alone only jumps, a tap of the head and then a tuck is a cart-front (to both sides, over a grid of timings, looking ahead before the hips fold), bend and tuck after the tap a faster one from the same throw, head and tuck together a Cart-Full (to both sides, at any frame rate), the head alone an upright turn, and tuck alone a jump with the knees up. Keys pressed after take-off flip nothing, the momentum from the floor stays the same in the air, the cart-fronts land at any frame rate and fold about as tight as a person, and the plain jump lands deep in the knees. The back stays straight until the tuck, the hands stay where they are set down, a push never waits until the body has stopped, and the jump is as high as the speed and the turn that are left of the cartwheel.
 
+The legs on the hands and the roll held with the push are in `tests/cartwheel_side_flip_tests.rs`: the feet stay apart upside down and never cross, roll and push give a side flip from standing, out of a run and bent over, push alone only jumps, an early turn of the head wins over a held roll, and a cartwheel that has stopped has no flip left.
+
 ### `tests/landing_tests.rs` (6 tests)
 1. `falling_never_starts_on_the_way_up`: jumps, flips and pushes thrown off balance, at 0, 55 and 100 experience.
 2. `plain_jumps_never_fall_or_stumble`.

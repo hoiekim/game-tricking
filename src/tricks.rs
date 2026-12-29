@@ -126,8 +126,8 @@ pub struct TrickDetector {
     pub had_hand_plant: bool,
     /// Flip, twist and how much more of the flip went backward than forward (deg) since the body last left the floor.
     /// Then the same for the flight that turned over the most.
-    flight: [f32; 3],
-    best_flight: [f32; 3],
+    flight: [f32; 4],
+    best_flight: [f32; 4],
     in_flight: bool,
     pub had_swing_kick_takeoff: bool,
     pub had_wall_kick: bool,
@@ -185,8 +185,8 @@ impl TrickDetector {
             pitch_fwd_deg: 0.0,
             roll_deg: 0.0,
             had_hand_plant: false,
-            flight: [0.0; 3],
-            best_flight: [0.0; 3],
+            flight: [0.0; 4],
+            best_flight: [0.0; 4],
             in_flight: false,
             had_swing_kick_takeoff: false,
             had_wall_kick: false,
@@ -414,11 +414,12 @@ impl TrickDetector {
                 // Off the hands and the feet: only that is a second trick after a cartwheel.
                 if airborne && !self.landed_shaky {
                     if !self.in_flight {
-                        self.flight = [0.0; 3];
+                        self.flight = [0.0; 4];
                     }
                     self.flight[0] += telem.flip_rate.abs().to_degrees() * sim_dt;
                     self.flight[1] += telem.twist_rate.abs().to_degrees() * sim_dt;
                     self.flight[2] += telem.pitch_flip_rate.to_degrees() * sim_dt;
+                    self.flight[3] += telem.roll_flip_rate.abs().to_degrees() * sim_dt;
                     if self.flight[0] > self.best_flight[0] {
                         self.best_flight = self.flight;
                     }
@@ -466,7 +467,7 @@ impl TrickDetector {
         self.pitch_back_deg = 0.0;
         self.pitch_fwd_deg = 0.0;
         self.roll_deg = 0.0;
-        (self.flight, self.best_flight) = ([0.0; 3], [0.0; 3]);
+        (self.flight, self.best_flight) = ([0.0; 4], [0.0; 4]);
         self.in_flight = false;
         self.had_hand_plant = phase == TrickPhase::HandPlantEntry;
         self.had_swing_kick_takeoff = (input.kick_left || input.kick_right) && !self.had_hand_plant;
@@ -488,13 +489,16 @@ impl TrickDetector {
         // adds up to as many degrees as a flip.)
         let level = self.min_torso_up_dot > -MOST_BELOW_LEVEL && self.pitch_fwd_deg > self.pitch_back_deg;
 
-        let [flip, twist, backward] = self.best_flight;
+        let [flip, twist, backward, sideways] = self.best_flight;
         // (With a full twist it goes over backward. In a cart-front the half turn comes first, and then it goes forward.)
         let full = backward > MOSTLY_BACKWARD && twist >= FULL_AFTER_HANDS_DEG;
         let recognized = if self.had_hand_plant && flip >= 210.0 && full {
             Some(RecognizedTrick::CartFull)
         } else if self.had_hand_plant && flip >= 210.0 && twist >= HALF_AFTER_HANDS_DEG {
             Some(RecognizedTrick::CartFront)
+        } else if self.had_hand_plant && flip >= 210.0 && sideways > backward.abs() * 1.15 {
+            // Straight out of a cartwheel, with the body sideways all the way.
+            Some(RecognizedTrick::Sideflip)
         } else if self.had_wall_kick && (self.flip_deg >= 165.0 || self.twist_deg >= 220.0) {
             Some(RecognizedTrick::WallKickFlip)
         } else if !self.had_hand_plant

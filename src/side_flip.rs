@@ -168,6 +168,13 @@ pub struct SideFlip {
     standing: Option<f32>,
 }
 
+impl SideStyle {
+    /// Out of a cartwheel, over the last foot: `t` goes from the load to the fling.
+    pub(crate) fn off_one_foot(&self, pose: &mut CoordinatedPoseTargets, dir: f32, t: f32) {
+        self.load.mix(&self.fling, smootherstep(t)).aim(pose, dir, 1.0);
+    }
+}
+
 impl SidePose {
     fn mix(&self, to: &SidePose, t: f32) -> SidePose {
         let m = |a: f32, b: f32| a + (b - a) * t;
@@ -284,9 +291,12 @@ impl ParkourWorld {
     /// The rotation (kg m^2/s) that a side flip leaving the floor at `rise` m/s needs to come round: less for
     /// a high one, which has more time.
     pub(crate) fn side_flip_turn(&self, rise: f32) -> Vector<Real> {
-        let time = 2.0 * rise.max(1.0) / -self.gravity.y;
         let ahead = Vector::new(-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos());
-        ahead * (self.push.side_flip_dir * self.side_style.turn / time)
+        ahead * (self.push.side_flip_dir * self.side_flip_turn_size(rise))
+    }
+
+    pub(crate) fn side_flip_turn_size(&self, rise: f32) -> f32 {
+        self.side_style.turn * -self.gravity.y / (2.0 * rise.max(1.0))
     }
 
     /// Turns the legs' aim toward the spot on the floor where the feet can stop the body, by `share`.

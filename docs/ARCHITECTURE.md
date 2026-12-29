@@ -16,6 +16,7 @@ game-tricking/
 │   ├── physics.rs             # Rapier 3D 11-body/10-joint ragdoll, motors, conservation laws, ActionMode, VisualState
 │   ├── cartwheel.rs           # Cartwheel & Cart-Full controller: lunge, hand-plant anchors, push off the hands
 │   ├── cart_full.rs           # After recorded people: over the hands, onto both feet, jump, and then what the keys say (Cart-Full, cart-front)
+│   ├── cart_roll.rs           # The roll held with that push: the cartwheel goes on over the feet into a side flip
 │   ├── safety_roll.rs         # Physics-gated Parkour Forward Safety Roll controller & momentum flow
 │   ├── wall_kick.rs           # Airborne wall-kick foot readiness, wall foot-plant contact, and push-off
 │   ├── subconscious.rs        # Procedural animation, dominance blending, anatomical ROM limits

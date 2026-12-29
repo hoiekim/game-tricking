@@ -80,6 +80,13 @@ pub struct CartwheelState {
     /// The side of a turn of the head that was let go of again since the push, and how long the head has been
     /// turned by now (s).
     pub tap: f32,
+    /// Roll held since the push on the hands, and whether either side will do.
+    pub(crate) roll_key: f32,
+    /// How far the closing legs still are out to the side, left and right (rad).
+    pub(crate) apart: [f32; 2],
+    pub(crate) any_roll: bool,
+    /// In the air in a side flip out of the cartwheel.
+    pub(crate) side_flight: bool,
     pub head_for: f32,
     /// How long the head and the tuck have been held together (s).
     pub both_for: f32,
@@ -135,6 +142,10 @@ impl Default for CartwheelState {
             open: 0.0,
             keys: (0.0, false),
             tap: 0.0,
+            roll_key: 0.0,
+            apart: [0.0; 2],
+            any_roll: false,
+            side_flight: false,
             head_for: 0.0,
             both_for: 0.0,
             bends: false,
@@ -226,7 +237,8 @@ impl CartwheelState {
         if self.rebound_timer <= 0.0 && self.punch_timer <= 0.0 {
             self.rebound_queued = false;
         }
-        if !wants_hand_plant && !telem.hands_grounded && telem.torso_up_dot > 0.55 {
+        let wheels_on = matches!(self.full, CartFullStage::Rolls | CartFullStage::OffOneFoot(_));
+        if !wants_hand_plant && !telem.hands_grounded && telem.torso_up_dot > 0.55 && !wheels_on {
             self.clear_entry();
         }
     }
@@ -299,7 +311,7 @@ impl ParkourWorld {
         wants_bend_down: bool,
         continue_cartwheel: bool,
     ) {
-        if !((wants_bend_down || continue_cartwheel || self.cartwheel.full == CartFullStage::OnHands)
+        if !((wants_bend_down || continue_cartwheel || matches!(self.cartwheel.full, CartFullStage::OnHands | CartFullStage::Rolls))
             && !self.vault.is_active()
             && self.takeoff_drive.remaining <= 0.0
             && self.cartwheel.snapdown_timer <= 0.0
@@ -353,6 +365,7 @@ impl ParkourWorld {
             let side_dir = cart_dir.cross(&Vector::y()) * roll_sign;
             let chest_dir = side_dir;
             self.cartwheel.roll_sign = roll_sign;
+            self.cartwheel.any_roll = input.torso_roll.abs() <= 0.1;
             self.cartwheel.from_bend = from_bend;
             self.cartwheel.from_stand = from_stand;
             self.cartwheel.bend_turn_ready = false;
@@ -498,7 +511,8 @@ impl ParkourWorld {
 
         let travel_yaw = (-cart_dir.x).atan2(-cart_dir.z);
         let own_way = self.cartwheel.running && self.cartwheel_turned() < crate::cart_full::OVER_THE_HANDS
-            || self.cartwheel.full == CartFullStage::OnHands;
+            || self.cartwheel.full == CartFullStage::OnHands
+            || self.cartwheel.full == CartFullStage::Rolls && self.cartwheel.from_bend && !bend_pre_turn;
         let target_facing_yaw = if bend_pre_turn {
             travel_yaw
         } else {
@@ -517,6 +531,9 @@ impl ParkourWorld {
             self.cartwheel.inverted = true;
         }
 
+        if self.cartwheel.full == CartFullStage::Rolls && !self.has_a_hold() {
+            return;
+        }
         if own_way {
             self.carry_over_hands(dt);
             return;
@@ -670,7 +687,7 @@ impl ParkourWorld {
 
         // Once a running cartwheel (or released-key cartwheel) has passed handstand and returned
         // onto its feet, actively stand upright instead of tumbling into a second cartwheel.
-        let should_finish = self.cartwheel.inverted && (running_cartwheel || !wants_bend_down);
+        let should_finish = self.cartwheel.inverted && self.cartwheel.full != CartFullStage::Rolls && (running_cartwheel || !wants_bend_down);
         let finishing_cartwheel = should_finish
             && !telem.hands_grounded
             && !any_hand_anchored
