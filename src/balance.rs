@@ -149,6 +149,8 @@ pub mod tuning {
     pub const ONLY_FOOT_HOLDS: f32 = 0.78;
     /// Stiffness of the back (N m/rad). A slack one folds over the legs that try to save the body.
     pub const TRUNK_STIFFNESS: f32 = 5000.0;
+    /// And of the neck that keeps the head level.
+    pub const NECK_STIFFNESS: f32 = 16000.0;
 }
 use tuning::*;
 
@@ -1149,7 +1151,16 @@ impl ParkourWorld {
             let reach = pose.lerp(&self.reaching_pose(), over);
             (pose.shoulder, pose.elbow) = (reach.shoulder, reach.elbow);
         }
-        let neck_tone = if tl > 0.05 && self.throw().is_none() {
+        let level = if self.by_a_hit() { 0.0 } else { 1.0 - tl.max(self.trick_landing) };
+        if level > 0.0 {
+            let neck = self.level_head();
+            for n in 0..3 {
+                pose.neck[n] += (neck[n] - pose.neck[n]) * level;
+            }
+        }
+        let neck_tone = if level > 0.5 {
+            [NECK_STIFFNESS, 2.0 * NECK_STIFFNESS.sqrt()]
+        } else if tl > 0.05 && self.throw().is_none() {
             [4800.0, 138.0]
         } else if self.trick_landing > 0.05 && self.throw().is_none() {
             [1800.0, 85.0]
@@ -1173,6 +1184,21 @@ impl ParkourWorld {
             },
         );
         self.drive_legs_along(hip, knee, [LEG_STIFFNESS, 1.92 * LEG_STIFFNESS.sqrt()], dt);
+    }
+
+    /// Neck that keeps the head level and looking ahead while the trunk sways under it, as the eyes
+    /// and the inner ear do for anyone who stumbles.
+    fn level_head(&self) -> [f32; 3] {
+        const DOWN: f32 = 0.12;
+        let trunk = self.rigid_body_set[self.part_handle(BodyPart::Torso)].position().rotation;
+        // Bent over so far that the chest faces the floor, the crown of the head shows the way.
+        let chest = trunk * -Vector::z();
+        let ahead = flat(chest + trunk * Vector::y() * -chest.y);
+        let yaw = (-ahead.x).atan2(-ahead.z);
+        let head = Rotation::from_axis_angle(&Vector::y_axis(), yaw) * Rotation::from_axis_angle(&Vector::x_axis(), -DOWN);
+        let (x, y, z) = (trunk.inverse() * head).euler_angles();
+        let lim = &self.joint_limits;
+        [(x, lim.neck_x), (y, lim.neck_y), (z, lim.neck_z)].map(|(a, l)| a.clamp(0.85 * l[0], 0.85 * l[1]))
     }
 
     /// Coming down with a rotation left, or tilted, the legs already reach for the spot where they

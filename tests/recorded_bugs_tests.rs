@@ -2,7 +2,7 @@
 
 use game_tricking::{
     falling::FallPhase,
-    physics::{LimbInput, ParkourWorld},
+    physics::{BodyPart, LimbInput, ParkourWorld},
     tricks::TrickDetector,
 };
 use rapier3d::prelude::*;
@@ -90,4 +90,48 @@ fn both_hands_stand_on_the_floor_in_a_cartwheel_from_standing() {
         assert!(on_floor.iter().all(|&t| t > 0.09), "{name}: hands on the floor for {on_floor:?} s");
         assert!(moved.iter().all(|&m| m < 0.05), "{name}: the planted hands slid {moved:?} m");
     }
+}
+
+/// A landing with this lean (rad) and turn (rad/s): how far the head tilts (rad) in each step of the
+/// fight for balance, and whether that was lost.
+fn land(seed: u32, lean: f32, turn: f32) -> (Vec<f32>, bool) {
+    let mut d = Dice(seed.wrapping_mul(2_654_435_761) ^ 0x5bd1_e995);
+    d.roll();
+    let mut r = || d.roll() * 2.0 - 1.0;
+    let mut w = standing();
+    let way = r() * std::f32::consts::PI;
+    let axis = vector![way.sin(), 0.0, way.cos()];
+    w.launch_body(
+        vector![0.0, 1.45 + 0.25 * r(), 0.0],
+        Rotation::new(axis * lean),
+        vector![0.8 * r(), r(), 0.8 * r()],
+        axis * turn,
+    );
+    let mut tilts = vec![];
+    for _ in 0..300 {
+        let n = w.step(DT, LimbInput::default());
+        if n.fall_phase == FallPhase::Recovering && n.height_above_ground < 1.05 {
+            let head = w.rigid_body_set[w.part_handle(BodyPart::Head)].position().rotation;
+            tilts.push((head * Vector::y()).y.clamp(-1.0, 1.0).acos());
+        }
+        if n.fall_phase == FallPhase::Limp {
+            return (tilts, true);
+        }
+    }
+    (tilts, false)
+}
+
+/// Stumbles that looked easy to save used to end on the floor, with the head flopping about.
+#[test]
+fn small_leans_are_saved_with_the_head_up_and_lost_ones_still_fall() {
+    let small: Vec<_> = (0..200).map(|i| land(i, 0.3, 1.2)).collect();
+    let lost = small.iter().filter(|s| s.1).count();
+    let mut tilts: Vec<f32> = small.into_iter().filter(|s| !s.1).flat_map(|s| s.0).collect();
+    tilts.sort_by(f32::total_cmp);
+    let (usual, most) = (tilts[tilts.len() / 2].to_degrees(), tilts[tilts.len() * 95 / 100].to_degrees());
+    println!("[stumble] {lost} of 200 lost, head tilted {usual:.0} degrees, {most:.0} at the 95th percentile");
+    assert!(lost <= 30, "{lost} of 200 small leans were lost, 38 before the fix");
+    assert!(usual < 14.0 && most < 32.0, "The head flops: {usual:.0} and {most:.0} degrees");
+    let far = (0..30).filter(|&i| land(i, 0.9, 5.0).1).count();
+    assert!(far >= 28, "Only {far} of 30 hopeless landings fell");
 }
