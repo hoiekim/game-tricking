@@ -168,11 +168,11 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Asked:** Dec 24, 2026; updated Dec 25, 2026 (light hand push, explosive jump off both feet). Dec 28, 2026: a lower jump, and the landing bent forward.
 
 ### corkscrew: Corkscrew
-- **Wanted:** Off one leg with a swinging kick, over backward while twisting once round, arms wrapped, and down on the feet.
-- **Look for:** A twist without a flip or a flip without a twist, arms or a leg that only come up once the body is in the air, arms that open early, being stood up after a crooked landing.
-- **Limits:** `recognised = 1`, `fell = 0`, `flip >= 200`, `twist >= 220`, `braced_going_up = 0`, `peak 1.6..2.6`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
+- **Wanted:** Off one leg with a swinging kick, over backward while twisting once round, arms wrapped, no higher than a person goes, and down on the feet with the trunk bent over them.
+- **Look for:** A twist without a flip or a flip without a twist, arms or a leg that only come up once the body is in the air, arms that open early, a trunk that is upright again as soon as the feet are down, being stood up after a crooked landing.
+- **Limits:** `recognised = 1`, `fell = 0`, `flip >= 200`, `twist >= 220`, `braced_going_up = 0`, `peak 1.3..1.8`, `righted_from <= 50`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
 - **Like a person:** `wind_up_knee 25`, `arms_back 35`, `arms_up 35`, `take_off_lean 20`, `air_time 0.12`, `early_fold 20`, `tuck_hips 40`, `tuck_knees 30`, `elbows_out 25`, `turned_quarter 25`, `turned_half 30`, `turned_three_quarters 35`, `touchdown_lean 45`, `landing_knee 25`, `arms_after 25`, `pose_wind_up 18`, `pose_air 20`, `pose_landing 27`
-- **Asked:** Dec 24, 2026: named for the guard.
+- **Asked:** Dec 24, 2026: named for the guard. Dec 28, 2026: jump lower, and land while bent over (so it may stand up out of a deeper bend, `righted_from`).
 
 ### front-flip: Front flip
 - **Wanted:** Out of a run, forward over in a tuck, opening in time to land on the feet.

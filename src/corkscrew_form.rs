@@ -41,12 +41,12 @@ const CORKSCREW: &[Row] = &[
     (-0.10, [ -5.,   0.,  -2.,    4.,   0.,   2.,   76.,  -5., -29.,  49.,   74.,  -4.,  28.,  42.,   30.,  10.,  -3., -38.,   52.,  -5.,   7., -44.,  -14.]),
     (-0.05, [ -1.,  -1.,   1.,   10.,   0.,   2.,   92.,   0., -31.,  61.,   86.,   0.,  34.,  50.,   14.,   5.,  -6., -28.,   64.,  -8.,   4., -66.,  -26.]),
     ( 0.00, [  3.,   1.,   7.,   20.,   5.,   4.,   78.,   0., -30.,  80.,   77.,   0.,  42.,  66.,    7.,   2.,  -8., -28.,   62., -10.,   1., -80.,  -30.]),
-    ( 0.10, [ -4.,   6.,  12.,   30.,  15.,   6.,   40., -42., -36., 130.,   44.,  43.,  38., 118.,   24.,  15.,  20., -70.,   45., -30., -30., -90.,    0.]),
-    ( 0.20, [-12.,   4.,   6.,   32.,  25.,   8.,   33., -53., -36., 130.,   26.,  45.,  34., 120.,   40.,  20.,  22., -88.,   52., -30., -30., -86.,    0.]),
-    ( 0.30, [-15.,   2.,   2.,   34.,  30.,  10.,   28., -53., -32., 130.,   14.,  51.,  28., 122.,   48.,  20.,  22., -90.,   54., -30., -28., -88.,    0.]),
-    ( 0.40, [-17.,  -1.,   2.,   36.,  32.,  12.,   32., -57., -32., 128.,    6.,  55.,  20., 124.,   52.,  20.,  24., -88.,   60., -28., -28., -94.,    0.]),
-    ( 0.50, [-21.,  -5.,   3.,   36.,  32.,  12.,   38., -59., -34., 120.,    0.,  51.,  14., 128.,   60., -20.,  24., -80.,   72.,  12., -28., -86.,    0.]),
-    ( 0.60, [-26.,  -5.,   4.,   36.,  28.,  10.,   42., -51., -34., 108.,    2.,  45.,  14., 130.,   74., -18.,  25., -84.,   76.,  12., -26., -88.,    0.]),
+    ( 0.10, [ -4.,   6.,  12.,   30.,  15.,   6.,   40., -42., -36., 130.,   44.,  43.,  38., 126.,   24.,  15.,  20., -70.,   45., -30., -30., -90.,    0.]),
+    ( 0.20, [-12.,   4.,   6.,   32.,  25.,   8.,   33., -53., -36., 130.,   26.,  45.,  34., 128.,   40.,  20.,  22., -88.,   52., -30., -30., -86.,    0.]),
+    ( 0.30, [-15.,   2.,   2.,   34.,  30.,  10.,   28., -53., -32., 130.,   14.,  51.,  28., 130.,   48.,  20.,  22., -90.,   54., -30., -28., -88.,    0.]),
+    ( 0.40, [-17.,  -1.,   2.,   36.,  32.,  12.,   32., -57., -32., 128.,    6.,  55.,  20., 132.,   52.,  20.,  24., -88.,   60., -28., -28., -94.,    0.]),
+    ( 0.50, [-21.,  -5.,   3.,   36.,  32.,  12.,   38., -59., -34., 120.,    0.,  51.,  14., 136.,   60., -20.,  24., -80.,   72.,  12., -28., -86.,    0.]),
+    ( 0.60, [-26.,  -5.,   4.,   36.,  28.,  10.,   42., -51., -34., 108.,    2.,  45.,  14., 138.,   74., -18.,  25., -84.,   76.,  12., -26., -88.,    0.]),
     ( 0.70, [-28.,  -5.,   4.,   34.,  24.,   8.,   54., -26., -36.,  68.,   14.,  20.,  22.,  98.,   80.,   4.,  -4., -82.,   80.,  -8.,   6., -84.,    0.]),
     ( 0.80, [-28.,  -3.,   2.,   30.,  18.,   5.,   66., -10., -38.,  60.,   32.,   4.,  32.,  92.,   88.,   6.,  -4., -68.,   88.,  -8.,   6., -72.,    0.]),
     ( 0.90, [-29.,   0.,   0.,   20.,  10.,   2.,   72.,  10., -38.,  50.,   56., -14.,  36.,  84.,   88.,   6.,  -6., -48.,   88.,  -8.,   6., -54.,    0.]),
@@ -71,9 +71,11 @@ const SPIN: [f32; 3] = [58.0, 13.14, -13.35];
 /// Longer flights need less of it and shorter ones more (s).
 const USUAL_FLIGHT: f32 = 0.75;
 const MOST_SPIN: f32 = 1.8;
-/// From this long on (s) it is a jump down from something, and the body opens for part of the way.
+/// From this long on (s) it is a jump down from something. A body that opens to look for the floor needs all of
+/// this one by the time it falls as long as off the container.
 const LONG_FLIGHT: f32 = 0.6;
-const LONG_FLIGHT_POWER: f32 = 0.95;
+const FAR_FLIGHT: f32 = 0.82;
+const FAR_SPIN: [f32; 3] = [97.5, 42.5, -4.5];
 /// Height of the center of mass when the feet leave the floor, and when they come down with the hips bent (m).
 const TOES_OFF: f32 = 0.95;
 const FEET_DOWN: f32 = 0.9164;
@@ -89,18 +91,23 @@ pub(crate) const LEVER: f32 = 0.28;
 /// Stiffness and damping of the hips in the air: the spin pulls the legs outwards.
 const LEGS_HELD: [f32; 2] = [23590.0, 276.5];
 
-/// Inertia of the opened body (kg m^2), and how far short of upright it may come down (rad).
+/// Inertia of the opened body (kg m^2), and how far short of upright it may come down (rad): after a long drop or
+/// without any speed over ground, and out of a run.
 const OPEN_INERTIA: f32 = 11.01;
-const COMES_DOWN: f32 = 1.098;
-/// On the feet: how far the trunk stays folded over them (rad), after a long drop or without any speed over ground,
-/// and out of a run, and how long it takes until the legs and the back have pushed it up again (s).
-const BENT: [f32; 2] = [0.7427, 0.9938];
-const STANDS_IN: f32 = 0.7452;
+const COMES_DOWN: [f32; 2] = [0.87, 1.2512];
+/// Hip pitch and roll and knee (degrees) of both legs when they reach for the floor, for a twist to the left, and how
+/// far they get there.
+const LANDS_ON: [[f32; 3]; 2] = [[85.4, 27.3, -11.9], [16.2, -32.9, -33.1]];
+const LEGS_READY: f32 = 0.5788;
+/// On the feet: how far the trunk stays folded over them (rad), in the same two cases, and how long it takes
+/// until the legs and the back have pushed it up again (s).
+const BENT: [f32; 2] = [1.02, 1.0705];
+const STANDS_IN: f32 = 0.6418;
 /// Folded up to this share of it counts as balanced.
 const MOST_BENT: f32 = 0.9155;
 /// How much lower the hips stay for it (m), and for how long (s).
-const GIVES: f32 = 0.05;
-const GIVES_FOR: f32 = 0.35;
+const GIVES: f32 = 0.1138;
+const GIVES_FOR: f32 = 0.3261;
 const LANDED_SPINE: f32 = -0.2719;
 /// Falling faster than this (m/s) is a long drop.
 const LONG_DROP: f32 = 6.0;
@@ -110,8 +117,8 @@ const ARMS_IN_BY: f32 = 0.16;
 const ARMS_IN_EARLY: f32 = 0.05;
 /// After the landing the arms are in front of the body, raised, spread and bent this much (rad).
 const ARMS_FORWARD: f32 = 1.0;
-const ARMS_OUT: f32 = 0.35;
-const ELBOWS_BENT: f32 = 0.9;
+const ARMS_OUT: f32 = 0.2688;
+const ELBOWS_BENT: f32 = 0.1687;
 
 /// Most that a folded trunk takes away from the push, as a share. Here it is folded on
 /// purpose and swings with the push instead of hanging from it.
@@ -184,17 +191,14 @@ impl ParkourWorld {
             let floor = self.sample_surface_y(com.x + v.x * flight, com.y, com.z + v.z * flight, 12.0);
             flight = self.fall_time(com.y - floor, v.y);
         }
-        let share = if flight < LONG_FLIGHT {
-            (USUAL_FLIGHT / flight.max(0.3)).min(MOST_SPIN)
-        } else {
-            USUAL_FLIGHT / LONG_FLIGHT * (LONG_FLIGHT / flight).powf(LONG_FLIGHT_POWER)
-        };
+        let share = USUAL_FLIGHT / flight.clamp(USUAL_FLIGHT / MOST_SPIN, LONG_FLIGHT);
+        let long = ((flight - LONG_FLIGHT) / (FAR_FLIGHT - LONG_FLIGHT)).clamp(0.0, 1.0);
 
         let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
         let right = vector![self.facing_yaw.cos(), 0.0, -self.facing_yaw.sin()];
         let side = if self.push.turns_right() { -1.0 } else { 1.0 };
-        let [over, up, ahead] = SPIN;
-        Some((right * over + (V::y() * up + fwd * ahead) * side) * share)
+        let [over, up, ahead]: [f32; 3] = std::array::from_fn(|i| SPIN[i] * share * (1.0 - long) + FAR_SPIN[i] * long);
+        Some(right * over + (V::y() * up + fwd * ahead) * side)
     }
 
     /// Winds up, throws and wraps the way the person does.
@@ -241,6 +245,19 @@ impl ParkourWorld {
         pose.r_hip = three(pose.r_hip, leg_r, [l.r_hip_x, l.r_hip_y, l.r_hip_z]);
         pose.l_knee_x = one(pose.l_knee_x, leg_l + 3, l.knee_x);
         pose.r_knee_x = one(pose.r_knee_x, leg_r + 3, l.knee_x);
+        // Reaching for the floor with bent knees and the feet close together, so that both legs take the weight.
+        if at > from {
+            let k = LEGS_READY * (1.0 - share) * self.corkscrew.bends;
+            let [last, first] = LANDS_ON.map(|leg| leg.map(f32::to_radians));
+            let (l, r) = if mirrored { (first, last) } else { (last, first) };
+            for (hip, knee, to) in
+                [(&mut pose.l_hip, &mut pose.l_knee_x, l), (&mut pose.r_hip, &mut pose.r_knee_x, r)]
+            {
+                hip[0] += (to[0] - hip[0]) * k;
+                hip[2] += (to[1] * side - hip[2]) * k;
+                *knee += (to[2] - *knee) * k;
+            }
+        }
         if self.push.phase == PushPhase::Gather {
             let (sin, cos) = v[22].to_radians().sin_cos();
             pose.target_torso_up = (V::y() * cos + fwd * sin).into();
@@ -284,7 +301,7 @@ impl ParkourWorld {
 
     /// Inertia of the opened body, and how far short of upright it may come down, for whoever times the opening.
     pub(crate) fn corkscrew_lands(&self) -> Option<(f32, f32)> {
-        self.corkscrew.lands().then(|| (OPEN_INERTIA, COMES_DOWN))
+        self.corkscrew.lands().then(|| (OPEN_INERTIA, COMES_DOWN[0] + (COMES_DOWN[1] - COMES_DOWN[0]) * self.corkscrew.bends))
     }
 
     /// Which way is up for the trunk after the landing, and how much lower the hips stay.

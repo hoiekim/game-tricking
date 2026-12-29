@@ -2,14 +2,14 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-28
-commit,3098f5d
-note,Approved current baselines; will rework later
-wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0017,0.0027,0.0022,0.0017,0.0013,0.0022,0.0020,0.0019,0.0019,0.0023,0.0028,0.0031,0.0173,0.0485,0.0998,0.0835,0.0901,0.1015,0.1153,0.1025,0.0576,0.0452,0.0405,0.0352,0.0314
-path_wobble,0.3121
+date,2026-12-29
+commit,e9ee8ff
+note,Lower jump and bent landing. Approved from the video of Dec 28 (cart-full-lower-and-bent.mp4), with the turning camera's scene that plays the same trick
+wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0005,0.0016,0.0013,0.0011,0.0019,0.0014,0.0029,0.0061,0.0244,0.0282,0.0192,0.0447,0.0633,0.0606,0.0435,0.0356,0.0457,0.0423,0.0351,0.0296,0.0275,0.0273,0.0251,0.0229,0.0245
+path_wobble,0.0741
 camera_rate,401.0724,0.0000
-camera_rolled,719.9998,0.0002
+camera_rolled,719.9996,0.0002
 camera_reversals,0.0000,0.0000
-limb_gap,-0.3937,1.6944
+limb_gap,0.0550,0.0034
 into_floor,4.1897,0.0051
-worst_jolt,13.9098,0.1793
+worst_jolt,16.9882,2.0399

@@ -102,6 +102,24 @@ fn a_corkscrew_stays_low_and_lands_with_its_arms_in_front() {
         }
     });
     assert!(down.is_some(), "it lands");
-    assert!((1.55..1.95).contains(&high), "hips {high:.2} m high");
+    assert!((1.4..1.7).contains(&high), "hips {high:.2} m high");
     assert!(back > -30.0, "arms swing {back:.0} degrees behind the body after the landing");
+}
+
+/// It comes down folded over its feet, stays bent while the legs take the weight, and then stands up.
+#[test]
+fn a_corkscrew_lands_bent_over_and_then_stands_up() {
+    for left in [false, true] {
+        let mut leans = Vec::new();
+        play(&|t| corkscrew(t, left), 0.0, &mut |since, w| {
+            let contact = w.foot_floor_contacts();
+            if !leans.is_empty() || (since.is_some_and(|s| s > 0.3) && (contact[0] || contact[1])) {
+                leans.push(w.compute_telemetry().torso_up_dot.clamp(-1.0, 1.0).acos().to_degrees());
+            }
+        });
+        let (down, after) = (leans[0], leans[12]);
+        assert!(down > 35.0, "only {down:.0} degrees forward at touchdown");
+        assert!(after > 25.0, "upright again after 0.2 s: {after:.0} degrees");
+        assert!(leans[70] < 15.0, "still {:.0} degrees forward 1.2 s later", leans[70]);
+    }
 }

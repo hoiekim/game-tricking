@@ -359,7 +359,7 @@ def main():
                    "read off the film: for a camera that walks, whose floor seems to rise or sink")
     p.add_argument("--rest", type=float, help="a moment (s) at which the person stands straight, for recordings without a rest pose")
     p.add_argument("--clock", type=float, help="how many times slower than the file to play (default: from free fall)")
-    p.add_argument("--mirror", action="store_true", help="swap left and right, for a person who goes over the other shoulder than the game")
+    p.add_argument("--mirror", action="store_true", help="swap left and right, for a person who goes round the other way than the game")
     p.add_argument("--smooth", type=float, default=1.0, help="frames of smoothing")
     p.add_argument("--by", default="", help="whose recording it is, and its licence")
     p.add_argument("--source", default="", help="where it is")

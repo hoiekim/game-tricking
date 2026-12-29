@@ -841,7 +841,8 @@ impl ParkourWorld {
             .flip_landing()
             .or_else(|| self.side_flip_landing())
             .or_else(|| self.cart_full_landing())
-            .or_else(|| self.corkscrew_landing()).unwrap_or((toward, low));
+            .or_else(|| self.corkscrew_landing())
+            .unwrap_or((toward, low));
 
         // Push of the ground through the planted soles.
         let planted =
