@@ -413,7 +413,12 @@ impl TrickDetector {
         }
 
         // Smooth entry into slow-mo, punchy explosive snap-back to 1.0x on touchdown!
-        let target_scale = if self.is_mid_trick() && !self.landed_shaky {
+        // Upright on the feet the trick is over for the eye, also while the body still turns too fast to count it.
+        let back_on_feet = telem.feet_grounded
+            && !telem.hands_grounded
+            && telem.torso_up_dot > 0.58
+            && !telem.in_cartwheel_rebound;
+        let target_scale = if self.is_mid_trick() && !self.landed_shaky && !back_on_feet {
             Self::slowmo_scale_for_experience(self.experience)
         } else {
             1.0
