@@ -645,7 +645,6 @@ impl ParkourWorld {
                 }
             }
         }
-        if std::env::var("HDBG").is_ok() { eprintln!("  drop env {drop_env:.2} exit {exit_drop_w:.2} snap {snap_drop_w:.2} up {up_drop_w:.2} head {head_safe_drop:.3} want {target_drop:.3} inv {} feet {} clear {min_foot_clear:.2} stance {:?} full {:?} pushing {pushing_off} latch {can_latch}", self.cartwheel.inverted, telem.feet_grounded, self.cartwheel.stance.map(|s| s.0), self.cartwheel.full); }
         let drop_alpha = 1.0 - (if runs { -40.0 } else { -22.0 } * dt).exp();
         let drop_cap = if target_drop > prev_drop { 2.45 * dt } else { 1.85 * dt };
         let drop_step = ((target_drop - prev_drop) * drop_alpha).clamp(-drop_cap, drop_cap);
@@ -958,7 +957,6 @@ impl ParkourWorld {
             }
         }
 
-        if std::env::var("HDBG").is_ok() { for k in 0..2 { let (r, m, e) = if k == 0 { (6usize, 7usize, 8usize) } else { (10, 11, 12) }; let s = raw_joints[r] - drop_vec; let w = raw_joints[e] - drop_vec; let reach = (raw_joints[m] - raw_joints[r]).length() + (raw_joints[e] - raw_joints[m]).length(); if let Some(h) = self.visual.ground_hands[k] { eprintln!("  {k} s {:.3} {:.3} {:.3} reach {reach:.3} raw {:.3} {:.3} {:.3} at {:.3} {:.3} {:.3} w {:.2} {}{} d {:.3} drop {:.3} phys {:.3}", s.x, s.y, s.z, w.x, w.y, w.z, h.at[0], h.at[1], h.at[2], h.weight, if h.planted {"P"} else {"a"}, if h.lifting {"L"} else {""}, (Vec3::from_array(h.at) - s).length(), self.visual.ground_hand_drop, if k == 0 { telem.left_hand_pos[1] } else { telem.right_hand_pos[1] }); } } }
         // Smoothly rate-limit rendered wrist rotations across approach, plant, and release so a
         // wrist blending between raw physics and flat-palm orientation never flips 180 deg in 1 frame.
         let mut target_pose = self.bones_without_hands();
