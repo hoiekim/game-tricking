@@ -42,6 +42,7 @@ game-tricking/
 │   ├── camera_room.rs         # Camera kept out of walls and obstacles, with the character in view
 │   ├── collisions.rs          # Running into things: hands up, being hit, tripping
 │   ├── steps.rs               # Walking onto and off low steps
+│   ├── butterfly_form.rs      # Butterfly twist: key poses, one-leg push and landing
 │   ├── corkscrew_form.rs      # Corkscrew: wind-up, throw and wrap taken from real people
 │   ├── vault.rs               # Speed vault: run-up, one leg, one hand, and momentum
 │   ├── walls.rs               # Standing at a wall with the hands on it, or turning along it

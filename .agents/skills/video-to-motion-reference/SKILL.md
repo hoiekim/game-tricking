@@ -27,7 +27,8 @@ clip.mp4 --pose.py--> joints.npz --bake.py--> motion_guard/person/SCENE/NAME.tra
   (<http://mocap.cs.cmu.edu>, free for all uses, BVH copies in `una-dinosauria/cmu-mocap` on GitHub) have back
   flips (87_03, 87_04, 88_01), a side flip (90_08, a low one with the legs split, more like an aerial), cartwheels (49_06 to 49_08, 90_02 to 90_04, 87_05), a cartwheel straight into a
   back flip (88_05, 0 to 2.6 s in the file), a back flip with a full twist (88_02, 26.0 to 27.35 s) and a butterfly kick (87_01). **No butterfly twist** was found on Dec 28, 2026 that may be used: not there, not in PkVision, not in a search of GitHub,
-  Zenodo and Wikimedia. Sets that have one are made from other people's public videos.
+  Zenodo and Wikimedia. Sets that have one are made from other people's public videos. A clip to look at (`motion_references/`) can
+  still set a direction: compare with a take made of it, set key poses by hand, and commit neither the clip nor the take.
 
 The clips used so far are in the `.csv` files, on their `source` line.
 

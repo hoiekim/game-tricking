@@ -16,6 +16,7 @@
 
 use rapier3d::prelude::*;
 
+use crate::butterfly_form as butterfly;
 use crate::flip_form::Flip;
 use crate::move_edits::Move;
 use crate::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
@@ -47,13 +48,6 @@ const MAX_LEVER: f32 = 0.138;
 const KICK_LEVER: f32 = 0.165;
 /// Same for turning about the vertical, from the friction couple between two planted feet (m).
 const MAX_TURN_LEVER: f32 = 0.06;
-/// Levers of a butterfly twist: over forward, round the vertical and to the side (m). The chest swings
-/// round low over a wide stance and the back leg swings up behind it, so much more of the push goes
-/// into turning than in a flip, about an axis halfway between lying and upright. A body that keeps
-/// `BUTTERFLY_TILT` (cosine of its angle to that axis) swings down to level and back up on its feet
-/// without ever going over its head.
-const BUTTERFLY_LEVERS: [f32; 3] = [0.145, 0.10, 0.035];
-const BUTTERFLY_TILT: f32 = 0.62;
 /// Leg extension of a full coil (m).
 const FULL_STROKE: f32 = 0.25;
 /// Joint angles where a full bend, arch and side lean end (radians).
@@ -183,6 +177,15 @@ impl PushOff {
     /// A leg swings up with this push, which makes the jump a corkscrew.
     pub(crate) fn is_corkscrew(&self) -> bool {
         !self.vaulting && (self.throw.kick_left || self.throw.kick_right)
+    }
+
+    /// The chest dips and swings round with this push, off one leg.
+    pub(crate) fn is_butterfly(&self) -> bool {
+        !self.vaulting && self.throw.is_butterfly()
+    }
+
+    pub fn butterfly_turns_right(&self) -> bool {
+        self.throw.turn > 0.0
     }
 
     /// It is the left leg.
@@ -557,6 +560,7 @@ impl ParkourWorld {
                     && (block_yaw_ready || self.push.time >= gather_time + 0.06)
                     && support.count() > 0
                     && (!self.push.is_corkscrew() || support.touching[usize::from(self.push.turns_right())])
+                    && (!self.push.is_butterfly() || support.touching[usize::from(self.push.butterfly_turns_right())])
                     && telem.pelvis_vel[1] > -0.6
                     && (!self.push.vaulting || self.last_foot_stands(&support) || self.push.time > gather_time + 0.12)
                 {
@@ -574,7 +578,13 @@ impl ParkourWorld {
 
     /// How long the coil under way takes (s).
     pub(crate) fn planned_gather(&self) -> f32 {
-        let wind_up = if self.push.is_corkscrew() { corkscrew::WIND_UP } else { 0.0 };
+        let wind_up = if self.push.is_corkscrew() {
+            corkscrew::WIND_UP
+        } else if self.push.is_butterfly() {
+            butterfly::WIND_UP
+        } else {
+            0.0
+        };
         (self.push.gather_time.max(wind_up) + self.wind_up_change()).max(if self.push.vaulting { 0.03 } else { 0.08 })
     }
 
@@ -674,6 +684,13 @@ impl ParkourWorld {
                 self.push.target_vel[2] += fwd.z * short;
             }
         }
+        if self.push.is_butterfly() {
+            let from = com_vel.y.max(0.0);
+            let ([up, along], [high, longest]) = (butterfly::JUMPS, butterfly::PUSHES);
+            self.push.target_vel = (fwd * along + Vector::y() * up).into();
+            let room = (high - telem.height_above_ground).max(0.05);
+            self.push.extend_time = (2.0 * room / (from + up).max(1.0)).clamp(0.05, longest);
+        }
         self.push.phase = PushPhase::Extend;
         self.push.time = 0.0;
         self.push.throw_left = 0.18;
@@ -736,6 +753,9 @@ impl ParkourWorld {
         } else if let Some(spin) = self.corkscrew_spin() {
             let turn = (spin - l_before) * (dt / left.max(dt)).min(1.0);
             turn.cap_magnitude(corkscrew::LEVER * impulse)
+        } else if let Some(spin) = self.butterfly_spin() {
+            let turn = (spin - l_before) * (dt / left.max(dt)).min(1.0);
+            turn.cap_magnitude(butterfly::LEVER * impulse)
         } else if self.push.side_flip_dir != 0.0 {
             // The body throws itself round only as hard as the time in the air asks for, with the other leg.
             let turn = (self.side_flip_turn(target.y) - l_before) * (dt / left.max(dt)).min(1.0);
@@ -770,10 +790,6 @@ impl ParkourWorld {
         if flat > 1.0 {
             pitch /= flat;
             roll /= flat;
-        }
-        if t.is_butterfly() {
-            let [over, round, side] = BUTTERFLY_LEVERS;
-            return right * (pitch * over) + Vector::y() * (turn * round) - fwd * (turn * side);
         }
         // Forward bend-tucks ball up far tighter (~25% lower inertia) than open flips, so a real frontflip
         // sets high with moderated forward takeoff torque and finishes rotation cleanly inside the deep tuck.
@@ -923,7 +939,7 @@ impl ParkourWorld {
             return reach || left - short.to_radians() <= size / s.reach_inertia * time;
         }
         // A flip lands folded, with the trunk forward.
-        let (inertia, lean) = self.flip_lands().or_else(|| self.corkscrew_lands()).unwrap_or((OPEN_INERTIA, 0.0));
+        let (inertia, lean) = self.flip_lands().or_else(|| self.corkscrew_lands()).or_else(|| self.butterfly_lands()).unwrap_or((OPEN_INERTIA, 0.0));
         reach || left - lean <= size / inertia * time
     }
 
@@ -946,8 +962,10 @@ impl ParkourWorld {
         if tilt.abs() > 0.75 || around.norm() < 1e-3 {
             return;
         }
-        let most = if self.push.throw.is_butterfly() { BUTTERFLY_TILT } else { TWIST_TILT };
-        let want = -head_turn.clamp(-1.0, 1.0) * most;
+        if self.push.throw.is_butterfly() {
+            return;
+        }
+        let want = -head_turn.clamp(-1.0, 1.0) * TWIST_TILT;
         let step = ((want - tilt) * 9.0 * dt).clamp(-TILT_RATE * dt, TILT_RATE * dt);
         let dq = Rotation::new(around.normalize() * step);
         let (com, com_vel) = self.compute_com_state();

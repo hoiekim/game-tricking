@@ -4,10 +4,6 @@
 back-flip,hips_rise,46.32
 front-flip,arms_back,66.45
 front-flip,pose_wind_up,18.03
-butterfly-twist,take_off_lean,62.22
-butterfly-twist,tuck_knees,53.77
-butterfly-twist,elbows_out,31.73
-butterfly-twist,pose_wind_up,43.15
 side-flip,wind_up_knee,42.52
 side-flip,pose_wind_up,31.60
 side-flip,pose_air,20.37
@@ -17,3 +13,4 @@ cart-full,pose_hands,19.90
 cart-full,pose_air,24.50
 cart-full,pose_landing,28.84
 corkscrew,pose_landing,27.85
+butterfly-twist,pose_wind_up,28.50
