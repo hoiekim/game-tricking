@@ -3,7 +3,7 @@
 
 use bevy::math::Vec3;
 use game_tricking::{
-    camera_room::{gap_to_solid, in_sight, CameraRoom, CAMERA_PRESETS},
+    camera_room::{gap_to_solid, in_sight, look_lead, CameraRoom, CAMERA_PRESETS},
     chase_camera::{ChaseCamera, Motion},
     demo_scripts::{RoomCase, ROOM_CASES},
     falling::FallPhase,
@@ -163,5 +163,16 @@ fn columns_passing_by_do_not_pump_the_camera() {
         // From a standing start by the wall the camera moves out once, then stays.
         assert!(in_and_out(&frames, 0.1).len() <= 1, "preset {preset}: {:.1?}", in_and_out(&frames, 0.1));
         assert!(longest(&frames, |f| !f.in_sight) < 0.05);
+    }
+}
+
+/// Passing the camera close by, the character used to be left beside the picture: it looked as far
+/// ahead of them as from its usual distance.
+#[test]
+fn a_fast_body_close_to_the_camera_is_not_left_beside_the_picture() {
+    let head = Vec3::new(0.0, 1.6, 0.0);
+    for level in [0.5f32, 1.0, 2.0, 3.45, 5.0] {
+        let side = look_lead(Vec3::new(4.0, 0.0, 0.0), head, Vec3::new(0.0, 1.9, level)).x;
+        assert!(side.atan2(level).to_degrees() < 12.0, "turned away by {side} m at {level} m");
     }
 }
