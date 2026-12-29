@@ -19,6 +19,7 @@ use rapier3d::prelude::*;
 use crate::flip_form::Flip;
 use crate::move_edits::Move;
 use crate::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
+use crate::corkscrew_form as corkscrew;
 
 /// Stepping off an edge: how far ahead the next step would come down (s), how much lower the ground
 /// there has to be (m), and the most that the last push may change the speed over ground (m/s).
@@ -55,11 +56,10 @@ const BUTTERFLY_LEVERS: [f32; 3] = [0.145, 0.10, 0.035];
 const BUTTERFLY_TILT: f32 = 0.62;
 /// Leg extension of a full coil (m).
 const FULL_STROKE: f32 = 0.25;
-/// Joint angles where a full bend, arch, side lean and kick end (radians).
+/// Joint angles where a full bend, arch and side lean end (radians).
 const BEND_ANGLE: f32 = 0.95;
 const ARCH_ANGLE: f32 = 0.45;
 const LEAN_ANGLE: f32 = 0.45;
-const KICK_ANGLE: f32 = 1.45;
 /// Sine of the body tilt a full head turn asks for in a flip, and how fast arms can tilt it (rad/s).
 pub(crate) const TWIST_TILT: f32 = 0.42;
 const TILT_RATE: f32 = 1.3;
@@ -174,6 +174,20 @@ impl PushOff {
     /// The last step of a run-up, which takes `coil` (s) to load, this deep.
     pub(crate) fn begin_vault(&mut self, coil: f32, depth: f32) {
         *self = Self { phase: PushPhase::Gather, gather_time: coil, depth, vaulting: true, held: self.held, ..Default::default() };
+    }
+
+    pub(crate) fn extend_time_left(&self) -> f32 {
+        (self.extend_time - self.time).max(0.0)
+    }
+
+    /// A leg swings up with this push, which makes the jump a corkscrew.
+    pub(crate) fn is_corkscrew(&self) -> bool {
+        !self.vaulting && (self.throw.kick_left || self.throw.kick_right)
+    }
+
+    /// It is the left leg.
+    pub fn turns_right(&self) -> bool {
+        self.throw.kick_left
     }
 
     /// Coil intensity `[0, 1]` for the subconscious pose.
@@ -535,24 +549,14 @@ impl ParkourWorld {
                     self.push.side_flip_yaw = None;
                     return;
                 }
-                // A leg to be kicked needs its backswing before it goes.
-                let kicks = self.push.throw.kick_left || self.push.throw.kick_right;
-                let gather_time = if kicks {
-                    self.push.gather_time.max(0.28)
-                } else {
-                    self.push.gather_time
-                };
-                let gather_time = match self.flip_crouch() {
-                    Some(crouch) => {
-                        self.push.gather_time = gather_time.max(crouch);
-                        self.push.gather_time
-                    }
-                    None => gather_time,
-                };
-                let gather_time = (gather_time + self.wind_up_change()).max(if self.push.vaulting { 0.03 } else { 0.08 });
+                if let Some(crouch) = self.flip_crouch() {
+                    self.push.gather_time = self.push.gather_time.max(crouch);
+                }
+                let gather_time = self.planned_gather();
                 if self.push.time >= gather_time
                     && (block_yaw_ready || self.push.time >= gather_time + 0.06)
                     && support.count() > 0
+                    && (!self.push.is_corkscrew() || support.touching[usize::from(self.push.turns_right())])
                     && telem.pelvis_vel[1] > -0.6
                     && (!self.push.vaulting || self.last_foot_stands(&support) || self.push.time > gather_time + 0.12)
                 {
@@ -566,6 +570,12 @@ impl ParkourWorld {
                 }
             }
         }
+    }
+
+    /// How long the coil under way takes (s).
+    pub(crate) fn planned_gather(&self) -> f32 {
+        let wind_up = if self.push.is_corkscrew() { corkscrew::WIND_UP } else { 0.0 };
+        (self.push.gather_time.max(wind_up) + self.wind_up_change()).max(if self.push.vaulting { 0.03 } else { 0.08 })
     }
 
     /// How far the legs are already bent under the pelvis, `[0, 1]`.
@@ -583,13 +593,14 @@ impl ParkourWorld {
         // Legs: how much stroke is loaded, and on how many feet. Speed goes with the square root
         // of the work the legs can do.
         let running = ((telem.speed_horiz - 0.5) / 2.5).clamp(0.0, 1.0);
+        let kicked = self.push.is_corkscrew();
         let stroke = self.leg_coil(telem).max(0.12 + 0.38 * running);
+        let stroke = if kicked { corkscrew::stroke(stroke, telem.speed_horiz) } else { stroke };
         // On one leg, the free leg still helps if it is being swung up with the push.
-        let swinging = self.push.throw.kick_left || self.push.throw.kick_right;
         let legs = match support.count() {
             2 => 1.0,
             // (A side flip always goes off one leg, with the other one swinging up behind.)
-            _ if swinging || running > 0.5 || self.push.side_flip_dir != 0.0 => SWING_LEG_SHARE,
+            _ if kicked || running > 0.5 || self.push.side_flip_dir != 0.0 => SWING_LEG_SHARE,
             _ => ONE_LEG_SHARE,
         };
         // Torso: an upright trunk swings up with the push. One already folded can't, and it tips
@@ -603,11 +614,12 @@ impl ParkourWorld {
         let folded = (folded_x + spine[2].abs() / 0.50 + torso_up.y.clamp(-1.0, 1.0).acos() / 1.1)
             .mul_add(0.62, -0.08)
             .clamp(0.0, 1.0);
+        let folded = if kicked { folded.min(corkscrew::MOST_FOLDED) } else { folded };
         // (Tipping over the planted foot is how a side flip is loaded: the trunk still goes with the push.)
         let folded = if self.push.side_flip_dir != 0.0 { self.side_style.folded } else { folded };
         // A run-up planted on stiff legs turns part of its speed upward.
         let run = (telem.speed_horiz * 0.18).min(1.0);
-        let speed = (FULL_PUSH_SPEED * stroke.sqrt() + run) * legs * (1.0 - 0.52 * folded) * self.push_effort() * self.flip_effort()[0];
+        let speed = (FULL_PUSH_SPEED * stroke.sqrt() + run) * legs * (1.0 - 0.52 * folded) * self.push_effort() * self.flip_effort()[0] * if kicked { corkscrew::PUSH_SHARE } else { 1.0 };
 
         // Direction: from the feet through the center of mass, tipped further by the torso's lean.
         // Balanced over the soles, or leaning only as much as any squat does, it goes straight up.
@@ -650,6 +662,18 @@ impl ParkourWorld {
             self.push.target_vel = self.vault_take_off(speed).into();
         }
         self.push.extend_time = (2.0 * stroke * FULL_STROKE / speed.max(1.0)).clamp(0.07, 0.16);
+        if kicked {
+            // The leg that stands is nearly straight, so its push ends when it has no length left.
+            let room = (corkscrew::LEG_STRAIGHT - telem.height_above_ground).max(0.05);
+            let (from, to) = (com_vel.y.max(0.0), self.push.target_vel[1]);
+            self.push.extend_time = (2.0 * room / (from + to).max(1.0)).clamp(0.05, 0.16);
+            // The step takes the run's speed. The leg pushes on in the same direction, or it would jump on the spot.
+            let short = corkscrew::TRAVELS * self.push.running - com_vel.dot(&fwd);
+            if short > 0.0 {
+                self.push.target_vel[0] += fwd.x * short;
+                self.push.target_vel[2] += fwd.z * short;
+            }
+        }
         self.push.phase = PushPhase::Extend;
         self.push.time = 0.0;
         self.push.throw_left = 0.18;
@@ -709,6 +733,9 @@ impl ParkourWorld {
         let moment = if self.push.vaulting {
             let tip = (self.vault_tips() - l_before) * (dt / left.max(dt)).min(1.0);
             tip.cap_magnitude(MAX_LEVER * impulse)
+        } else if let Some(spin) = self.corkscrew_spin() {
+            let turn = (spin - l_before) * (dt / left.max(dt)).min(1.0);
+            turn.cap_magnitude(corkscrew::LEVER * impulse)
         } else if self.push.side_flip_dir != 0.0 {
             // The body throws itself round only as hard as the time in the air asks for, with the other leg.
             let turn = (self.side_flip_turn(target.y) - l_before) * (dt / left.max(dt)).min(1.0);
@@ -738,20 +765,7 @@ impl ParkourWorld {
         let mut pitch = if t.pitch != 0.0 { to_go(bent, j.spine[0], 0.25) } else { 0.0 };
         let mut roll =
             if t.roll != 0.0 { to_go(-t.roll * LEAN_ANGLE, j.spine[2], 0.25) } else { 0.0 };
-        let mut turn = if t.turn != 0.0 { to_go(-t.turn, j.neck[1], 0.40) } else { 0.0 };
-        // A leg swinging up drags the hips up on its side and tips the body back.
-        for (kick, now, side) in
-            [(t.kick_left, j.l_hip[0], -1.0_f32), (t.kick_right, j.r_hip[0], 1.0)]
-        {
-            if kick {
-                let swing = to_go(KICK_ANGLE, now, 0.8).max(0.0);
-                pitch += 0.8 * swing;
-                roll += side * 0.7 * swing;
-                if turn == 0.0 {
-                    turn = side * 0.6 * swing;
-                }
-            }
-        }
+        let turn = if t.turn != 0.0 { to_go(-t.turn, j.neck[1], 0.40) } else { 0.0 };
         let flat = (pitch * pitch + roll * roll).sqrt();
         if flat > 1.0 {
             pitch /= flat;
@@ -763,12 +777,11 @@ impl ParkourWorld {
         }
         // Forward bend-tucks ball up far tighter (~25% lower inertia) than open flips, so a real frontflip
         // sets high with moderated forward takeoff torque and finishes rotation cleanly inside the deep tuck.
-        if t.pitch > 0.0 && !t.kick_left && !t.kick_right && t.roll.abs() <= t.pitch.abs() {
+        if t.pitch > 0.0 && t.roll.abs() <= t.pitch.abs() {
             pitch *= 0.75;
         }
-        let lever = if t.kick_left || t.kick_right { KICK_LEVER } else { MAX_LEVER };
         pitch *= self.flip_effort()[1];
-        (right * pitch - fwd * roll) * lever + Vector::y() * (turn * MAX_TURN_LEVER)
+        (right * pitch - fwd * roll) * MAX_LEVER + Vector::y() * (turn * MAX_TURN_LEVER)
     }
 
     fn toe_off(&mut self) {
@@ -910,7 +923,7 @@ impl ParkourWorld {
             return reach || left - short.to_radians() <= size / s.reach_inertia * time;
         }
         // A flip lands folded, with the trunk forward.
-        let (inertia, lean) = self.flip_lands().unwrap_or((OPEN_INERTIA, 0.0));
+        let (inertia, lean) = self.flip_lands().or_else(|| self.corkscrew_lands()).unwrap_or((OPEN_INERTIA, 0.0));
         reach || left - lean <= size / inertia * time
     }
 

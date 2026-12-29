@@ -220,14 +220,47 @@ fn a_sprint_throws_back_from_any_stride_and_a_little_off_straight() {
     assert!(over * 10 > back.len() * 8, "only {over} of {} go over backwards", back.len());
 }
 
+/// Hoie, 2026-12-29: catch itself after brushes and low trips at full speed ("Yes, save those").
 #[test]
-fn low_things_trip() {
-    for name in ["ramp_side-jog", "pallets-jog", "plinth-jog", "ramp_side-sprint", "pallets-sprint", "plinth-sprint"] {
+fn a_brush_or_a_low_trip_at_a_run_can_be_caught() {
+    // Knee high at a sprint is still too much for anybody.
+    for name in ["pallets-sprint", "plinth-sprint"] {
         let o = run(name);
-        assert!(o.fell, "{name}: a leg caught at a run ends in a fall");
-        // Onto the plinth it goes with the chest, and the hips stay at its edge.
+        assert!(o.fell, "{name}: legs swept away at full speed end in a fall");
         let past = if name.starts_with("plinth") { -0.3 } else { 0.2 };
         assert!(o.past > past, "{name}: forward, over what caught it");
+    }
+    for (name, most) in [("pallet-sprint", 7), ("ramp_side-jog", 9), ("plinth-jog", 4), ("crate_angled-sprint", 5), ("wall_angled-sprint", 3)] {
+        let case = ObstacleCase::find(name).unwrap();
+        let fell = (0..20).filter(|i| {
+            // From one side of the line to the other and a little nearer or farther.
+            let (off, early) = (0.012 * *i as f32 - 0.114, 0.015 * (i * 7 % 20) as f32 - 0.14);
+            let [dx, dz] = case.course.dir;
+            let back = case.pace.speed() * (case.arrival() + early);
+            let from = [case.course.at[0] - dx * back - dz * off, case.course.at[1] - dz * back + dx * off];
+            let mut w = ParkourWorld::with_running_start(from, case.input(), 2.5);
+            (0..((case.arrival() + 1.5) / DT) as usize).any(|_| w.step(DT, case.input()).fall_phase == FallPhase::Limp)
+        });
+        let fell = fell.count();
+        println!("{name}: fell {fell} of 20");
+        assert!(fell <= most, "{name}: falls {fell} times in 20");
+    }
+}
+
+/// A save comes from the feet. Nothing lifts the body in front of an edge that no foot stands on.
+#[test]
+fn nobody_who_trips_over_the_plinth_hangs_in_the_air() {
+    let case = ObstacleCase::find("plinth-jog").unwrap();
+    for nudge in -5..=5 {
+        let mut w = nudged(&case, nudge as f32);
+        let start = w.compute_telemetry().pelvis_pos[1];
+        let mut hangs = 0.0;
+        for _ in 0..((case.arrival() + 1.5) / DT) as usize {
+            let t = w.step(DT, case.input());
+            let up = t.left_foot_pos[1].min(t.right_foot_pos[1]) > 0.15 && t.pelvis_pos[1] > start + 0.05;
+            hangs = if up { hangs + DT } else { 0.0 };
+            assert!(hangs < 0.15, "nudged by {nudge}: hangs in the air for {hangs:.2} s");
+        }
     }
 }
 
@@ -260,18 +293,23 @@ fn a_walk_or_a_jog_lifts_the_feet_over_low_things() {
 
 #[test]
 fn whoever_trips_reaches_ahead_until_the_chest_lands() {
-    for name in ["ramp_side-jog", "ramp_side-sprint", "pallets-jog", "pallets-sprint"] {
+    for name in ["pallets-jog", "pallets-sprint"] {
         let case = ObstacleCase::find(name).unwrap();
         let mut w = case.start();
-        while !matches!(w.step(DT, case.input()).fall_phase, FallPhase::Limp) {}
+        let falls = (0..(case.seconds() / DT) as usize).any(|_| w.step(DT, case.input()).fall_phase == FallPhase::Limp);
+        assert!(falls, "{name}: nobody stays up from this one");
         let up = w.compute_telemetry().torso_up_dot;
         assert!(up < 0.5, "{name}: the arms don't let go while the trunk is still up: {up:.2}");
         let j = w.rendered_bones().joints();
+        let mut farthest = f32::MIN;
         for (hand, arm) in [(RigBone::LeftHand, RigBone::LeftUpperArm), (RigBone::RightHand, RigBone::RightUpperArm)] {
             let to = j[hand as usize] - j[arm as usize];
             let ahead = to.x * case.course.dir[0] + to.z * case.course.dir[1];
-            assert!(ahead > -0.15, "{name}: {hand:?} is {:.2} m behind the shoulder", -ahead);
+            // (Fighting on for longer turns the body a little, so one hand may lag behind.)
+            assert!(ahead > -0.30, "{name}: {hand:?} is {:.2} m behind the shoulder", -ahead);
+            farthest = farthest.max(ahead);
         }
+        assert!(farthest > 0.10, "{name}: no hand reaches ahead, {farthest:.2} m");
     }
 }
 
@@ -305,7 +343,8 @@ fn a_trip_tips_the_body_over_and_speeds_nothing_up() {
             snap = snap.max(w.rigid_body_set[w.part_handle(BodyPart::Torso)].angvel().norm());
         }
         assert!(fastest < came_in + 0.5, "{name}: comes in at {came_in:.1} m/s and leaves at {fastest:.1}");
-        assert!(snap < 16.0, "{name}: the trunk goes over, it doesn't snap: {snap:.0} rad/s");
+        // (Up to 17 since the legs fight on after a trip, when a step pulls the trunk back up.)
+        assert!(snap < 19.0, "{name}: the trunk goes over, it doesn't snap: {snap:.0} rad/s");
     }
 }
 
@@ -592,5 +631,27 @@ fn landing_a_big_jump_in_front_of_a_wall_is_no_crash() {
         }
         let t = w.compute_telemetry();
         assert!(jumped && t.torso_up_dot > 0.97, "nudged by {nudge}: ends leaning, up {:.2}", t.torso_up_dot);
+    }
+}
+
+/// Bumped back by something tall, the head used to hang and swing as if the character had passed out.
+#[test]
+fn whoever_stumbles_back_from_a_hit_holds_the_head_up() {
+    for name in ["wall-jog", "column-jog", "container-jog", "crate-jog"] {
+        let case = ObstacleCase::find(name).unwrap();
+        let mut tilts = vec![];
+        for nudge in -2..=2 {
+            let mut w = nudged(&case, nudge as f32);
+            for _ in 0..(case.seconds() / DT) as usize {
+                if w.step(DT, case.input()).fall_phase == FallPhase::Recovering {
+                    let head = w.rigid_body_set[w.part_handle(BodyPart::Head)].position().rotation * Vector::y();
+                    tilts.push(head.y.clamp(-1.0, 1.0).acos().to_degrees());
+                }
+            }
+        }
+        tilts.sort_by(f32::total_cmp);
+        let most = tilts[tilts.len() * 8 / 10];
+        println!("[head] {name}: within {most:.0} degrees of level for four fifths of the stumble");
+        assert!(most < 27.0, "{name}: the head tilts by {most:.0} degrees");
     }
 }

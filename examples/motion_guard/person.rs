@@ -35,6 +35,12 @@ pub const TRAITS: &[Trait] = &[
     t("take_off_lean", "Trunk leans forward at take-off", "°", 0),
     t("take_off_tip", "Trunk tipped from upright at take-off, whichever way", "°", 0),
     t("feet_apart", "Feet apart just after take-off", "cm", 0),
+    t("kick_from", "Leg that kicks reaches back behind the hips in the wind-up", "cm", 0),
+    t("kick_arm", "Arm on that side reaches back behind the shoulder in the wind-up", "cm", 0),
+    t("lean_in", "Trunk leans in, whichever way, in the wind-up", "°", 0),
+    t("sinks", "Hips lower in the last 0.3 s than at take-off", "cm", 0),
+    t("kick_knee", "Higher knee at take-off, above the hips (negative: below)", "cm", 0),
+    t("kick_foot", "Free foot above the standing one in the last 0.1 s before take-off", "cm", 0),
     t("air_time", "Time in the air", "s", 2),
     t("hips_rise", "Hips rise after take-off", "cm", 0),
     t("early_fold", "Hips folded 0.1 s after take-off (negative: arched)", "°", 0),
@@ -53,6 +59,7 @@ pub const TRAITS: &[Trait] = &[
     t("landing_knee", "Deepest knee bend after touchdown", "°", 0),
     t("arms_after", "Arms swing back after touchdown (0: stay in front)", "°", 0),
     t("pose_wind_up", "Joints off the nearest person's before take-off", "cm", 1),
+    t("pose_start", "Joints off the nearest person's when the wind-up starts", "cm", 1),
     t("pose_air", "Joints off the nearest person's in the air", "cm", 1),
     t("pose_landing", "Joints off the nearest person's after touchdown", "cm", 1),
     // Out of a cartwheel (on_hands.rs).
@@ -80,6 +87,8 @@ pub fn find(key: &str) -> Option<&'static Trait> {
 /// How much before take-off and after touchdown belongs to the trick (s).
 const WIND_UP: f32 = 0.7;
 const SETTLE: f32 = 0.4;
+/// The step into a kick, before the leg comes through (s before take-off).
+const STEP: [f32; 2] = [0.35, 0.15];
 /// Feet higher than this are in the air (m): the skin's lowest point, so a toe that still drags isn't.
 pub const LIFTED: f32 = 0.04;
 
@@ -308,6 +317,7 @@ pub fn traits(track: &Track, f: Flight) -> Vec<(&'static str, f32)> {
         (0..=n).map(move |i| a + i as f32 / FPS).filter(|t| *t >= 0.0).map(at)
     };
     let most = |v: &mut dyn Iterator<Item = f32>| v.fold(f32::MIN, f32::max);
+    let least = |v: &mut dyn Iterator<Item = f32>| v.fold(f32::MAX, f32::min);
     let knees = |j: [Vec3; N]| 0.5 * (bend(&j, HIP[0], KNEE[0], ANKLE[0]) + bend(&j, HIP[1], KNEE[1], ANKLE[1]));
     let fold = |j: [Vec3; N]| {
         let d = trunk(&j);
@@ -324,6 +334,9 @@ pub fn traits(track: &Track, f: Flight) -> Vec<(&'static str, f32)> {
         path.windows(2).map(|w| turn_between(&w[0], &w[1], axis)).sum::<f32>().to_degrees()
     };
     let whole = turned(1.0);
+    // The leg that kicks is the one whose knee is up at take-off.
+    let kicks = usize::from(start[KNEE[1]].y > start[KNEE[0]].y);
+    let steps = || over(f.off - STEP[0], f.off - STEP[1]);
     let own = flip_axis(&over(f.off, f.on).collect::<Vec<_>>());
     let flipped = |share: f32| {
         let path: Vec<_> = over(f.off, f.off + share * (f.on - f.off)).collect();
@@ -337,6 +350,12 @@ pub fn traits(track: &Track, f: Flight) -> Vec<(&'static str, f32)> {
         ("take_off_lean", lean(&start)),
         ("take_off_tip", trunk(&start).angle_between(Vec3::Y).to_degrees()),
         ("feet_apart", { let j = at(f.off + 0.07); 100.0 * j[ANKLE[0]].distance(j[ANKLE[1]]) }),
+        ("kick_from", 100.0 * most(&mut steps().map(|j| (hips(&j) - j[ANKLE[kicks]]).dot(front)))),
+        ("kick_arm", 100.0 * most(&mut steps().map(|j| (j[SHOULDER[kicks]] - j[WRIST[kicks]]).dot(front)))),
+        ("lean_in", most(&mut steps().map(|j| trunk(&j).angle_between(Vec3::Y).to_degrees()))),
+        ("sinks", 100.0 * (hips(&start).y - least(&mut over(f.off - 0.3, f.off).map(|j| hips(&j).y)))),
+        ("kick_knee", 100.0 * (start[KNEE[0]].y.max(start[KNEE[1]].y) - hips(&start).y)),
+        ("kick_foot", 100.0 * least(&mut over(f.off - 0.1, f.off).map(|j| (j[ANKLE[0]].y - j[ANKLE[1]].y).abs()))),
         ("air_time", f.on - f.off),
         ("hips_rise", 100.0 * (most(&mut over(f.off, f.on).map(|j| hips(&j).y)) - hips(&start).y)),
         ("early_fold", folded(&at(f.off + 0.1))),
@@ -485,6 +504,7 @@ pub fn compare(req: &Requirement, track: &Track, takes: &[Take], gaps: &Gaps) ->
         .map(|&(key, margin)| {
             let part = match key {
                 "pose_wind_up" => Some((game.off - WIND_UP, game.off)),
+                "pose_start" => Some((game.off - STEP[0], game.off - STEP[1])),
                 "pose_air" => Some((game.off, game.on)),
                 "pose_landing" => Some((game.on, game.on + SETTLE)),
                 "pose_hands" => Some(game.hands.map_or((0.0, 0.0), |h| (h.down - 0.2, game.off))),
@@ -581,6 +601,47 @@ mod tests {
         assert!(arms.contains(&"arms_up"), "{arms:?}");
         let legs = off(&|p| [14, 15, 16, 18, 19, 20].into_iter().for_each(|b| p.rot[b] = p.rot[if b < 17 { 13 } else { 17 }]));
         assert!(legs.contains(&"tuck_knees") && legs.contains(&"wind_up_knee"), "{legs:?}");
+    }
+
+    /// A corkscrew goes off one leg while the other one swings up. Off both feet it is found.
+    #[test]
+    fn a_corkscrew_off_both_feet_is_found() {
+        let req = &scenes(&["corkscrew".into()]).unwrap()[0].0;
+        let all = people("corkscrew");
+        let one = all.iter().find(|t| t.name == "gym").unwrap();
+        let worse = |track: &Track| {
+            let found = compare(req, track, &all, &Gaps::default()).unwrap();
+            found.iter().filter(|l| l.worse()).map(|l| l.key).collect::<Vec<_>>()
+        };
+        assert!(worse(&one.track).is_empty());
+        let mut track = one.track.clone();
+        let off = (one.flight.off * FPS) as usize;
+        for f in &mut track.frames[..=off] {
+            (0..4).for_each(|b| f.pose.rot[17 + b] = f.pose.rot[13 + b]);
+        }
+        let found = worse(&track);
+        assert!(found.contains(&"kick_knee") && found.contains(&"kick_foot"), "{found:?}");
+    }
+
+    /// Before the kick a person steps in: that leg far behind, the trunk leaning, the arm on that side back.
+    /// Upright on closed legs with the arms in front, as the game's character used to stand there, it is found.
+    #[test]
+    fn a_corkscrew_without_a_step_into_it_is_found() {
+        let req = &scenes(&["corkscrew".into()]).unwrap()[0].0;
+        let all = people("corkscrew");
+        let one = all.iter().find(|t| t.name == "gym").unwrap();
+        let mut track = one.track.clone();
+        for f in &mut track.frames[..((one.flight.off - STEP[1]) * FPS) as usize + 1] {
+            let level = Quat::from_rotation_arc((f.pose.rot[2] * Vec3::Y).normalize(), Vec3::Y);
+            f.pose.rot = f.pose.rot.map(|r| level * r);
+            (0..4).for_each(|b| f.pose.rot[17 + b] = f.pose.rot[13 + b]);
+            (0..3).for_each(|b| f.pose.rot[10 + b] = f.pose.rot[2] * Quat::from_rotation_x(0.6));
+        }
+        let found = compare(req, &track, &all, &Gaps::default()).unwrap();
+        let found: Vec<_> = found.iter().filter(|l| l.unlike()).map(|l| l.key).collect();
+        for key in ["kick_from", "kick_arm", "lean_in"] {
+            assert!(found.contains(&key), "{key}: {found:?}");
+        }
     }
 
     /// The faults that the pictures of the game's back flip showed, put into a real one: the number
