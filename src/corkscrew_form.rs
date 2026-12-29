@@ -9,9 +9,6 @@
 //! The table only says where the muscles aim. What the body does with that is up to the simulation: the
 //! push comes from a planted foot ([`ParkourWorld::apply_push_force`]), and in the air nothing adds to
 //! its height or its spin.
-//!
-//! The butterfly twist isn't here: only the kick it grows from is on file. Shaped after that kick its body
-//! stood up halfway through the flight, or lay flat and did not come back up on its feet.
 
 use rapier3d::prelude::*;
 
@@ -152,7 +149,7 @@ const LEGS_READY: f32 = 0.313;
 const BENT: [f32; 2] = [0.883, 0.941];
 const STANDS_IN: f32 = 0.447;
 /// Folded up to this share of it counts as balanced.
-const MOST_BENT: f32 = 0.9155;
+pub(crate) const MOST_BENT: f32 = 0.9155;
 /// How much lower the hips stay for it (m), and for how long (s).
 const GIVES: f32 = 0.011;
 const GIVES_FOR: f32 = 0.263;
@@ -455,7 +452,7 @@ impl ParkourWorld {
     /// between upright and folded over the feet when it comes down out of a corkscrew.
     pub(crate) fn leans_from_its_landing(&self, up: V) -> f32 {
         let plain = up.y.clamp(-1.0, 1.0).acos();
-        let Some((folded, _)) = self.corkscrew_landing() else { return plain };
+        let Some((folded, _)) = self.corkscrew_landing() else { return self.leans_out_of_a_butterfly(up).unwrap_or(plain) };
         let most = folded.y.clamp(-1.0, 1.0).acos() * MOST_BENT;
         let ahead = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
         let lean = up.dot(&ahead).atan2(up.y).clamp(0.0, most);
@@ -505,7 +502,7 @@ impl ParkourWorld {
     }
 }
 
-fn fades(t: f32, gone: f32) -> f32 {
+pub(crate) fn fades(t: f32, gone: f32) -> f32 {
     let u = (1.0 - t / gone).clamp(0.0, 1.0);
     u * u * (3.0 - 2.0 * u)
 }

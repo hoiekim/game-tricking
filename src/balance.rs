@@ -307,6 +307,8 @@ pub struct Recovery {
     feet: [Foot; 2],
     /// Balance steps taken so far.
     pub steps: u32,
+    /// Of these, the leg that comes down second after a landing on one leg: no step to catch a fall.
+    pub(crate) put_down: u32,
     /// Foot to move the weight to before the other one lifts.
     shift_to: Option<V>,
     /// Foot that is being brought next to the other one, which needs no balance step.
@@ -339,7 +341,7 @@ pub struct Recovery {
 }
 
 impl Recovery {
-    fn planted(&self, side: usize) -> Option<V> {
+    pub(crate) fn planted(&self, side: usize) -> Option<V> {
         if let Foot::Planted(p) = self.feet[side] { Some(p) } else { None }
     }
 }
@@ -859,6 +861,7 @@ impl ParkourWorld {
             .min_by(|a, b| a.1 .2.total_cmp(&b.1 .2));
         if let Some((side, (to, time, _))) = best {
             self.recovery.steps += 1;
+            self.butterfly_puts_down(side);
             self.recovery.stepped = side;
             self.recovery.gathering = None;
             self.start_swing(side, to, time);
@@ -919,6 +922,7 @@ impl ParkourWorld {
             .or_else(|| self.side_flip_landing())
             .or_else(|| self.cart_full_landing())
             .or_else(|| self.corkscrew_landing())
+            .or_else(|| self.butterfly_landing())
             .unwrap_or((toward, low));
 
         // Push of the ground through the planted soles.
@@ -1158,7 +1162,8 @@ impl ParkourWorld {
         };
         let mut pose = pose;
         let out_of_a_flip = self.shape_flip_landing(&mut pose, trouble) || self.shape_cart_full_landing(&mut pose, trouble)
-            || self.shape_corkscrew_landing(&mut pose, trouble);
+            || self.shape_corkscrew_landing(&mut pose, trouble)
+            || self.shape_butterfly_landing(&mut pose, trouble);
         // Tripped and going over, they reach for where the chest is going to land instead.
         if self.collisions.tripped() {
             let over = smooth((REACHES_BELOW - m.up.y) / 0.25);

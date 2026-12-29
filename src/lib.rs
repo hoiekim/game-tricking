@@ -32,6 +32,7 @@ pub mod subconscious;
 pub mod touch_controls;
 pub mod trick_program;
 pub mod tricks;
+pub mod butterfly_form;
 pub mod corkscrew_form;
 pub mod vault;
 pub mod wall_kick;
