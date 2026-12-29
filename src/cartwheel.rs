@@ -314,9 +314,12 @@ impl ParkourWorld {
             } else {
                 1.0
             };
-            let from_bend =
-                input.torso_pitch > 0.35 && input.torso_pitch > input.torso_roll.abs() * 0.9;
             let from_stand = !(move_mag > 0.30 || telem.speed_horiz > 1.4);
+            // In a run there is no time to turn sideways over both hands: bent over or not, the
+            // body turns into the cartwheel on the way down, or the second hand never gets there.
+            let from_bend = from_stand
+                && input.torso_pitch > 0.35
+                && input.torso_pitch > input.torso_roll.abs() * 0.9;
             // True travel direction: along the run if running; otherwise toward the rolling or bending direction!
             let cart_dir = if !from_stand {
                 if move_mag > 0.30 {
