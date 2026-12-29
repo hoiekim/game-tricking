@@ -910,7 +910,7 @@ impl ParkourWorld {
             return reach || left - short.to_radians() <= size / s.reach_inertia * time;
         }
         // A flip lands folded, with the trunk forward.
-        let (inertia, lean) = self.flip_lands().unwrap_or((OPEN_INERTIA, 0.0));
+        let (inertia, lean) = self.flip_lands().or_else(|| self.corkscrew_lands()).unwrap_or((OPEN_INERTIA, 0.0));
         reach || left - lean <= size / inertia * time
     }
 

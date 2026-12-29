@@ -402,7 +402,7 @@ impl ParkourWorld {
         let run = v.dot(&fwd).max(0.0);
         let striding = ((run - 2.0) / 1.5).clamp(0.0, 1.0);
         Touchdown {
-            lean: turned.y.clamp(-1.0, 1.0).acos(),
+            lean: self.leans_from_its_landing(turned),
             reach: (offset * (1.0 - 0.7 * striding) + excess * (h / -self.gravity.y).sqrt()).norm(),
             speed: (-m.vel.y).max(0.0),
             run,
@@ -608,7 +608,7 @@ impl ParkourWorld {
     pub(crate) fn update_recovery(&mut self, dt: f32, input: &LimbInput) -> Option<bool> {
         let m = self.balance_motion();
         let pelvis_y = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].translation().y;
-        let lean = m.up.y.clamp(-1.0, 1.0).acos();
+        let lean = self.leans_from_its_landing(m.up);
         let time = self.fall.time;
         // Until the feet are down there is nothing to win or lose. The landing counts as it is.
         if !self.recovery.landed {
@@ -840,7 +840,8 @@ impl ParkourWorld {
         let (toward, low) = self
             .flip_landing()
             .or_else(|| self.side_flip_landing())
-            .or_else(|| self.cart_full_landing()).unwrap_or((toward, low));
+            .or_else(|| self.cart_full_landing())
+            .or_else(|| self.corkscrew_landing()).unwrap_or((toward, low));
 
         // Push of the ground through the planted soles.
         let planted =
@@ -1079,16 +1080,8 @@ impl ParkourWorld {
             knee,
         };
         let mut pose = pose;
-        let out_of_a_flip = self.shape_flip_landing(&mut pose, trouble) || self.shape_cart_full_landing(&mut pose, trouble);
-        if let Some((share, arms)) = self.corkscrew_landing_arms() {
-            let share = share * (1.0 - 0.6 * ((trouble - 0.6) / 0.4).clamp(0.0, 1.0));
-            for (side, to) in arms.into_iter().enumerate() {
-                for (now, to) in pose.shoulder[side].iter_mut().zip(to) {
-                    *now += (to - *now) * share;
-                }
-                pose.elbow[side] += (to[3] - pose.elbow[side]) * share;
-            }
-        }
+        let out_of_a_flip = self.shape_flip_landing(&mut pose, trouble) || self.shape_cart_full_landing(&mut pose, trouble)
+            || self.shape_corkscrew_landing(&mut pose, trouble);
         // Tripped and going over, they reach for where the chest is going to land instead.
         if self.collisions.tripped() {
             let over = smooth((REACHES_BELOW - m.up.y) / 0.25);

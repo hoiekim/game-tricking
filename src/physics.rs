@@ -522,8 +522,8 @@ pub struct ParkourWorld {
     pub push: crate::push_off::PushOff,
     /// The front or back flip under way (flip_form.rs).
     pub flip: crate::flip_form::FlipForm,
-    /// The last jump was a corkscrew: from toe-off until the next push.
-    pub(crate) corkscrew_flown: bool,
+    /// The corkscrew under way (corkscrew_form.rs).
+    pub(crate) corkscrew: crate::corkscrew_form::Corkscrew,
     /// Previously applied joint targets for smooth slew-rate blending across conscious/subconscious transitions
     pub prev_pose: Option<crate::subconscious::CoordinatedPoseTargets>,
     /// Per-step tactile event flags pulsed on vault, roll, wall-kick, or touchdown
@@ -743,7 +743,7 @@ impl ParkourWorld {
             takeoff_drive: TakeoffDrive::default(),
             push: crate::push_off::PushOff::default(),
             flip: crate::flip_form::FlipForm::default(),
-            corkscrew_flown: false,
+            corkscrew: Default::default(),
             prev_pose: None,
             step_vaulted: false,
             step_cleared: false,
@@ -1361,6 +1361,7 @@ impl ParkourWorld {
             }
             self.hold_the_twist(&mut input);
             self.follow_landing(actual_dt);
+            self.follow_corkscrew(actual_dt, &input);
             self.momentum.update(actual_dt, &input);
             if pre.hands_grounded {
                 self.cartwheel.recent_hand_plant_timer = 0.22;
@@ -2471,7 +2472,7 @@ impl ParkourWorld {
         let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) =
             if self.safety_roll.is_active() {
                 (7400.0, 142.0, 5200.0, 7400.0, 140.0)
-            } else if let Some([k, d]) = self.cart_full_legs() {
+            } else if let Some([k, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()) {
                 (k, d, k, 5200.0, 120.0)
             } else if input.arm_tuck && !telem.feet_grounded && !telem.hands_grounded {
                 (5200.0, 122.0, 4800.0, 4400.0, 110.0)
@@ -2514,7 +2515,7 @@ impl ParkourWorld {
                 knee_damp * g.sqrt(),
             )
         };
-        let hip_y_stiff = if let Some([k, _]) = self.cart_full_legs() {
+        let hip_y_stiff = if let Some([k, _]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()) {
             k
         } else if wall_kick_legs {
             4200.0
@@ -2523,7 +2524,7 @@ impl ParkourWorld {
         } else {
             1400.0
         };
-        let hip_y_damp = if let Some([_, d]) = self.cart_full_legs() {
+        let hip_y_damp = if let Some([_, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()) {
             d
         } else if wall_kick_legs {
             108.0

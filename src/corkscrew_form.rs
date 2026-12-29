@@ -15,6 +15,7 @@
 
 use rapier3d::prelude::*;
 
+use crate::falling::{FallPhase, JointPose};
 use crate::physics::{LimbInput, ParkourWorld};
 use crate::push_off::PushPhase;
 use crate::subconscious::{clamp_limit, CoordinatedPoseTargets};
@@ -47,6 +48,10 @@ const CORKSCREW: &[Row] = &[
     ( 0.50, [-21.,  -5.,   3.,   36.,  32.,  12.,   38., -59., -34., 120.,    0.,  51.,  14., 128.,   60., -20.,  24., -80.,   72.,  12., -28., -86.,    0.]),
     ( 0.60, [-26.,  -5.,   4.,   36.,  28.,  10.,   42., -51., -34., 108.,    2.,  45.,  14., 130.,   74., -18.,  25., -84.,   76.,  12., -26., -88.,    0.]),
     ( 0.70, [-28.,  -5.,   4.,   34.,  24.,   8.,   54., -26., -36.,  68.,   14.,  20.,  22.,  98.,   80.,   4.,  -4., -82.,   80.,  -8.,   6., -84.,    0.]),
+    ( 0.80, [-28.,  -3.,   2.,   30.,  18.,   5.,   66., -10., -38.,  60.,   32.,   4.,  32.,  92.,   88.,   6.,  -4., -68.,   88.,  -8.,   6., -72.,    0.]),
+    ( 0.90, [-29.,   0.,   0.,   20.,  10.,   2.,   72.,  10., -38.,  50.,   56., -14.,  36.,  84.,   88.,   6.,  -6., -48.,   88.,  -8.,   6., -54.,    0.]),
+    ( 1.00, [-30.,   2.,   0.,    8.,   4.,   0.,   68.,  20., -42.,  44.,   68., -24.,  38.,  70.,   76.,   6.,  -6., -36.,   76.,  -8.,   6., -40.,    0.]),
+    ( 1.20, [-26.,   0.,   0.,    0.,   0.,   0.,   50.,  10., -40.,  36.,   60., -14.,  34.,  50.,   66.,   6.,  -6., -60.,   66.,  -6.,   6., -62.,    0.]),
 ];
 
 /// Muscles take this long to follow (s), so they get the posture that much ahead.
@@ -55,29 +60,50 @@ const LEAD: f32 = 0.05;
 pub(crate) const WIND_UP: f32 = 0.28;
 /// About how long the leg pushes (s).
 const PUSH: f32 = 0.10;
-/// Shares of the flight: how far the throw carries on even if the arms are not wrapped, and between which
-/// ones the body stops following the table and gets ready to land.
+/// Share of the flight up to which the throw carries on even if the arms are not wrapped.
 const THROWN: f32 = 0.30;
-const LETS_GO: [f32; 2] = [0.55, 0.70];
+/// Between these shares the body stops following the table and its legs reach for the floor.
+const LETS_GO: [f32; 2] = [0.776, 0.926];
 
 /// Angular momentum the take-off works towards, about the axis to the right (positive tips the body
-/// backwards), the vertical, and the heading (kg m^2/s), for a flight of `USUAL_FLIGHT`. The person's
-/// corkscrew has 49, 23, -16 with a flight of 0.57 s, and lands lower and more folded than the game can.
-const SPIN: [f32; 3] = [64.0, 22.0, -28.0];
-/// Height of the center of mass when the feet come down (m).
-const FEET_DOWN: f32 = 0.95;
+/// backwards), the vertical, and the heading (kg m^2/s), for a flight of `USUAL_FLIGHT`.
+const SPIN: [f32; 3] = [58.0, 13.14, -13.35];
 /// Longer flights need less of it and shorter ones more (s).
 const USUAL_FLIGHT: f32 = 0.75;
-const LEAST_SPIN: f32 = 0.6;
 const MOST_SPIN: f32 = 1.8;
+/// From this long on (s) it is a jump down from something, and the body opens for part of the way.
+const LONG_FLIGHT: f32 = 0.6;
+const LONG_FLIGHT_POWER: f32 = 0.95;
+/// Height of the center of mass when the feet leave the floor, and when they come down with the hips bent (m).
+const TOES_OFF: f32 = 0.95;
+const FEET_DOWN: f32 = 0.9164;
 
-/// Nobody jumps as high into a corkscrew as straight up: the hips of the people rise 33 to 89 cm. So it
-/// takes off slower than a jump does. Lower than this the body comes down before it is round, because the game's gravity is half as strong again as the real one.
-pub(crate) const PUSH_SHARE: f32 = 0.83;
+/// Nobody jumps as high into a corkscrew as straight up. The hips of the person who does a single one from the
+/// floor rise 33 cm, and stay up for 0.57 s. Gravity is half as strong again in the game, so the same time takes
+/// 47 cm. Much lower, and the body comes down before it is round.
+pub(crate) const PUSH_SHARE: f32 = 0.649;
 /// How far from the center of mass the push may pass, with a leg swinging up that brings momentum of its
-/// own (m). A person's corkscrew gets by with about 0.18. The game's comes down sooner, so it has to spin
-/// faster for the same turn, and with 0.20 it falls from some places.
-pub(crate) const LEVER: f32 = 0.24;
+/// own (m). A person's corkscrew gets by with about 0.18. The game's has less time and longer legs to turn over, so
+/// it needs more spin out of a smaller push.
+pub(crate) const LEVER: f32 = 0.28;
+/// Stiffness and damping of the hips in the air: the spin pulls the legs outwards.
+const LEGS_HELD: [f32; 2] = [23590.0, 276.5];
+
+/// Inertia of the opened body (kg m^2), and how far short of upright it may come down (rad).
+const OPEN_INERTIA: f32 = 11.01;
+const COMES_DOWN: f32 = 1.098;
+/// On the feet: how far the trunk stays folded over them (rad), after a long drop or without any speed over ground,
+/// and out of a run, and how long it takes until the legs and the back have pushed it up again (s).
+const BENT: [f32; 2] = [0.7427, 0.9938];
+const STANDS_IN: f32 = 0.7452;
+/// Folded up to this share of it counts as balanced.
+const MOST_BENT: f32 = 0.9155;
+/// How much lower the hips stay for it (m), and for how long (s).
+const GIVES: f32 = 0.05;
+const GIVES_FOR: f32 = 0.35;
+const LANDED_SPINE: f32 = -0.2719;
+/// Falling faster than this (m/s) is a long drop.
+const LONG_DROP: f32 = 6.0;
 /// Arms close in this early in the flight, instead of at the person's pace (shares of the
 /// flight): how far ahead in the table they aim, and when they are all the way there.
 const ARMS_IN_BY: f32 = 0.16;
@@ -101,6 +127,26 @@ fn posture(at: f32) -> [f32; 23] {
     let ((t0, a), (t1, b)) = (CORKSCREW[i], CORKSCREW[i + 1]);
     let u = ((at - t0) / (t1 - t0)).clamp(0.0, 1.0);
     std::array::from_fn(|k| a[k] + (b[k] - a[k]) * u)
+}
+
+/// A corkscrew from toe-off until the body stands again.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Corkscrew {
+    flown: bool,
+    right: bool,
+    /// The arms were wrapped in this flight.
+    wrapped: bool,
+    /// Since the feet came down (s).
+    down: f32,
+    /// How far it folds over its feet `[0, 1]`: less after a long drop, and with no speed over ground.
+    bends: f32,
+}
+
+impl Corkscrew {
+    /// It has all of a corkscrew, and so its landing too.
+    fn lands(&self) -> bool {
+        self.flown && self.wrapped
+    }
 }
 
 impl ParkourWorld {
@@ -133,12 +179,16 @@ impl ParkourWorld {
         // Where the jump will come down decides how long it lasts.
         let (com, _) = self.compute_com_state();
         let v = V::from(self.push.target_vel);
-        let mut flight = self.fall_time(FEET_DOWN, v.y);
+        let mut flight = self.fall_time(TOES_OFF, v.y);
         for _ in 0..3 {
             let floor = self.sample_surface_y(com.x + v.x * flight, com.y, com.z + v.z * flight, 12.0);
             flight = self.fall_time(com.y - floor, v.y);
         }
-        let share = (USUAL_FLIGHT / flight.max(0.3)).clamp(LEAST_SPIN, MOST_SPIN);
+        let share = if flight < LONG_FLIGHT {
+            (USUAL_FLIGHT / flight.max(0.3)).min(MOST_SPIN)
+        } else {
+            USUAL_FLIGHT / LONG_FLIGHT * (LONG_FLIGHT / flight).powf(LONG_FLIGHT_POWER)
+        };
 
         let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
         let right = vector![self.facing_yaw.cos(), 0.0, -self.facing_yaw.sin()];
@@ -148,26 +198,16 @@ impl ParkourWorld {
     }
 
     /// Winds up, throws and wraps the way the person does.
-    pub(crate) fn shape_corkscrew(&mut self, pose: &mut CoordinatedPoseTargets, input: &LimbInput, fwd: V) {
+    pub(crate) fn shape_corkscrew(&self, pose: &mut CoordinatedPoseTargets, input: &LimbInput, fwd: V) {
         let pushing = self.push.is_pushing();
-        if pushing || self.push.launched {
-            self.corkscrew_flown = self.push.is_corkscrew() && self.push.launched;
-        }
-        if let Some((share, [left, right])) = self.corkscrew_landing_arms() {
-            for (shoulder, elbow, to) in
-                [(&mut pose.l_shoulder, &mut pose.l_elbow_x, left), (&mut pose.r_shoulder, &mut pose.r_elbow_x, right)]
-            {
-                for (now, to) in shoulder.iter_mut().zip(to) {
-                    *now += (to - *now) * share;
-                }
-                *elbow += (to[3] - *elbow) * share;
-            }
+        if self.stand_out_of_a_corkscrew(pose) {
+            return;
         }
         if !self.push.is_corkscrew() || !(pushing || self.push.launched) {
             return;
         }
         let at = self.corkscrew_moment();
-        if !pushing && !input.arm_tuck && at > THROWN {
+        if !pushing && !input.arm_tuck && at > THROWN && !self.corkscrew.wrapped {
             return; // Not wrapped: no more than a kicked jump.
         }
         let [from, to] = LETS_GO;
@@ -207,13 +247,112 @@ impl ParkourWorld {
         }
     }
 
-    /// Out of a corkscrew the arms come down in front of the body and stay there until it stands: how
-    /// much of that applies, and shoulder x y z and elbow, left and right.
-    pub(crate) fn corkscrew_landing_arms(&self) -> Option<(f32, [[f32; 4]; 2])> {
-        let landing = !self.push.launched && !self.push.is_pushing() && self.trick_landing > 0.0;
-        (landing && self.corkscrew_flown).then(|| {
-            let share = (self.trick_landing * 1.5).min(1.0);
-            (share, [-ARMS_OUT, ARMS_OUT].map(|out| [ARMS_FORWARD, 0.0, out, ELBOWS_BENT]))
-        })
+    /// Follows it from toe-off until it stands again.
+    pub(crate) fn follow_corkscrew(&mut self, dt: f32, input: &LimbInput) {
+        if self.push.is_pushing() {
+            self.corkscrew = Default::default();
+            return;
+        }
+        if self.push.launched && self.push.is_corkscrew() {
+            let c = &mut self.corkscrew;
+            (c.flown, c.right) = (true, self.push.turns_right());
+            c.wrapped |= input.arm_tuck;
+            let v = self.compute_com_state().1;
+            let easy = |x: f32| x.clamp(0.0, 1.0);
+            self.corkscrew.bends = easy(LONG_DROP + v.y).min(easy((v.xz().norm() - 0.5) / 1.0));
+            return;
+        }
+        if !self.corkscrew.lands() || (self.fall.phase == FallPhase::Recovering && !self.recovery.landed) {
+            return;
+        }
+        self.corkscrew.down += dt;
+        let over = self.corkscrew.down > STANDS_IN
+            || self.fall.phase.is_down()
+            || self.cartwheel.active
+            || self.safety_roll.is_active()
+            || self.vault.is_active();
+        if over {
+            self.corkscrew = Default::default();
+        }
     }
+
+    /// How firmly the hips hold the legs in the air, and their damping: the spin pulls them outwards.
+    pub(crate) fn corkscrew_legs(&self) -> Option<[f32; 2]> {
+        let air = self.push.launched && self.push.is_corkscrew() && self.corkscrew.wrapped;
+        air.then_some(LEGS_HELD)
+    }
+
+    /// Inertia of the opened body, and how far short of upright it may come down, for whoever times the opening.
+    pub(crate) fn corkscrew_lands(&self) -> Option<(f32, f32)> {
+        self.corkscrew.lands().then(|| (OPEN_INERTIA, COMES_DOWN))
+    }
+
+    /// Which way is up for the trunk after the landing, and how much lower the hips stay.
+    pub(crate) fn corkscrew_landing(&self) -> Option<(V, f32)> {
+        if !self.corkscrew.lands() {
+            return None;
+        }
+        let t = self.corkscrew.down;
+        let ahead = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
+        let lean = (BENT[0] + (BENT[1] - BENT[0]) * self.corkscrew.bends) * fades(t, STANDS_IN);
+        Some((V::y() * lean.cos() + ahead * lean.sin(), GIVES * fades(t, GIVES_FOR)))
+    }
+
+    /// How far the trunk (its long axis `up`) is from where it should be (rad): from upright, or from anywhere
+    /// between upright and folded over the feet when it comes down out of a corkscrew.
+    pub(crate) fn leans_from_its_landing(&self, up: V) -> f32 {
+        let plain = up.y.clamp(-1.0, 1.0).acos();
+        let Some((folded, _)) = self.corkscrew_landing() else { return plain };
+        let most = folded.y.clamp(-1.0, 1.0).acos() * MOST_BENT;
+        let ahead = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
+        let lean = up.dot(&ahead).atan2(up.y).clamp(0.0, most);
+        up.angle(&(V::y() * lean.cos() + ahead * lean.sin())).min(plain)
+    }
+
+    /// Arms, back and head while it fights for its balance. Arms that have to save it do that.
+    pub(crate) fn shape_corkscrew_landing(&self, pose: &mut JointPose, trouble: f32) -> bool {
+        if !self.corkscrew.lands() {
+            return false;
+        }
+        let (w, spine, neck, arms) = self.corkscrew_landing_pose();
+        let free = w * (1.0 - 0.6 * ((trouble - 0.6) / 0.4).clamp(0.0, 1.0));
+        for (i, to) in arms.into_iter().enumerate() {
+            for k in 0..3 {
+                pose.shoulder[i][k] += (to[k] - pose.shoulder[i][k]) * free;
+            }
+            pose.elbow[i] += (to[3] - pose.elbow[i]) * free;
+        }
+        pose.spine[0] += (spine - pose.spine[0]) * w;
+        pose.neck[0] += (neck - pose.neck[0]) * w;
+        true
+    }
+
+    /// The same once the fight is over. Whether it stands out of a corkscrew at all.
+    fn stand_out_of_a_corkscrew(&self, pose: &mut CoordinatedPoseTargets) -> bool {
+        let Some((up, low)) = self.corkscrew_landing().filter(|_| !self.push.launched) else { return false };
+        if self.fall.phase != FallPhase::None {
+            return true;
+        }
+        let (w, spine, neck, [left, right]) = self.corkscrew_landing_pose();
+        let m = |a: f32, b: f32| a + (b - a) * w;
+        pose.target_torso_up = up.into();
+        pose.target_pelvis_height -= low;
+        (pose.spine[0], pose.neck[0]) = (m(pose.spine[0], spine), m(pose.neck[0], neck));
+        pose.l_shoulder = std::array::from_fn(|k| m(pose.l_shoulder[k], left[k]));
+        pose.r_shoulder = std::array::from_fn(|k| m(pose.r_shoulder[k], right[k]));
+        (pose.l_elbow_x, pose.r_elbow_x) = (m(pose.l_elbow_x, left[3]), m(pose.r_elbow_x, right[3]));
+        true
+    }
+
+    /// How much of it applies, bend of the spine and the neck, and shoulder x y z and elbow, left and right.
+    fn corkscrew_landing_pose(&self) -> (f32, f32, f32, [[f32; 4]; 2]) {
+        let arm = |out: f32| [ARMS_FORWARD, 0.0, out, ELBOWS_BENT];
+        let w = fades(self.corkscrew.down, STANDS_IN);
+        (w, LANDED_SPINE, 0.0, [arm(-ARMS_OUT), arm(ARMS_OUT)])
+    }
+}
+
+fn fades(t: f32, gone: f32) -> f32 {
+    let u = (1.0 - t / gone).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
 }
