@@ -543,7 +543,7 @@ impl ParkourWorld {
             FallPhase::None => {
                 let launched = self.push.launched;
                 let feet = telem.feet_grounded && !launched;
-                let supported = feet || telem.hands_grounded;
+                let supported = feet || telem.hands_grounded || telem.between_steps;
                 let landed_after = if supported { self.fall.air_time } else { 0.0 };
                 if supported || self.takeoff_drive.remaining > 0.0 {
                     self.fall.air_time = 0.0;

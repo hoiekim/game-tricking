@@ -333,6 +333,7 @@ impl TrickDetector {
             && telem.torso_up_dot > 0.25
             && self.flip_deg < 45.0;
         let acrobatic_air = airborne
+            && !telem.between_steps
             && !in_plain_vault
             && !telem.in_parkour_roll
             && !preparing_roll
