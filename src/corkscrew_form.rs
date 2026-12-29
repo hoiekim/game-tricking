@@ -74,8 +74,8 @@ const STANDS_BEHIND: f32 = 0.1044;
 const FOOT_BACK: f32 = 0.069;
 /// The hips are this high when that leg has no length left to push with (m).
 pub(crate) const LEG_STRAIGHT: f32 = 0.961;
-/// How far ahead of the table they aim while the body is on the floor (s), and how much further back the trunk
-/// leans (degrees), because it is slower to follow than a person's.
+/// How far ahead of the table the arms and the trunk aim while the body is on the floor (s), and how much further
+/// back the trunk aims (degrees), because it is slower to follow than a person's.
 const ARMS_FIRST: f32 = 0.01;
 const TRUNK_FIRST: f32 = 0.034;
 const LEANS_BACK: f32 = 11.65;
@@ -96,14 +96,15 @@ const MOST_SPIN: f32 = 1.8;
 /// this one by the time it falls as long as off the container.
 const LONG_FLIGHT: f32 = 0.6;
 const FAR_FLIGHT: f32 = 0.82;
-const FAR_SPIN: [f32; 3] = [96.85, 44.77, -4.23];
+const FAR_SPIN: [f32; 3] = [75.6, 26.4, -10.2];
 /// Height of the center of mass when the feet leave the floor, and when they come down with the hips bent (m).
 const TOES_OFF: f32 = 0.95;
 const FEET_DOWN: f32 = 0.9164;
 
 /// Nobody jumps as high into a corkscrew as straight up. The hips of the person who does a single one from the
 /// floor rise 33 cm, and stay up for 0.57 s. Gravity is half as strong again in the game, so the same time takes
-/// 47 cm. Much lower, and the body comes down before it is round.
+/// 47 cm. This one rises 63 cm, because the hips start out lower than they come down. Much lower, and it lands
+/// less surely.
 pub(crate) const PUSH_SHARE: f32 = 0.687;
 /// How far from the center of mass the push may pass, with a leg swinging up that brings momentum of its
 /// own (m). A person's corkscrew gets by with about 0.18. The game's has less time and longer legs to turn over, so
@@ -115,14 +116,14 @@ const LEGS_HELD: [f32; 2] = [23590.0, 276.5];
 /// Inertia of the opened body (kg m^2), and how far short of upright it may come down (rad): after a long drop or
 /// without any speed over ground, and out of a run.
 const OPEN_INERTIA: f32 = 11.01;
-const COMES_DOWN: [f32; 2] = [1.172, 1.058];
+const COMES_DOWN: [f32; 2] = [1.136, 1.058];
 /// Hip pitch and roll and knee (degrees) of both legs when they reach for the floor, for a twist to the left, and how
 /// far they get there.
 const LANDS_ON: [[f32; 3]; 2] = [[85.4, 27.3, -11.9], [16.2, -32.9, -33.1]];
 const LEGS_READY: f32 = 0.652;
 /// On the feet: how far the trunk stays folded over them (rad), in the same two cases, and how long it takes
 /// until the legs and the back have pushed it up again (s).
-const BENT: [f32; 2] = [1.065, 1.125];
+const BENT: [f32; 2] = [1.033, 1.125];
 const STANDS_IN: f32 = 0.599;
 /// Folded up to this share of it counts as balanced.
 const MOST_BENT: f32 = 0.9155;
