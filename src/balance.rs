@@ -74,6 +74,8 @@ pub mod tuning {
     /// Push (N) of a leg that isn't under the body, while still coming down fast. More would only
     /// throw the body farther away. `Fight::throw_force` holds after that.
     pub const THROW_FALLING: f32 = 4030.0;
+    /// After a trick the legs drive the body up to this fast (m/s), see `Fight::catch_up_speed`.
+    pub const CATCH_UP_AFTER_A_TRICK: f32 = 2.8;
     /// Shoe on concrete.
     pub const FRICTION: f32 = 1.0;
     /// Sole from the ankle: toes, heel and half the width (m).
@@ -689,7 +691,9 @@ impl ParkourWorld {
             } else {
                 0.0
             };
-            self.recovery.top_speed = flat(m.vel).norm().max(flip_runout).max(self.fight().catch_up_speed);
+            // More would make a good landing of a corkscrew take a step.
+            let catch_up = if self.lands_a_trick() { CATCH_UP_AFTER_A_TRICK } else { self.fight().catch_up_speed };
+            self.recovery.top_speed = flat(m.vel).norm().max(flip_runout).max(catch_up);
             if !self.collisions.thrown && judge_landing(&self.touchdown()) == Landing::Lost {
                 return Some(false);
             }

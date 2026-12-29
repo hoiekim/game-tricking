@@ -516,7 +516,7 @@ impl ParkourWorld {
         /// The body sinks this much at most to bring the shorter arms that are drawn to the floor,
         /// and a planted hand holds on while its arm is up to this much too short.
         const MAX_DROP: f32 = 0.14;
-        const HOLDS_ON: f32 = 0.10;
+        const HOLDS_ON: f32 = 0.07;
         /// (Out of a run the arms are led by `carry_over_hands`, which needs less.)
         const RUNNING: [f32; 2] = [0.115, 0.015];
         let [max_drop, holds_on] = if self.cartwheel.running { RUNNING } else { [MAX_DROP, HOLDS_ON] };
