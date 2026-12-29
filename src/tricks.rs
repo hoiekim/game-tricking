@@ -271,14 +271,16 @@ impl TrickDetector {
         }
 
         // A fall ends the trick without a score, and nothing counts until standing again.
-        // Fighting for balance isn't a fall yet: a landing that is saved still counts.
-        let fighting = telem.fall_phase == FallPhase::Recovering;
+        // Fighting for balance isn't a fall yet, nor is bracing for one: a landing that is saved still counts.
+        let bracing = telem.fall_phase == FallPhase::Bracing && self.is_mid_trick();
+        let fighting = telem.fall_phase == FallPhase::Recovering || bracing;
         if telem.fall_phase != FallPhase::None && !fighting {
             self.reset_active();
             return;
         }
         self.shaky_landing |= fighting && telem.balance_steps > 0;
         self.landed_shaky = fighting && (self.landed_shaky || telem.feet_grounded);
+        self.shaky_landing |= bracing;
 
         // Track tactile parkour events (vaults, safety rolls, wall-kicks, ramp launches)
         if telem.just_vaulted {
@@ -418,7 +420,7 @@ impl TrickDetector {
             && !telem.hands_grounded
             && telem.torso_up_dot > 0.58
             && !telem.in_cartwheel_rebound;
-        let target_scale = if self.is_mid_trick() && !self.landed_shaky && !back_on_feet {
+        let target_scale = if self.is_mid_trick() && !self.landed_shaky && !bracing && !back_on_feet {
             Self::slowmo_scale_for_experience(self.experience)
         } else {
             1.0

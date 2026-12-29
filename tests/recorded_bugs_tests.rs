@@ -2,7 +2,7 @@
 
 use game_tricking::{
     falling::FallPhase,
-    physics::{BodyPart, LimbInput, ParkourWorld},
+    physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry},
     tricks::TrickDetector,
 };
 use rapier3d::prelude::*;
@@ -173,4 +173,32 @@ fn a_front_flip_from_standing_lands_on_the_feet() {
         }
     }
     assert!(fell.len() <= 1, "Fell when bending, tucking and opening at {fell:?} s");
+}
+
+/// A flip that braced for a fall and still came down on the feet did not count. One that fell never does.
+#[test]
+fn a_flip_saved_after_bracing_counts_and_a_fallen_one_does_not() {
+    for (end, counted) in [(FallPhase::Recovering, 1), (FallPhase::Limp, 0)] {
+        let mut det = TrickDetector::new(100.0);
+        let mut play = |phase: FallPhase, on_feet: bool, up: f32, spin: f32, seconds: f32| {
+            let n = PhysicsTelemetry {
+                fall_phase: phase,
+                feet_grounded: on_feet,
+                torso_up_dot: up,
+                angular_speed: spin,
+                flip_rate: -spin,
+                pitch_flip_rate: -spin,
+                height_above_ground: if on_feet { 0.95 } else { 1.4 },
+                ..Default::default()
+            };
+            for _ in 0..(seconds / DT).round() as i32 {
+                det.update(DT, DT, &n, &LimbInput::default());
+            }
+            det.completed_history.len()
+        };
+        play(FallPhase::None, false, -0.8, 11.0, 0.45);
+        play(FallPhase::Bracing, false, 0.3, 5.0, 0.15);
+        play(end, true, 0.8, 0.5, 0.4);
+        assert_eq!(play(FallPhase::None, true, 1.0, 0.2, 0.3), counted, "after {end:?}");
+    }
 }
