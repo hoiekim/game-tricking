@@ -193,6 +193,13 @@ impl CartwheelState {
         }
     }
 
+    /// Forgets the push off the hands and the jump that was to follow it.
+    pub(crate) fn drop_the_jump(&mut self) {
+        self.full = CartFullStage::None;
+        (self.snapdown_timer, self.rebound_timer, self.punch_timer) = (0.0, 0.0, 0.0);
+        self.rebound_queued = false;
+    }
+
     /// Clears entry-phase state and physics palm anchors.
     pub(crate) fn clear_entry(&mut self) {
         self.active = false;
