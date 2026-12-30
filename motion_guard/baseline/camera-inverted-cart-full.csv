@@ -2,14 +2,14 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-29
-commit,bca7413
-note,straight-back-still-hands-no-pause.mp4: still hands, straight back into the tuck, a jump as high as the momentum left
-wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0005,0.0010,0.0013,0.0025,0.0019,0.0015,0.0029,0.0061,0.0244,0.0282,0.0196,0.0447,0.0635,0.0603,0.0436,0.0372,0.0482,0.0436,0.0359,0.0299,0.0280,0.0276,0.0251,0.0230,0.0247
-path_wobble,0.0756
+date,2026-12-30
+commit,41899b8
+note,legs-apart-and-roll-flip.mp4: the legs stay apart until the feet come down
+wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0005,0.0010,0.0013,0.0034,0.0081,0.0116,0.0439,0.1175,0.1362,0.1550,0.1542,0.1292,0.1076,0.0904,0.0820,0.1021,0.1717,0.2139,0.1892,0.1511,0.1223,0.1029,0.0957,0.1109,0.1325
+path_wobble,0.3293
 camera_rate,401.0724,0.0000
-camera_rolled,719.9998,0.0001
+camera_rolled,719.9999,0.0002
 camera_reversals,0.0000,0.0000
 limb_gap,0.0550,0.0034
-into_floor,4.1897,0.2408
-worst_jolt,17.0985,0.1763
+into_floor,4.1897,0.0051
+worst_jolt,13.6076,0.2452
