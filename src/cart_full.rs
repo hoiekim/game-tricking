@@ -41,16 +41,18 @@ const LEANS_ASIDE: f32 = 0.256;
 const TOES_LEAVE: f32 = 0.01;
 const TOES_REACH: f32 = 0.09;
 /// How much of a turn over and of a twist the feet get out of the floor.
-const TURN_OVER: f32 = 0.1455;
+const TURN_OVER: f32 = 0.136;
+/// The same out of a cartwheel with the back bent, which leaves the floor leaning further, and folds sooner.
+const TURN_OVER_BENT: f32 = 0.1455;
 const TURNS_LESS: f32 = 8.0;
-const TURN_ROUND: f32 = 23.0;
+const TURN_ROUND: f32 = 21.4;
 /// The same with the arms out and no flip.
 const TURN_ALONE: f32 = 24.0;
 /// How far the arms and head steer the twist on in the air (1 is all the way).
 const STEER: f32 = 1.0;
 /// How far the hips twist before the floor comes (deg), and how long before that they should be round (s): then the
 /// arms bring the body back in line, and it comes down square to the way it goes.
-const TWISTS: f32 = 380.0;
+const TWISTS: f32 = 383.0;
 /// After a tap of the head: the arms end the turn once the body faces the way it runs, half way round (deg, and as a
 /// share of the flight).
 const HALF: f32 = 180.0;
@@ -100,9 +102,7 @@ const UPRIGHT_AGAIN: f32 = 2.40;
 const UPRIGHT_FOLDED: f32 = 0.8;
 /// Arms and legs take this long to wrap up or let go (s).
 const WRAPS_IN: f32 = 0.10;
-/// The legs fold in the twist by `AIR`, this much later.
-const FOLDS_LATE: f32 = 1.15;
-const TWISTED_BY: f32 = 0.2;
+const TWISTED_BY: f32 = 0.165;
 /// How far the trunk has turned over when the feet leave the floor (deg).
 const TAKEOFF_LEAN: f32 = 342.7;
 /// The hands leave the floor when the trunk has turned over this far (deg)...
@@ -119,10 +119,12 @@ const HAND_PUSH: f32 = 0.3;
 const TOUCHES_AGAIN: f32 = 238.0;
 /// The body stays wrapped until this long before the feet come down, the middle of it this high (s, m), and then takes
 /// this long to open (s). What it turns over with then is held against the inertia of the opened body (kg m2).
-const OPENS_BEFORE: f32 = 0.10;
+const OPENS_BEFORE: f32 = 0.09;
 const LANDS_AT: f32 = 0.85;
-const OPEN_INERTIA: f32 = 9.0;
-const OPENING_TIME: f32 = 0.12;
+const OPEN_INERTIA: f32 = 7.46;
+const OPENING_TIME: f32 = 0.125;
+/// A cart-front, which sees the floor coming, opens faster.
+const OPENING_FRONT: f32 = 0.12;
 /// How fast a run tips into the hands before the table starts (deg/s).
 const DIVE_RATE: f32 = 330.0;
 /// The game's gravity is stronger than ours, and everything on the hands goes this much faster.
@@ -150,7 +152,7 @@ const CLOSED: [f32; 2] = [0.09, 0.2];
 /// A body that wheels on over its feet turns no faster than this on the hands (deg/s).
 const ROLLS_AT: f32 = 400.0;
 /// Hip and knee that reach for the floor at the end.
-const LANDING_HIP: f32 = 1.77;
+const LANDING_HIP: f32 = 1.71;
 /// The legs reach further ahead by this much for every degree the hips will lean more than this (deg) at touchdown,
 /// so the feet come down under the body.
 const REACHES: f32 = 1.29;
@@ -545,9 +547,17 @@ impl Wheel {
 /// In the air with the twist, by the share of the flight: both legs alike all the way.
 const AIR: &[(f32, [f32; 2])] = &[
     (0.0, [0.05, -0.10]),
-    (0.12, [0.20, -1.10]),
-    (0.25, [0.55, -1.80]),
-    (0.60, [0.95, -1.95]),
+    (0.34, [0.23, -1.27]),
+    (0.37, [0.30, -1.89]),
+    (0.74, [1.48, -2.27]),
+    (1.0, [1.48, -2.27]),
+];
+/// The same out of a cartwheel with the back bent.
+const AIR_BENT: &[(f32, [f32; 2])] = &[
+    (0.0, [0.05, -0.10]),
+    (0.14, [0.20, -1.10]),
+    (0.29, [0.55, -1.80]),
+    (0.69, [0.95, -1.95]),
     (1.0, [0.95, -1.95]),
 ];
 /// Arms wrapped around the chest: left and right shoulder and elbow.
@@ -1190,7 +1200,7 @@ impl ParkourWorld {
                     CartFullStage::None
                 };
                 if self.push.opening {
-                    let step = dt / OPENING_TIME;
+                    let step = dt / if self.cartwheel.front { OPENING_FRONT } else { OPENING_TIME };
                     let by = self.opens_by();
                     let c = &mut self.cartwheel;
                     if by < 0.0 && c.kicked > 0.0 {
@@ -1288,7 +1298,11 @@ impl ParkourWorld {
         } else {
             0.0
         };
-        let over = if front { TURN_OVER_FRONT } else { TURN_OVER };
+        let over = match front {
+            true => TURN_OVER_FRONT,
+            _ if self.cartwheel.any_roll => TURN_OVER_BENT,
+            _ => TURN_OVER,
+        };
         // Enough to come round once, and to land a little short of upright, chest over the feet.
         let around = 340.0 + (360.0 - turned).clamp(TURNS_LESS, 20.0);
         // (Folded up, the same turns the body further.)
@@ -1384,9 +1398,10 @@ impl ParkourWorld {
             }
             CartFullStage::OnFeet(t) => Shape::at(PUSH, (t + 0.03) / PUSH_TIME).put(pose, 1.0),
             CartFullStage::Twist(t) => {
-                let u = t / self.cartwheel.flight.max(0.3) / FOLDS_LATE;
-                let k = AIR.partition_point(|r| r.0 <= u).clamp(1, AIR.len() - 1);
-                let (a, b) = (AIR[k - 1], AIR[k]);
+                let u = t / self.cartwheel.flight.max(0.3);
+                let folds = if self.cartwheel.any_roll { AIR_BENT } else { AIR };
+                let k = folds.partition_point(|r| r.0 <= u).clamp(1, folds.len() - 1);
+                let (a, b) = (folds[k - 1], folds[k]);
                 let share = ((u - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
                 let open = self.cartwheel.open;
                 let lean = (360.0 - self.cartwheel_turned()).to_radians() - self.turns_over() * self.time_to_the_feet();

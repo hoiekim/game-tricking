@@ -2,17 +2,20 @@
 //! `motion_guard/person/side-flip/`.
 //!
 //! The leading foot plants and the trunk tips over it, the way the run goes. While that leg pushes, the
-//! other one swings up behind and both arms are flung. In the air the body folds up, hugs its shins and
-//! stays that way until the floor comes into sight. Then the legs reach for it, together.
+//! other one swings up behind and both arms are flung. How high and how fast the flip goes comes from the leg, the
+//! throw and the speed of the run.
 //!
-//! These are only aims for the muscles. How high and how fast the flip goes is up to the push
-//! (`push_off.rs`), and nothing turns the body in the air but its own tuck.
+//! In the air only the player folds the body: it hugs its shins for as long as the tuck is held, and opens and
+//! reaches for the floor once it is let go of. Too early and it comes down on its side, too late and it goes over
+//! too far. (Out of a cartwheel, `cart_roll.rs`, it still folds and opens by itself.)
+//!
+//! These are only aims for the muscles, and nothing turns the body in the air but its own tuck.
 
 use rapier3d::prelude::{Real, Vector};
 
 use crate::falling::FallPhase;
 use crate::get_up::smootherstep;
-use crate::physics::ParkourWorld;
+use crate::physics::{BodyPart, ParkourWorld};
 use crate::push_off::PushPhase;
 use crate::subconscious::CoordinatedPoseTargets;
 
@@ -78,8 +81,31 @@ pub struct SideStyle {
     pub gives_for: f32,
     pub stands_lean: f32,
     pub stands_in: f32,
-    /// How hard the body throws itself round: this much rotation in the flight it is about to have (kg m^2).
+    /// Out of a cartwheel: how hard the body throws itself round, as rotation in the flight it is about to have (kg m^2).
     pub turn: f32,
+    /// Off a run. How fast the leg sends the body up by itself, and how much of the run's speed (m/s) goes up with it.
+    pub leg_lifts: f32,
+    pub run_lifts: f32,
+    /// How hard the other leg and the arms throw the body round (kg m^2/s), and what each m/s of the run adds.
+    pub throws: f32,
+    pub run_turns: f32,
+    /// How much farther from the middle of the body the push can pass (m) while the planted foot stops a fast run.
+    pub block: f32,
+    /// A run faster than this gives no more (m/s): the planted leg can't stop it.
+    pub stops: f32,
+    /// The share of the speed over the ground that the push leaves.
+    pub keeps: f32,
+    /// Off a run the arms stay this far from the body in the tuck, `[lead, trail]`.
+    pub hugs: [f32; 2],
+    /// How long the body takes to fold up once the tuck is pressed, and to open once it is let go of (s).
+    pub folds_in: f32,
+    pub opens_in: f32,
+    /// How long before the floor the legs stretch for it (s).
+    pub sees: f32,
+    /// How firmly the hips pull the thighs up in the tuck, and their damping.
+    pub pulls: [f32; 2],
+    /// On the feet after a flip off a run: `gives`, `gives_for`, `stands_lean` and `stands_in`.
+    pub settles: [f32; 4],
 }
 
 impl Default for SideStyle {
@@ -155,6 +181,19 @@ impl Default for SideStyle {
             stands_lean: 1.21,
             stands_in: 0.6,
             turn: 38.0,
+            leg_lifts: 3.6,
+            run_lifts: 0.42,
+            throws: 56.0,
+            run_turns: 1.4,
+            block: 0.06,
+            stops: 5.0,
+            keeps: 0.6,
+            hugs: [5.0, -15.0],
+            folds_in: 0.1,
+            opens_in: 0.1,
+            sees: 0.12,
+            pulls: [24000.0, 270.0],
+            settles: [0.3, 0.4, 0.6, 0.6],
         }
     }
 }
@@ -162,8 +201,14 @@ impl Default for SideStyle {
 /// The side flip under way, from its tuck until the body stands again.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SideFlip {
-    /// It has been a ball in this flight.
-    tucked: bool,
+    /// It has left the floor.
+    flown: bool,
+    /// It came off a run, not out of a cartwheel.
+    by_keys: bool,
+    /// How far the body has folded up `[0, 1]`: it follows the tuck key.
+    fold: f32,
+    /// The speed of the run that the foot was planted out of (m/s).
+    run: f32,
     /// Since the feet came back to the floor (s).
     standing: Option<f32>,
 }
@@ -248,7 +293,16 @@ impl ParkourWorld {
             PushPhase::Extend => s.fling.aim(pose, dir, 1.0),
             PushPhase::Idle if p.launched && !grounded => {
                 let age = p.launch_age();
-                if p.reaching() {
+                if p.side_flip_by_keys() {
+                    let open = s.fling.mix(&s.reach, smootherstep((age - s.fold_after) / 0.25));
+                    let fold = smootherstep(self.side_flip.fold);
+                    open.mix(&SidePose { arm_out: s.hugs, ..s.tuck }, fold).aim(pose, dir, 1.0);
+                    // The legs stretch for the floor when it is close and the head is coming up again.
+                    let pelvis = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
+                    let up = (pelvis.rotation * Vector::y()).y;
+                    let sees = smootherstep((up + 0.6) / 0.5) * smootherstep((s.sees - self.time_to_stand()) / 0.08 + 0.5);
+                    self.find_floor(pose, (1.0 - fold) * sees * s.finds_floor);
+                } else if p.reaching() {
                     let t = smootherstep(p.reaching_for() / s.reach_time);
                     s.tuck.mix(&s.reach, t).aim(pose, dir, 1.0);
                     self.find_floor(pose, t * s.finds_floor);
@@ -264,18 +318,27 @@ impl ParkourWorld {
     }
 
     /// Whether a side flip is in the air or back on its feet, step by step.
-    pub(crate) fn follow_side_flip(&mut self, dt: f32) {
+    pub(crate) fn follow_side_flip(&mut self, dt: f32, tuck: bool) {
         let down = self.fall.phase.is_down() || self.vault.is_active() || self.safety_roll.is_active();
         let fighting = self.fall.phase == FallPhase::Recovering;
         let in_the_air = if fighting { !self.recovery.landed } else { self.push.launched };
+        let s = self.side_style;
+        let speed = self.compute_com_state().1.xz().norm();
         let f = &mut self.side_flip;
-        if self.push.is_pushing() || down {
+        if self.push.is_pushing() {
+            *f = SideFlip { run: f.run.max(speed), ..Default::default() };
+        } else if down {
             *f = SideFlip::default();
         } else if in_the_air {
-            f.tucked |= self.push.folded_up();
-        } else if f.tucked {
+            f.flown |= self.push.side_flip_dir != 0.0;
+            f.by_keys |= self.push.side_flip_by_keys();
+            let step = if tuck { dt / s.folds_in } else { -dt / s.opens_in };
+            f.fold = (f.fold + step).clamp(0.0, 1.0);
+        } else if f.flown {
             let t = f.standing.map_or(0.0, |t| t + dt);
-            *f = if t < STANDS_AGAIN { SideFlip { tucked: true, standing: Some(t) } } else { SideFlip::default() };
+            *f = if t < STANDS_AGAIN { SideFlip { standing: Some(t), ..*f } } else { SideFlip::default() };
+        } else {
+            *f = SideFlip::default();
         }
     }
 
@@ -284,17 +347,46 @@ impl ParkourWorld {
         let t = self.side_flip.standing.filter(|_| self.push.phase == PushPhase::Idle)?;
         let s = &self.side_style;
         let ahead = Vector::new(-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos());
-        let lean = s.stands_lean * (1.0 - smootherstep(t / s.stands_in));
-        Some(((Vector::y() + ahead * lean).normalize(), s.gives * (1.0 - smootherstep(t / s.gives_for))))
+        let [gives, gives_for, lean, stands_in] =
+            if self.side_flip.by_keys { s.settles } else { [s.gives, s.gives_for, s.stands_lean, s.stands_in] };
+        let lean = lean * (1.0 - smootherstep(t / stands_in));
+        Some(((Vector::y() + ahead * lean).normalize(), gives * (1.0 - smootherstep(t / gives_for))))
     }
 
-    /// The rotation (kg m^2/s) that a side flip leaving the floor at `rise` m/s needs to come round: less for
-    /// a high one, which has more time.
-    pub(crate) fn side_flip_turn(&self, rise: f32) -> Vector<Real> {
+    /// How fast a side flip off a run leaves the floor (m/s).
+    pub(crate) fn side_flip_rise(&self) -> f32 {
+        let s = &self.side_style;
+        (s.leg_lifts.powi(2) + (s.run_lifts * self.side_flip.run.min(s.stops)).powi(2)).sqrt() * self.push_effort()
+    }
+
+    /// How long the body falls on until its middle is as high as in a deep landing (s).
+    fn time_to_stand(&self) -> f32 {
+        let (com, vel) = self.compute_com_state();
+        let g = -self.gravity.y;
+        let drop = (com.y - self.sample_surface_y(com.x, com.y, com.z, 8.0) - 0.90).max(0.0);
+        (vel.y + (vel.y * vel.y + 2.0 * g * drop).sqrt()) / g
+    }
+
+    /// How firmly the hips pull the thighs up in the tuck off a run, and their damping.
+    pub(crate) fn side_flip_legs(&self, tuck: bool) -> Option<[f32; 2]> {
+        (tuck && self.push.side_flip_by_keys()).then_some(self.side_style.pulls)
+    }
+
+    /// The same out of the run it has now.
+    pub(crate) fn side_flip_block(&self) -> f32 {
+        let s = &self.side_style;
+        s.block * self.side_flip.run.min(s.stops) / s.stops
+    }
+
+    /// The rotation (kg m^2/s) that it leaves the floor with.
+    pub(crate) fn side_flip_throw(&self) -> Vector<Real> {
         let ahead = Vector::new(-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos());
-        ahead * (self.push.side_flip_dir * self.side_flip_turn_size(rise))
+        let s = &self.side_style;
+        ahead * (self.push.side_flip_dir * (s.throws + s.run_turns * self.side_flip.run.min(s.stops)))
     }
 
+    /// The rotation (kg m^2/s) that a side flip out of a cartwheel needs to come round when it leaves the floor at `rise`
+    /// m/s: less for a high one, which has more time.
     pub(crate) fn side_flip_turn_size(&self, rise: f32) -> f32 {
         self.side_style.turn * -self.gravity.y / (2.0 * rise.max(1.0))
     }

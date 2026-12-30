@@ -126,7 +126,7 @@ pub struct PushOff {
     pub(crate) opening: bool,
     /// How long it has been opening (s).
     reaching_for: f32,
-    /// The tuck of this side flip was pressed: the body stays folded until the floor comes into sight.
+    /// This side flip came out of a cartwheel: the body folds by itself and stays so until the floor comes into sight.
     folded: bool,
     /// Running side-flip roll direction (+1 = over right shoulder, -1 = over left, 0 = none).
     pub(crate) side_flip_dir: f32,
@@ -163,6 +163,11 @@ impl FootSupport {
 impl PushOff {
     pub fn is_pushing(&self) -> bool {
         matches!(self.phase, PushPhase::Gather | PushPhase::Extend)
+    }
+
+    /// In the air in a side flip off a run. What happens there is up to the keys and to the turn it left the floor with.
+    pub(crate) fn side_flip_by_keys(&self) -> bool {
+        self.launched && self.side_flip_dir != 0.0 && !self.folded
     }
 
     /// In the air in a side flip that another move has thrown, over the right shoulder (+1) or the left (-1).
@@ -352,7 +357,7 @@ impl PushOff {
         if self.opening {
             input.arm_tuck = false;
         } else if self.launched && self.folded {
-            // Once folded up, a side flip stays so until it sees the floor.
+            // Out of a cartwheel a side flip stays folded until it sees the floor.
             input.arm_tuck = true;
             input.torso_roll = self.side_flip_dir;
         }
@@ -387,7 +392,7 @@ impl PushOff {
                 input.kick_right |= t.kick_right;
                 input.arm_raise = input.arm_raise.max(t.arms);
                 // Off the floor, a plain flip folds at once. Other tricks finish their throw first.
-                input.arm_tuck &= self.phase != PushPhase::Extend && self.sets_a_flip().is_some();
+                input.arm_tuck &= self.phase != PushPhase::Extend && (self.sets_a_flip().is_some() || self.side_flip_by_keys());
             }
             _ => {}
         }
@@ -443,7 +448,6 @@ impl ParkourWorld {
         self.push.throw_left = (self.push.throw_left - dt).max(0.0);
         self.push.track_holds(dt, input);
         self.push.folded &= self.push.launched;
-        self.push.folded |= self.push.launched && self.push.side_flip_dir != 0.0 && input.arm_tuck;
         self.push.reaching_for = if self.push.opening { self.push.reaching_for + dt } else { 0.0 };
         let support = self.foot_support();
 
@@ -657,12 +661,10 @@ impl ParkourWorld {
         self.push.target_vel = if self.push.side_flip_dir != 0.0 {
             // Sideflip punch/block: plant legs against forward momentum to redirect part of the
             // horizontal run-up speed into vertical height, lifting cleanly over the leading shoulder.
-            let h_speed = com_vel.x.hypot(com_vel.z);
-            let block_pop = (h_speed * 0.24).min(1.15);
-            let horiz_keep = 0.78;
+            let horiz_keep = self.side_style.keeps;
             [
                 com_vel.x * horiz_keep + dir.x * speed * 0.45,
-                (dir.y * speed + block_pop + com_vel.y.max(0.0) * 0.4).min(self.side_style.rise),
+                self.side_flip_rise(),
                 com_vel.z * horiz_keep + dir.z * speed * 0.45,
             ]
         } else {
@@ -763,9 +765,9 @@ impl ParkourWorld {
             let turn = (spin - l_before) * (dt / left.max(dt)).min(1.0);
             turn.cap_magnitude(butterfly::LEVER * impulse)
         } else if self.push.side_flip_dir != 0.0 {
-            // The body throws itself round only as hard as the time in the air asks for, with the other leg.
-            let turn = (self.side_flip_turn(target.y) - l_before) * (dt / left.max(dt)).min(1.0);
-            turn.cap_magnitude(KICK_LEVER * impulse) + Vector::y() * (lever.y * impulse)
+            // The run that the planted foot stops goes on as a turn over it, and the other leg swings on top of that.
+            let turn = (self.side_flip_throw() - l_before) * (dt / left.max(dt)).min(1.0);
+            turn.cap_magnitude((KICK_LEVER + self.side_flip_block()) * impulse) + Vector::y() * (lever.y * impulse)
         } else if lever.norm() > 0.01 {
             lever * impulse
         } else {
@@ -860,7 +862,9 @@ impl ParkourWorld {
         }
         if let Some(l) = self.push.flight_l {
             let l = Vector::from(l);
-            self.push.opening |= self.cart_full_opens().unwrap_or_else(|| self.should_open(l));
+            // (A side flip opens when the tuck is let go of, not by itself.)
+            self.push.opening |=
+                !self.push.side_flip_by_keys() && self.cart_full_opens().unwrap_or_else(|| self.should_open(l));
             let pelvis = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
             let nearly_up = (pelvis.rotation * Vector::y()).y > 0.3;
             let head_turn = if self.push.opening && nearly_up { 0.0 } else { head_turn };

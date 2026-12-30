@@ -1431,7 +1431,7 @@ impl ParkourWorld {
             let input = self.update_fall(actual_dt, input, &pre);
             let mut input = self.finish_rotation(input);
             self.follow_flip(actual_dt, &input);
-            self.follow_side_flip(actual_dt);
+            self.follow_side_flip(actual_dt, input.arm_tuck);
             let pressed = input;
             // Once a vault has begun, the limbs are busy with it. Keys still held change nothing.
             if self.vault.is_active() {
@@ -2340,7 +2340,7 @@ impl ParkourWorld {
             && !telem.feet_grounded
             && !telem.hands_grounded
             && input.head_turn.abs() <= 0.1
-            && (input.torso_pitch.abs() > 0.1 || input.torso_roll.abs() > 0.2);
+            && (input.torso_pitch.abs() > 0.1 || input.torso_roll.abs() > 0.2 || self.push.side_flip_by_keys());
         let opening_flip_motor = !telem.feet_grounded
             && !telem.hands_grounded
             && !input.arm_tuck
@@ -2572,7 +2572,7 @@ impl ParkourWorld {
         let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) =
             if self.safety_roll.is_active() {
                 (7400.0, 142.0, 5200.0, 7400.0, 140.0)
-            } else if let Some([k, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()).or_else(|| self.butterfly_legs()) {
+            } else if let Some([k, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()).or_else(|| self.butterfly_legs()).or_else(|| self.side_flip_legs(input.arm_tuck)) {
                 (k, d, k, 5200.0, 120.0)
             } else if input.arm_tuck && !telem.feet_grounded && !telem.hands_grounded {
                 (5200.0, 122.0, 4800.0, 4400.0, 110.0)

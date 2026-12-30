@@ -528,7 +528,8 @@ impl ParkourWorld {
             self.fall.held_tuck = Some(input);
             return input;
         }
-        let Some(tucked) = self.fall.held_tuck else { return input };
+        // (A side flip is the player's to finish.)
+        let Some(tucked) = self.fall.held_tuck.filter(|_| !self.push.side_flip_by_keys()) else { return input };
         let (com, vel) = self.compute_com_state();
         let g = -self.gravity.y;
         let floor = self.sample_surface_y(com.x, com.y, com.z, 12.0);
@@ -1321,6 +1322,10 @@ impl ParkourWorld {
     /// can stop it. True when that is due and there is something to save.
     pub(crate) fn should_prepare_landing(&self) -> bool {
         let time = self.time_to_touchdown();
+        // (As long as the tuck of a side flip is held, no leg reaches for the floor.)
+        if self.push.side_flip_by_keys() && self.prev_tucked {
+            return false;
+        }
         if time > 0.45 || self.lands_running() || (self.cartwheel.full_flight && time > 0.10) {
             return false;
         }
