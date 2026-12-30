@@ -2,19 +2,19 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-29
-commit,b420db8
-note,Dec 28 recording fixes, on the videos recording-bugs-compared.mp4 and changed-guard-scenes.mp4
-wobble,0.0000,0.0000,0.0001,0.0001,0.0001,0.0001,0.0001,0.0002,0.0002,0.0009,0.0028,0.0043,0.0064,0.0093,0.0126,0.0200,0.0220,0.0250,0.0361,0.0492,0.0674,0.0944,0.1245,0.1446,0.1478,0.1447
-path_wobble,0.0990
+date,2026-12-30
+commit,c5d9f6b
+note,Hoie on Dec 29, 2026: Put the falls on main. On the video falls-before-and-now.mp4
+wobble,0.0000,0.0000,0.0001,0.0001,0.0001,0.0001,0.0001,0.0002,0.0002,0.0013,0.0040,0.0052,0.0061,0.0072,0.0065,0.0056,0.0055,0.0054,0.0050,0.0047,0.0048,0.0049,0.0048,0.0047,0.0048,0.0049
+path_wobble,0.0081
 fell,1.0000,0.0000
 braced_going_up,0.0000,0.0000
-brace_time,0.6500,0.0000
-impact,8.0548,0.0142
-hand_height,13.8810,0.0047
-face_to_ground,22.0995,0.0282
-rest_speed,0.1904,0.1692
-lying_height,13.2281,3.3917
-limb_gap,0.3798,0.3313
-into_floor,2.4674,0.0795
-worst_jolt,20.0979,0.0169
+brace_time,0.6667,0.0000
+impact,6.3460,0.0461
+hand_height,14.2485,0.0044
+face_to_ground,20.2229,0.1166
+rest_speed,0.0158,0.0026
+lying_height,13.1775,0.1115
+limb_gap,8.0722,0.0021
+into_floor,3.1160,0.1806
+worst_jolt,13.9026,0.3881
