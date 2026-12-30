@@ -21,6 +21,7 @@ pub mod mocap_reference;
 pub mod motion_edits;
 pub mod move_edits;
 pub mod obstacle_cases;
+pub mod painterly_post;
 pub mod physics;
 pub mod posture;
 pub mod push_off;

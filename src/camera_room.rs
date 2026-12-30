@@ -35,7 +35,7 @@ const DRAW_IN_MAX: f32 = 9.0;
 const EASE_OUT: f32 = 2.5;
 const CLEAR_WAIT: f32 = 0.5;
 /// How long a column may stay in the way (s).
-const POST_PATIENCE: f32 = 0.6;
+const POST_PATIENCE: f32 = 0.22;
 /// Nearest the camera follows level behind the character (m). With less room than that it moves
 /// over to looking down past them from `CLOSE_UP` above the head, all the way over once there is
 /// only `CLOSEST_LEVEL` left. It then looks as far ahead as keeps the head `HEAD_LOW` and the feet
@@ -111,14 +111,16 @@ fn moved_clear(world: &ParkourWorld, mut p: Vec3, radius: f32) -> Vec3 {
     p
 }
 
-/// `to` slid to the inside of the hall. The camera stays inside the line of the columns, except
-/// that with the character in among them it can still get behind.
+/// `to` slid to the inside of the outer warehouse complex walls (78 m x 82 m).
 fn inside_hall(from: Vec3, to: Vec3) -> Vec3 {
-    let side = (from.x.abs() + 0.3).clamp(9.1, 9.9);
+    let side = (from.x.abs() + 0.3).clamp(37.4, 38.2);
     Vec3::new(
         to.x.clamp(-side, side),
-        to.y.clamp(0.68, 9.2),
-        to.z.clamp((from.z - 0.3).clamp(-20.3, -19.4), (from.z + 0.3).clamp(5.9, 6.3)),
+        to.y.clamp(0.68, 15.0),
+        to.z.clamp(
+            (from.z - 0.3).clamp(-55.2, -54.4),
+            (from.z + 0.3).clamp(24.4, 25.2),
+        ),
     )
 }
 

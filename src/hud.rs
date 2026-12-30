@@ -180,14 +180,14 @@ pub fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 
     let cog_handle = images.add(make_cog_icon_image());
 
-    let glass_dark = Color::srgba(0.06, 0.08, 0.11, 0.46);
-    let glass_deep = Color::srgba(0.05, 0.07, 0.10, 0.72);
-    let ochre = Color::srgb(0.96, 0.72, 0.22);
-    let coral = Color::srgb(0.94, 0.34, 0.22);
-    let cream = Color::srgb(0.96, 0.94, 0.89);
-    let muted = Color::srgb(0.74, 0.77, 0.80);
-    let cyan = Color::srgba(0.32, 0.90, 0.98, 0.88);
-    let btn_idle_bg = Color::srgba(0.09, 0.12, 0.16, 0.85);
+    let glass_dark = Color::srgba(0.11, 0.11, 0.16, 0.56);
+    let glass_deep = Color::srgba(0.10, 0.10, 0.15, 0.78);
+    let ochre = Color::srgb(0.95, 0.76, 0.34);
+    let coral = Color::srgb(0.86, 0.42, 0.28);
+    let cream = Color::srgb(0.98, 0.94, 0.86);
+    let muted = Color::srgb(0.82, 0.79, 0.73);
+    let cyan = Color::srgba(0.45, 0.78, 0.94, 0.92);
+    let btn_idle_bg = Color::srgba(0.14, 0.14, 0.21, 0.86);
 
     // 1. Dynamic warm golden-amber slow-motion focus frame (invisible during normal motion)
     commands.spawn((
@@ -1255,15 +1255,9 @@ pub fn update_hud(
         }
     }
 
-    // 6. Sleek subtle slow-motion focus rim (never obscures the action!)
+    // 6. Subtle warm atmospheric slow-motion edge accent (keeps painterly composition clean)
     if let Ok((mut node, mut border)) = q.bars.p2().get_single_mut() {
-        if detector.is_mid_trick() {
-            let intensity = ((1.0 - detector.time_scale) / 0.85).clamp(0.15, 1.0);
-            node.border = UiRect::all(Val::Px(2.0 + intensity * 2.5));
-            border.0 = Color::srgba(0.96, 0.76, 0.28, 0.22 + intensity * 0.30);
-        } else {
-            node.border = UiRect::all(Val::Px(0.0));
-            border.0 = Color::srgba(0.96, 0.76, 0.28, 0.0);
-        }
+        node.border = UiRect::all(Val::Px(0.0));
+        border.0 = Color::srgba(0.96, 0.76, 0.28, 0.0);
     }
 }

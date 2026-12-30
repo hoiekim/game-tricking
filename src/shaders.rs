@@ -15,9 +15,12 @@ pub type PainterlyMaterial = ExtendedMaterial<StandardMaterial, PainterlyToonExt
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 #[allow(dead_code)]
 pub struct PainterlyToonUniform {
+    /// rgb: sunlit grazing rim color, a: rim intensity
     pub rim_color: Vec4,
+    /// rgb: lifted atmospheric shadow tint (warm-taupe / periwinkle), a: upward ground bounce strength
     pub shadow_tint: Vec4,
-    /// x: bands, y: rim_power, z: brush_strength, w: ink_strength
+    /// x: bands (< 0.5 = character gouache, >= 0.5 = environment gouache),
+    /// y: rim_power, z: brush_strength, w: warm terminator scatter strength
     pub params: Vec4,
 }
 
@@ -31,9 +34,9 @@ impl Default for PainterlyToonExtension {
     fn default() -> Self {
         Self {
             uniform: PainterlyToonUniform {
-                rim_color: Vec4::new(1.0, 0.88, 0.64, 0.35),
-                shadow_tint: Vec4::new(0.11, 0.19, 0.27, 1.0),
-                params: Vec4::new(3.5, 3.0, 0.18, 0.45),
+                rim_color: Vec4::new(1.0, 0.92, 0.72, 0.28),
+                shadow_tint: Vec4::new(0.42, 0.45, 0.58, 0.22),
+                params: Vec4::new(4.0, 2.8, 0.24, 0.22),
             },
         }
     }
@@ -45,38 +48,65 @@ impl MaterialExtension for PainterlyToonExtension {
     }
 }
 
-/// Build an illustrated sunlit painterly cel-shaded material.
-pub fn painterly_mat(
+/// Build a sun-drenched matte gouache painterly material with custom lifted shadow tint.
+pub fn painterly_mat_tinted(
     base_color: Color,
     perceptual_roughness: f32,
     metallic: f32,
     emissive: LinearRgba,
     rim_color: Vec4,
-    ink_strength: f32,
+    shadow_tint: Vec4,
+    brush_strength: f32,
+    terminator_glow: f32,
     texture: Option<Handle<Image>>,
 ) -> PainterlyMaterial {
     ExtendedMaterial {
         base: StandardMaterial {
             base_color,
             base_color_texture: texture,
-            perceptual_roughness,
-            metallic,
+            perceptual_roughness: perceptual_roughness.max(0.76),
+            metallic: metallic * 0.35,
             emissive,
             ..default()
         },
         extension: PainterlyToonExtension {
             uniform: PainterlyToonUniform {
                 rim_color,
-                shadow_tint: Vec4::new(0.10, 0.17, 0.25, 1.0),
-                params: Vec4::new(3.5, 3.0, 0.16, ink_strength),
+                shadow_tint,
+                params: Vec4::new(4.0, 2.8, brush_strength, terminator_glow),
             },
         },
     }
 }
 
-/// Build an AAA stylized satin PBR character material that preserves all glTF PBR maps
-/// (BaseColor, Tangent-Space Normal Map, Metallic/Roughness, Occlusion) while adding a clean
-/// sunlit rim light and gentle cool-sky shadow bounce — zero cheek banding or blotchy grain!
+/// Build a sun-drenched matte gouache painterly material (zero black ink outlines).
+pub fn painterly_mat(
+    base_color: Color,
+    perceptual_roughness: f32,
+    metallic: f32,
+    emissive: LinearRgba,
+    rim_color: Vec4,
+    _ink_strength_unused: f32,
+    texture: Option<Handle<Image>>,
+) -> PainterlyMaterial {
+    painterly_mat_tinted(
+        base_color,
+        perceptual_roughness,
+        metallic,
+        emissive,
+        rim_color,
+        // Luminous lifted warm-taupe / cool periwinkle shadow + warm sandstone floor bounce
+        Vec4::new(0.44, 0.46, 0.58, 0.24),
+        0.26,
+        0.22,
+        texture,
+    )
+}
+
+/// Build a matte gouache painterly character material preserving all glTF PBR sculpt maps
+/// (BaseColor, Tangent-Space Normal Map, Metallic/Roughness, Occlusion) while integrating
+/// seamlessly with the sun-drenched gouache courtyard: soft planar value facets, warm peach-coral
+/// shadow terminator scatter, lifted cool-indigo/periwinkle shadows, and golden sunlit rim.
 pub fn character_stylized_pbr_mat(mut std_mat: StandardMaterial) -> PainterlyMaterial {
     std_mat.base_color = Color::WHITE;
     std_mat.cull_mode = None;
@@ -84,10 +114,11 @@ pub fn character_stylized_pbr_mat(mut std_mat: StandardMaterial) -> PainterlyMat
         base: std_mat,
         extension: PainterlyToonExtension {
             uniform: PainterlyToonUniform {
-                rim_color: Vec4::new(1.0, 0.94, 0.80, 0.30),
-                shadow_tint: Vec4::new(0.24, 0.32, 0.42, 1.0),
-                // x = 0.0 activates AAA Stylized Satin PBR Character Mode in painterly_toon.wgsl
-                params: Vec4::new(0.0, 3.2, 0.0, 0.0),
+                rim_color: Vec4::new(1.0, 0.94, 0.78, 0.36),
+                // Lifted cool-periwinkle shadow tint + rich golden courtyard floor bounce
+                shadow_tint: Vec4::new(0.44, 0.46, 0.68, 0.38),
+                // x = 0.0 activates Painterly Gouache Character Mode; z = brush dab; w = rosy terminator scatter
+                params: Vec4::new(0.0, 2.5, 0.30, 0.34),
             },
         },
     }
@@ -135,61 +166,76 @@ fn make_repeating_image(width: u32, height: u32, data: Vec<u8>) -> Image {
     img
 }
 
-/// Weathered sunlit concrete warehouse floor with subtle painted tricking-court accents,
-/// oil/scuff wear, hairline cracks, and organic moss seams (Board 2 Image 4).
+/// Broad directional gouache brush wash helper (multi-scale chunky organic flat-brush dabs).
+fn gouache_wash(x: f32, y: f32, scale_x: f32, scale_y: f32, seed: u32) -> f32 {
+    let a = smooth_noise(x * scale_x, y * scale_y, seed);
+    let b = smooth_noise(
+        x * scale_x * 2.1 + 17.0,
+        y * scale_y * 2.1 + 9.0,
+        seed.wrapping_add(47),
+    );
+    a * 0.65 + b * 0.35
+}
+
+/// Broad-brush gouache sunlit industrial concrete warehouse floor slabs (4x4 poured concrete
+/// bays with hand-wobbled expansion joints, warm sunlit plaster-sand & cool slate-dust washes,
+/// subtle traffic scuffs, and chalky trowel texture).
 pub fn create_warehouse_floor_texture() -> Image {
     let size = 512usize;
     let mut data = vec![0u8; size * size * 4];
+    let slab = size as f32 / 2.0; // 2x2 large concrete slabs per tile (world-UV scaled per meter)
 
     for y in 0..size {
         for x in 0..size {
             let fx = x as f32;
             let fy = y as f32;
 
-            let n1 = smooth_noise(fx * 0.018, fy * 0.018, 11);
-            let n2 = smooth_noise(fx * 0.075, fy * 0.075, 29);
-            let n3 = smooth_noise(fx * 0.24, fy * 0.24, 73);
-            let grime = smooth_noise(fx * 0.012 + 4.0, fy * 0.012 + 9.0, 137);
-            let base = 0.42 + (n1 * 0.50 + n2 * 0.32 + n3 * 0.18 - 0.5) * 0.24 - (grime - 0.5).max(0.0) * 0.14;
+            let warp_x = (smooth_noise(fx * 0.032, fy * 0.032, 31) - 0.5) * 3.8;
+            let warp_y = (smooth_noise(fx * 0.032 + 9.0, fy * 0.032 + 4.0, 53) - 0.5) * 3.8;
+            let wx = (fx + warp_x).rem_euclid(size as f32);
+            let wy = (fy + warp_y).rem_euclid(size as f32);
 
-            let mut r = base * 0.96;
-            let mut g = base * 0.97;
-            let mut b = base * 1.02;
+            let sx = wx.rem_euclid(slab);
+            let sy = wy.rem_euclid(slab);
+            let tile_x = (wx / slab).floor() as i32;
+            let tile_y = (wy / slab).floor() as i32;
 
-            // Concrete expansion joints (larger 128px architectural slabs, softer worn edges)
-            let tile = 128;
-            let bx = x % tile;
-            let by = y % tile;
-            if bx < 2 || by < 2 {
-                r *= 0.52;
-                g *= 0.54;
-                b *= 0.58;
-            } else if ((x % 256) >= 4 && (x % 256) <= 8) || ((y % 256) >= 4 && (y % 256) <= 8) {
-                // Faded painted ochre-terracotta industrial bay lane stripe (chipped by wear)
-                if n2 > 0.34 {
-                    let paint = ((n2 - 0.30) * 2.2).clamp(0.0, 0.72);
-                    r = r * (1.0 - paint) + 0.74 * paint;
-                    g = g * (1.0 - paint) + 0.34 * paint;
-                    b = b * (1.0 - paint) + 0.18 * paint;
-                }
+            let slab_var = (hash2(tile_x, tile_y, 109) - 0.5) * 0.065;
+            let stroke_h = gouache_wash(fx, fy, 0.018, 0.065, 11);
+            let stroke_v = gouache_wash(fx, fy, 0.060, 0.020, 79);
+            let dust_patch = smooth_noise(fx * 0.014, fy * 0.014, 317);
+            let micro = (smooth_noise(fx * 0.16, fy * 0.16, 227) - 0.5) * 0.032;
+
+            // Sunlit warm-stone industrial concrete (pale dove-sandstone & cool slate trowel washes)
+            let val = slab_var + (stroke_h - 0.5) * 0.11 + (stroke_v - 0.5) * 0.07 + micro;
+            let mut r = 0.69 + val * 1.02 + (dust_patch - 0.5) * 0.09;
+            let mut g = 0.67 + val * 0.99 + (dust_patch - 0.5) * 0.08;
+            let mut b = 0.64 + val * 0.96 + (0.5 - dust_patch) * 0.05;
+
+            // Subtle worn chalky floor-polish / sunlit dust sheen streaks
+            let scuff = smooth_noise(fx * 0.045 + fy * 0.015, fy * 0.022, 419);
+            if scuff > 0.64 {
+                let s = ((scuff - 0.64) * 1.8).clamp(0.0, 0.25);
+                r += s * 0.14;
+                g += s * 0.12;
+                b += s * 0.08;
             }
 
-            // Hairline diagonal concrete weathering cracks
-            let crack_val = (smooth_noise(fx * 0.055, fy * 0.055, 619) - 0.5).abs();
-            if crack_val < 0.012 && n1 > 0.42 {
-                r *= 0.62;
-                g *= 0.63;
-                b *= 0.66;
+            // Crisp hand-painted concrete expansion joints with bevel catchlight
+            let dist_x = sx.min(slab - sx);
+            let dist_y = sy.min(slab - sy);
+            let edge_d = dist_x.min(dist_y);
+            if sx > 3.5 && sx < 8.5 || sy > 3.5 && sy < 8.5 {
+                r += 0.028;
+                g += 0.026;
+                b += 0.020;
             }
-
-            // Organic moss/dust pockets tucked along expansion joints
-            let moss_n = smooth_noise(fx * 0.05, fy * 0.05, 401);
-            let near_crack = bx < 9 || by < 9 || bx > tile - 8 || by > tile - 8;
-            if near_crack && moss_n > 0.62 {
-                let m = ((moss_n - 0.60) * 2.4).clamp(0.0, 0.68);
-                r = r * (1.0 - m) + 0.22 * m;
-                g = g * (1.0 - m) + 0.38 * m;
-                b = b * (1.0 - m) + 0.15 * m;
+            if edge_d < 3.5 {
+                let t = (edge_d / 3.5).clamp(0.0, 1.0);
+                let seam = 0.62 + t * 0.38;
+                r *= seam * 0.96;
+                g *= seam * 0.97;
+                b *= seam * 1.02;
             }
 
             let idx = (y * size + x) * 4;
@@ -203,8 +249,9 @@ pub fn create_warehouse_floor_texture() -> Image {
     make_repeating_image(size as u32, size as u32, data)
 }
 
-/// Weathered concrete & exposed red-brick architectural wall (for upper piers & columns, no stretched graffiti).
-pub fn create_weathered_brick_wall_texture(seed: u32) -> Image {
+/// Broad-brush gouache poured / board-formed architectural concrete for warehouse piers,
+/// loading docks, machinery plinths, and mezzanine structure.
+pub fn create_industrial_concrete_texture(seed: u32) -> Image {
     let size = 512usize;
     let mut data = vec![0u8; size * size * 4];
 
@@ -212,29 +259,48 @@ pub fn create_weathered_brick_wall_texture(seed: u32) -> Image {
         for x in 0..size {
             let fx = x as f32;
             let fy = y as f32;
-            let n1 = smooth_noise(fx * 0.03, fy * 0.03, seed);
-            let n2 = smooth_noise(fx * 0.12, fy * 0.12, seed + 17);
-            let streak = smooth_noise(fx * 0.16, fy * 0.02, seed + 53);
+            let lift_row = (y / 128) as i32;
+            let ly = fy.rem_euclid(128.0);
+            let lift_var = (hash2(lift_row, 7, seed + 17) - 0.5) * 0.07;
 
-            // Weathered industrial gray-taupe plaster with water streaks
-            let mut r = 0.48 + (n1 - 0.5) * 0.18 - streak * 0.14;
-            let mut g = 0.47 + (n1 - 0.5) * 0.16 - streak * 0.13;
-            let mut b = 0.45 + (n1 - 0.5) * 0.14 - streak * 0.11;
+            let wash_h = gouache_wash(fx, fy, 0.015, 0.055, seed + 31);
+            let wash_v = gouache_wash(fx, fy, 0.045, 0.015, seed + 67);
+            let stain = smooth_noise(fx * 0.025, fy * 0.012, seed + 113);
 
-            // Exposed red-brown industrial brick patches
-            if n1 < 0.42 {
-                let row = y / 16;
-                let bx = (x + (row % 2) * 16) % 32;
-                let by = y % 16;
-                if bx < 2 || by < 2 {
-                    r = 0.28;
-                    g = 0.26;
-                    b = 0.25;
-                } else {
-                    r = 0.50 + (n2 - 0.5) * 0.14;
-                    g = 0.24 + (n2 - 0.5) * 0.08;
-                    b = 0.18 + (n2 - 0.5) * 0.06;
-                }
+            let mut r = 0.67 + lift_var + (wash_h - 0.5) * 0.12 + (wash_v - 0.5) * 0.07;
+            let mut g = 0.65 + lift_var + (wash_h - 0.5) * 0.11 + (wash_v - 0.5) * 0.06;
+            let mut b = 0.62 + lift_var + (wash_h - 0.5) * 0.09 + (0.5 - stain) * 0.07;
+
+            // Subtle warm ochre water-streak patina
+            if stain > 0.62 {
+                let s = ((stain - 0.62) * 1.9).clamp(0.0, 0.28);
+                r = r * (1.0 - s) + 0.58 * s;
+                g = g * (1.0 - s) + 0.50 * s;
+                b = b * (1.0 - s) + 0.42 * s;
+            }
+
+            // Formwork horizontal lift seam & subtle bevel catchlight
+            if ly < 3.5 {
+                let f = 0.78 + (ly / 3.5) * 0.22;
+                r *= f;
+                g *= f;
+                b *= f * 1.03;
+            } else if ly < 9.0 {
+                let hi = (1.0 - (ly - 3.5) / 5.5) * 0.04;
+                r += hi;
+                g += hi * 0.96;
+                b += hi * 0.88;
+            }
+
+            // Formwork tie-rod indents (spaced cleanly on each concrete lift)
+            let tx = (fx.rem_euclid(128.0) - 64.0).abs();
+            let ty = (ly - 64.0).abs();
+            if tx * tx + ty * ty < 34.0 {
+                let d = ((tx * tx + ty * ty).sqrt() / 5.8).clamp(0.0, 1.0);
+                let s = 0.68 + d * 0.32;
+                r *= s;
+                g *= s;
+                b *= s * 1.04;
             }
 
             let idx = (y * size + x) * 4;
@@ -248,7 +314,89 @@ pub fn create_weathered_brick_wall_texture(seed: u32) -> Image {
     make_repeating_image(size as u32, size as u32, data)
 }
 
-fn draw_thick_segment(
+/// Broad-brush gouache weathered industrial brick masonry: sun-warmed terracotta, burnt sienna,
+/// dusty ochre, and faded lime-plaster patches with hand-wobbled mortar courses.
+pub fn create_weathered_brick_wall_texture(seed: u32) -> Image {
+    let size = 512usize;
+    let mut data = vec![0u8; size * size * 4];
+    let brick_w = 64.0_f32;
+    let brick_h = 32.0_f32;
+
+    for y in 0..size {
+        for x in 0..size {
+            let fx = x as f32;
+            let fy = y as f32;
+
+            // Gentle hand-painted wobble so brick courses feel brushed, not rigid CAD grids
+            let wx = (fx + (smooth_noise(fx * 0.035, fy * 0.035, seed + 5) - 0.5) * 4.2)
+                .rem_euclid(size as f32);
+            let wy = (fy + (smooth_noise(fx * 0.035 + 7.0, fy * 0.035, seed + 11) - 0.5) * 3.4)
+                .rem_euclid(size as f32);
+
+            let row = (wy / brick_h).floor() as i32;
+            let off_x = ((row.rem_euclid(2)) as f32) * (brick_w * 0.5);
+            let bx = (wx + off_x).rem_euclid(brick_w);
+            let by = wy.rem_euclid(brick_h);
+            let col = ((wx + off_x) / brick_w).floor() as i32;
+
+            let bv = hash2(col, row, seed + 19);
+            let bt = hash2(col + 13, row + 7, seed + 43);
+            let wash_h = gouache_wash(fx, fy, 0.016, 0.048, seed + 101);
+            let plaster = smooth_noise(fx * 0.012, fy * 0.016, seed + 211);
+
+            // Warm kiln-fired gouache brick palette: terracotta, burnt ochre, dusty coral, umber-brick
+            let (base_r, base_g, base_b) = if bt < 0.25 {
+                (0.68, 0.36, 0.27) // Deep sun-baked terracotta
+            } else if bt < 0.55 {
+                (0.76, 0.44, 0.32) // Classic warm industrial red-ochre brick
+            } else if bt < 0.80 {
+                (0.78, 0.52, 0.38) // Sun-bleached dusty sienna
+            } else {
+                (0.62, 0.42, 0.36) // Cool weathered kiln-clinker brick
+            };
+
+            let delta = (bv - 0.5) * 0.11 + (wash_h - 0.5) * 0.13;
+            let mut r = base_r + delta;
+            let mut g = base_g + delta * 0.85;
+            let mut b = base_b + delta * 0.72;
+
+            // Subtle aged lime-wash / pale chalky plaster patina across sections of the brick wall
+            if plaster > 0.64 {
+                let p = ((plaster - 0.64) * 2.1).clamp(0.0, 0.46);
+                r = r * (1.0 - p) + 0.82 * p;
+                g = g * (1.0 - p) + 0.77 * p;
+                b = b * (1.0 - p) + 0.70 * p;
+            }
+
+            // Warm sunlit top-edge catchlight on each brick
+            if by > 3.0 && by < 7.0 {
+                r += 0.045;
+                g += 0.036;
+                b += 0.022;
+            }
+
+            // Warm sandy-gray lime mortar joints
+            let edge = bx.min(brick_w - bx).min(by.min(brick_h - by));
+            if edge < 3.2 {
+                let t = (edge / 3.2).clamp(0.0, 1.0);
+                let m = 1.0 - t;
+                r = r * t + 0.66 * m;
+                g = g * t + 0.62 * m;
+                b = b * t + 0.57 * m;
+            }
+
+            let idx = (y * size + x) * 4;
+            data[idx] = (r.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 1] = (g.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 2] = (b.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 3] = 255;
+        }
+    }
+
+    make_repeating_image(size as u32, size as u32, data)
+}
+
+fn paint_gouache_stroke(
     data: &mut [u8],
     size: usize,
     x0: f32,
@@ -257,7 +405,8 @@ fn draw_thick_segment(
     y1: f32,
     radius: f32,
     rgb: [f32; 3],
-    outline: bool,
+    opacity: f32,
+    seed: u32,
 ) {
     let pad = radius + 6.0;
     let min_x = (x0.min(x1) - pad).max(0.0) as usize;
@@ -277,49 +426,52 @@ fn draw_thick_segment(
             let cx = x0 + dx * t;
             let cy = y0 + dy * t;
             let dist = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt();
-            let idx = (y * size + x) * 4;
-            if dist <= radius {
-                let hi = if dist < radius * 0.35 && py < 0.0 { 1.12 } else { 1.0 };
-                data[idx] = ((rgb[0] * hi).clamp(0.0, 1.0) * 255.0) as u8;
-                data[idx + 1] = ((rgb[1] * hi).clamp(0.0, 1.0) * 255.0) as u8;
-                data[idx + 2] = ((rgb[2] * hi).clamp(0.0, 1.0) * 255.0) as u8;
-            } else if outline && dist <= radius + 4.0 {
-                data[idx] = 18;
-                data[idx + 1] = 18;
-                data[idx + 2] = 22;
+            let brush_edge = (smooth_noise(x as f32 * 0.08, y as f32 * 0.08, seed) - 0.5) * 3.5;
+            if dist <= radius + brush_edge {
+                let edge_soft = ((radius + brush_edge - dist) / 3.5).clamp(0.0, 1.0);
+                let bristle = 0.88 + 0.24 * smooth_noise(x as f32 * 0.12, y as f32 * 0.04, seed + 7);
+                let a = (opacity * edge_soft * bristle).clamp(0.0, 0.92);
+                let idx = (y * size + x) * 4;
+                let hi = if dist < radius * 0.4 && py < 0.0 { 1.07 } else { 1.0 };
+                data[idx] = (data[idx] as f32 * (1.0 - a) + (rgb[0] * hi).clamp(0.0, 1.0) * 255.0 * a) as u8;
+                data[idx + 1] =
+                    (data[idx + 1] as f32 * (1.0 - a) + (rgb[1] * hi).clamp(0.0, 1.0) * 255.0 * a) as u8;
+                data[idx + 2] =
+                    (data[idx + 2] as f32 * (1.0 - a) + (rgb[2] * hi).clamp(0.0, 1.0) * 255.0 * a) as u8;
             }
         }
     }
 }
 
-/// Sharp angular wildstyle street-art graffiti mural painted over weathered brick & concrete
-/// (Board 2 Image 4 & Board 1 Image 7 — bold block lettering, diagonal slashes, arrows, drips).
+/// Painterly gouache street-art mural painted over weathered industrial brick: broad sunlit
+/// color-block washes, bold graphic sweeps, and weathered paint letting brick mortar breathe
+/// through — harmonizes seamlessly with the Kuwahara & Voronoi gouache pipeline (no harsh ink!).
 pub fn create_graffiti_wall_texture(seed: u32) -> Image {
     let size = 512usize;
     let mut img = create_weathered_brick_wall_texture(seed);
     let data = &mut img.data;
 
     let palette: [[f32; 3]; 5] = [
-        [0.10, 0.72, 0.76], // Street turquoise
-        [0.94, 0.70, 0.14], // Mustard gold
-        [0.86, 0.22, 0.16], // Vermilion red
-        [0.94, 0.46, 0.16], // Coral orange
-        [0.92, 0.90, 0.84], // Cream white
+        [0.18, 0.64, 0.68], // Sunlit gouache turquoise
+        [0.92, 0.68, 0.24], // Warm ochre-mustard gold
+        [0.84, 0.32, 0.24], // Gouache coral-vermilion
+        [0.32, 0.44, 0.68], // Dusty cobalt-slate blue
+        [0.92, 0.87, 0.76], // Creamy chalk white
     ];
 
-    // Bold background spray-paint color blocks (like Board 1 Image 7's yellow/red painted brick!)
+    // Broad painterly mural background color blocks with weathered brick showing through
     for i in 0..4i32 {
-        let bx0 = (30.0 + hash2(i, 1, seed + 41) * 280.0) as usize;
-        let by0 = (160.0 + hash2(i, 2, seed + 42) * 180.0) as usize;
-        let bw = (110.0 + hash2(i, 3, seed + 43) * 140.0) as usize;
-        let bh = (110.0 + hash2(i, 4, seed + 44) * 140.0) as usize;
+        let bx0 = (24.0 + hash2(i, 1, seed + 41) * 260.0) as usize;
+        let by0 = (150.0 + hash2(i, 2, seed + 42) * 190.0) as usize;
+        let bw = (120.0 + hash2(i, 3, seed + 43) * 160.0) as usize;
+        let bh = (110.0 + hash2(i, 4, seed + 44) * 150.0) as usize;
         let col = palette[(i as usize + seed as usize) % palette.len()];
         for y in by0..(by0 + bh).min(size) {
             for x in bx0..(bx0 + bw).min(size) {
-                let n = smooth_noise(x as f32 * 0.08, y as f32 * 0.08, seed + 99);
-                if n > 0.26 {
+                let n = gouache_wash(x as f32, y as f32, 0.025, 0.045, seed + 99 + i as u32 * 13);
+                if n > 0.30 {
                     let idx = (y * size + x) * 4;
-                    let blend = 0.72;
+                    let blend = ((n - 0.30) * 1.15).clamp(0.0, 0.62);
                     data[idx] = (data[idx] as f32 * (1.0 - blend) + col[0] * 255.0 * blend) as u8;
                     data[idx + 1] =
                         (data[idx + 1] as f32 * (1.0 - blend) + col[1] * 255.0 * blend) as u8;
@@ -330,116 +482,118 @@ pub fn create_graffiti_wall_texture(seed: u32) -> Image {
         }
     }
 
-    // Angular wildstyle graffiti lettering strokes ("Z", "A", "K", "R", "N", diagonal arrows)
-    // First pass: dark black drop-shadow/outline, second pass: vibrant fill strokes
-    let letter_strokes: [([f32; 4], usize); 18] = [
-        // Letter 1 (bold Z-slash)
-        ([45.0, 230.0, 125.0, 222.0], 0),
-        ([125.0, 222.0, 52.0, 340.0], 0),
-        ([52.0, 340.0, 138.0, 332.0], 0),
-        // Letter 2 (angular A)
-        ([142.0, 355.0, 182.0, 205.0], 1),
-        ([182.0, 205.0, 224.0, 355.0], 1),
-        ([155.0, 295.0, 212.0, 288.0], 1),
-        // Letter 3 (sharp K / arrow)
-        ([245.0, 210.0, 240.0, 365.0], 2),
-        ([245.0, 288.0, 315.0, 215.0], 2),
-        ([245.0, 288.0, 322.0, 362.0], 2),
-        // Letter 4 (block R / tag)
-        ([340.0, 215.0, 340.0, 360.0], 4),
-        ([340.0, 215.0, 412.0, 232.0], 4),
-        ([412.0, 232.0, 342.0, 290.0], 4),
-        ([352.0, 286.0, 422.0, 360.0], 4),
-        // Dynamic wildstyle arrow & underline swooshes
-        ([35.0, 385.0, 455.0, 365.0], 3),
-        ([455.0, 365.0, 422.0, 338.0], 3),
-        ([455.0, 365.0, 428.0, 396.0], 3),
-        ([90.0, 192.0, 390.0, 182.0], 0),
-        ([390.0, 182.0, 445.0, 212.0], 1),
+    // Sweeping graphic street-art mural geometry (deep slate shadow + vibrant gouache pigment fills)
+    let strokes: [([f32; 4], usize); 14] = [
+        ([48.0, 236.0, 140.0, 218.0], 0),
+        ([140.0, 218.0, 58.0, 344.0], 0),
+        ([58.0, 344.0, 148.0, 332.0], 0),
+        ([164.0, 354.0, 206.0, 206.0], 1),
+        ([206.0, 206.0, 252.0, 354.0], 1),
+        ([178.0, 294.0, 238.0, 286.0], 1),
+        ([274.0, 212.0, 268.0, 362.0], 2),
+        ([274.0, 288.0, 344.0, 218.0], 2),
+        ([274.0, 288.0, 352.0, 358.0], 2),
+        ([374.0, 224.0, 444.0, 240.0], 4),
+        ([444.0, 240.0, 378.0, 354.0], 4),
+        ([42.0, 386.0, 462.0, 362.0], 3),
+        ([462.0, 362.0, 424.0, 334.0], 3),
+        ([96.0, 194.0, 410.0, 180.0], 1),
     ];
 
-    // Black ink outline pass
-    for ([x0, y0, x1, y1], _) in &letter_strokes {
-        draw_thick_segment(
+    // Deep slate-indigo drop shadow (rich painterly depth, never harsh pure black!)
+    for (si, ([x0, y0, x1, y1], _)) in strokes.iter().enumerate() {
+        paint_gouache_stroke(
             data,
             size,
-            *x0 + 5.0,
-            *y0 + 6.0,
-            *x1 + 5.0,
-            *y1 + 6.0,
-            19.0,
-            [0.07, 0.07, 0.09],
-            false,
+            *x0 + 6.0,
+            *y0 + 7.0,
+            *x1 + 6.0,
+            *y1 + 7.0,
+            18.0,
+            [0.18, 0.20, 0.28],
+            0.68,
+            seed + 300 + si as u32,
         );
     }
-    // Vibrant fill pass with crisp ink border
-    for ([x0, y0, x1, y1], ci) in &letter_strokes {
+    // Bold gouache pigment strokes
+    for (si, ([x0, y0, x1, y1], ci)) in strokes.iter().enumerate() {
         let col = palette[(ci + seed as usize) % palette.len()];
-        draw_thick_segment(data, size, *x0, *y0, *x1, *y1, 14.0, col, true);
+        paint_gouache_stroke(
+            data,
+            size,
+            *x0,
+            *y0,
+            *x1,
+            *y1,
+            14.5,
+            col,
+            0.84,
+            seed + 500 + si as u32,
+        );
     }
-
-    // Crisp white inner highlight slashes on letters
-    for ([x0, y0, x1, y1], _) in letter_strokes.iter().step_by(2) {
-        draw_thick_segment(
+    // Creamy sunlit brush highlight accents
+    for (si, ([x0, y0, x1, y1], _)) in strokes.iter().step_by(2).enumerate() {
+        paint_gouache_stroke(
             data,
             size,
             *x0 - 3.0,
             *y0 - 3.0,
             *x1 - 3.0,
             *y1 - 3.0,
-            3.0,
-            [0.96, 0.95, 0.90],
-            false,
+            3.5,
+            [0.95, 0.92, 0.84],
+            0.72,
+            seed + 700 + si as u32,
         );
-    }
-
-    // Spray-paint drips
-    for i in 0..38i32 {
-        let sx = (hash2(i, 9, seed + 707) * (size - 4) as f32) as usize;
-        let sy = (210.0 + hash2(i, 10, seed + 808) * 210.0) as usize;
-        let len = (14.0 + hash2(i, 11, seed + 909) * 52.0) as usize;
-        let col = palette[(i as usize) % palette.len()];
-        for dy in 0..len {
-            let y = (sy + dy).min(size - 1);
-            for dx in 0..2 {
-                let x = (sx + dx).min(size - 1);
-                let idx = (y * size + x) * 4;
-                data[idx] = (col[0] * 240.0) as u8;
-                data[idx + 1] = (col[1] * 240.0) as u8;
-                data[idx + 2] = (col[2] * 240.0) as u8;
-            }
-        }
     }
 
     img
 }
 
-/// Corrugated rusted shipping container texture with white spray tags (Board 2 Image 3).
+/// Broad-brush gouache corrugated shipping container steel with warm sunlit rib ridges,
+/// cool slate shadow flutes, weathered rust washes, and painted stencil ID markings.
 pub fn create_corrugated_container_texture(base_rgb: [f32; 3]) -> Image {
     let size = 256usize;
     let mut data = vec![0u8; size * size * 4];
 
     for y in 0..size {
         for x in 0..size {
-            let rib = ((x as f32 * std::f32::consts::TAU / 16.0).sin() * 0.5 + 0.5) * 0.24 - 0.12;
-            let rust_n = smooth_noise(x as f32 * 0.06, y as f32 * 0.04, 881);
-            let streak = smooth_noise(x as f32 * 0.14, y as f32 * 0.02, 919);
+            let fx = x as f32;
+            let fy = y as f32;
+            let rib_phase = (fx + (smooth_noise(fx * 0.04, fy * 0.04, 811) - 0.5) * 1.4)
+                * std::f32::consts::TAU
+                / 16.0;
+            let rib = rib_phase.sin() * 0.11;
+            let wash = (gouache_wash(fx, fy, 0.025, 0.045, 839) - 0.5) * 0.12;
+            let rust_n = smooth_noise(fx * 0.045, fy * 0.032, 881);
+            let streak = smooth_noise(fx * 0.11, fy * 0.018, 919);
 
-            let mut r = base_rgb[0] + rib;
-            let mut g = base_rgb[1] + rib * 0.8;
-            let mut b = base_rgb[2] + rib * 0.7;
+            let mut r = base_rgb[0] + rib * 1.05 + wash;
+            let mut g = base_rgb[1] + rib * 0.90 + wash * 0.9;
+            let mut b = base_rgb[2] + rib * 0.78 + wash * 0.85;
 
-            if rust_n > 0.56 || streak > 0.70 {
-                let m = 0.48;
-                r = r * (1.0 - m) + 0.34 * m;
-                g = g * (1.0 - m) + 0.16 * m;
-                b = b * (1.0 - m) + 0.11 * m;
+            // Cool violet-slate tint inside shadowed corrugation troughs
+            if rib < -0.04 {
+                let s = ((-rib - 0.04) * 2.5).clamp(0.0, 0.25);
+                r *= 1.0 - s * 0.35;
+                g *= 1.0 - s * 0.22;
+                b += s * 0.08;
             }
 
-            if y > 108 && y < 138 && x > 36 && x < 214 && (x % 24 < 14) && rust_n < 0.65 {
-                r = 0.88;
-                g = 0.86;
-                b = 0.80;
+            // Warm painterly iron-oxide rust streaks
+            if rust_n > 0.58 || streak > 0.72 {
+                let m = 0.42;
+                r = r * (1.0 - m) + 0.48 * m;
+                g = g * (1.0 - m) + 0.25 * m;
+                b = b * (1.0 - m) + 0.16 * m;
+            }
+
+            // Faded creamy stenciled freight ID stripe
+            if y > 106 && y < 134 && x > 32 && x < 216 && (x % 22 < 13) && rust_n < 0.64 {
+                let m = 0.76;
+                r = r * (1.0 - m) + 0.90 * m;
+                g = g * (1.0 - m) + 0.86 * m;
+                b = b * (1.0 - m) + 0.76 * m;
             }
 
             let idx = (y * size + x) * 4;
@@ -452,6 +606,8 @@ pub fn create_corrugated_container_texture(base_rgb: [f32; 3]) -> Image {
 
     make_repeating_image(size as u32, size as u32, data)
 }
+
+
 
 /// Large-panel streetwear color-blocked fabric texture (solid bold panels with painterly folds
 /// and crisp ink seam — matches Board 1 Images 1, 2, 5, 7).
@@ -815,22 +971,223 @@ pub fn create_sneaker_texture() -> Image {
     make_repeating_image(size as u32, size as u32, data)
 }
 
-/// Soft alpha-feathered diagonal sunbeam gradient (dissolves smoothly to 0 at all edges — no hard boxes!).
+/// Soft alpha-feathered warm golden afternoon sunbeam gradient.
 pub fn create_soft_sunbeam_texture() -> Image {
     let size = 256usize;
     let mut data = vec![0u8; size * size * 4];
     for y in 0..size {
-        let v = y as f32 / (size - 1) as f32; // 0 = top skylight, 1 = floor fade
-        let v_fade = (v / 0.14).clamp(0.0, 1.0) * ((1.0 - v) / 0.55).clamp(0.0, 1.0);
+        let v = y as f32 / (size - 1) as f32;
+        let v_fade = (v / 0.18).clamp(0.0, 1.0) * ((1.0 - v) / 0.58).clamp(0.0, 1.0);
         for x in 0..size {
             let u = x as f32 / (size - 1) as f32;
-            let dx = (u - 0.5).abs() * 2.0; // 0 at center, 1 at edge
-            let h_fade = (1.0 - dx * dx).max(0.0).powf(2.2);
-            let streak = 0.72 + 0.28 * (u * 14.0).sin().abs();
-            let alpha = (v_fade * h_fade * streak * 0.16).clamp(0.0, 1.0);
+            let dx = (u - 0.5).abs() * 2.0;
+            let h_fade = (1.0 - dx * dx).max(0.0).powf(2.4);
+            let streak = 0.78 + 0.22 * (u * 11.0).sin().abs();
+            let alpha = (v_fade * h_fade * streak * 0.14).clamp(0.0, 1.0);
             let idx = (y * size + x) * 4;
             data[idx] = 255;
-            data[idx + 1] = 242;
+            data[idx + 1] = 236;
+            data[idx + 2] = 186;
+            data[idx + 3] = (alpha * 255.0) as u8;
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: size as u32,
+            height: size as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        ..default()
+    });
+    img
+}
+
+/// Subtle soft slate-indigo sole contact shadow (grounds feet without double-darkening inside cast shadows).
+pub fn create_contact_shadow_texture() -> Image {
+    let size = 128usize;
+    let mut data = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 / (size - 1) as f32) * 2.0 - 1.0;
+            let v = (y as f32 / (size - 1) as f32) * 2.0 - 1.0;
+            let r2 = (u * u + v * v).min(1.0);
+            let core = (1.0 - (r2 * 2.3).min(1.0)).powf(1.8) * 0.28;
+            let halo = (1.0 - r2).powf(2.2) * 0.22;
+            let alpha = (core + halo).clamp(0.0, 0.46);
+            let idx = (y * size + x) * 4;
+            data[idx] = 32;
+            data[idx + 1] = 34;
+            data[idx + 2] = 56;
+            data[idx + 3] = (alpha * 255.0) as u8;
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: size as u32,
+            height: size as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        ..default()
+    });
+    img
+}
+
+/// Broad-brush gouache industrial warehouse launch ramp deck: weathered slate-steel & plywood
+/// grip surface with sun-faded ochre-gold hazard stripes along the launch lip.
+pub fn create_caution_ramp_texture() -> Image {
+    let size = 256usize;
+    let mut data = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let fx = x as f32;
+            let fy = y as f32;
+            let grain = gouache_wash(fx, fy, 0.032, 0.065, 823);
+            let wear = smooth_noise(fx * 0.06, fy * 0.06, 859);
+
+            // Weathered industrial warm charcoal-slate deck
+            let mut r = 0.42 + (grain - 0.5) * 0.12;
+            let mut g = 0.43 + (grain - 0.5) * 0.11;
+            let mut b = 0.45 + (grain - 0.5) * 0.10;
+
+            // Sun-faded ochre-gold / charcoal hazard bands near top and bottom launch lips
+            let v = fy / size as f32;
+            if v < 0.18 || v > 0.82 {
+                let diag = ((x + y) / 22) % 2 == 0;
+                if diag && wear < 0.78 {
+                    r = 0.90 + (grain - 0.5) * 0.10;
+                    g = 0.68 + (grain - 0.5) * 0.09;
+                    b = 0.22 + (grain - 0.5) * 0.06;
+                } else {
+                    r = 0.24 + (grain - 0.5) * 0.06;
+                    g = 0.25 + (grain - 0.5) * 0.06;
+                    b = 0.28 + (grain - 0.5) * 0.06;
+                }
+            } else {
+                // Subtle deck plank seams & chalk scuff marks in center runway
+                if y % 64 < 3 {
+                    r *= 0.78;
+                    g *= 0.78;
+                    b *= 0.82;
+                }
+                if wear > 0.66 {
+                    let s = ((wear - 0.66) * 1.4).clamp(0.0, 0.22);
+                    r += s * 0.28;
+                    g += s * 0.26;
+                    b += s * 0.22;
+                }
+            }
+
+            let idx = (y * size + x) * 4;
+            data[idx] = (r.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 1] = (g.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 2] = (b.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 3] = 255;
+        }
+    }
+    make_repeating_image(size as u32, size as u32, data)
+}
+
+/// Warm honey-cedar courtyard timber slat platform painted in broad gouache washes.
+pub fn create_wood_pallet_texture() -> Image {
+    let size = 256usize;
+    let mut data = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let slat = y % 42;
+            let slat_id = (y / 42) as i32;
+            let sv = hash2(slat_id, 11, 907);
+            let grain = gouache_wash(x as f32, y as f32, 0.020, 0.095, 919);
+            let mut r = 0.72 + (sv - 0.5) * 0.10 + (grain - 0.5) * 0.12;
+            let mut g = 0.55 + (sv - 0.5) * 0.08 + (grain - 0.5) * 0.10;
+            let mut b = 0.36 + (sv - 0.5) * 0.06 + (grain - 0.5) * 0.07;
+            if slat < 4 {
+                r *= 0.62;
+                g *= 0.60;
+                b *= 0.60;
+            }
+            let idx = (y * size + x) * 4;
+            data[idx] = (r.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 1] = (g.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 2] = (b.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 3] = 255;
+        }
+    }
+    make_repeating_image(size as u32, size as u32, data)
+}
+
+/// Silky streamlined painterly air-sweep texture (graceful tapered kinetic wash with zero stiff tufts).
+pub fn create_dry_brush_smear_texture() -> Image {
+    let size = 128usize;
+    let mut data = vec![0u8; size * size * 4];
+    for y in 0..size {
+        let v = y as f32 / (size - 1) as f32;
+        let len_env = (v / 0.65).clamp(0.0, 1.0).powf(1.35) * ((1.0 - v) / 0.28).clamp(0.0, 1.0);
+        for x in 0..size {
+            let u = x as f32 / (size - 1) as f32;
+            let du = (u - 0.5).abs() * 2.0;
+            let silk = smooth_noise(u * 10.0, v * 1.6, 443);
+            let width_profile = (1.0 - du * du).max(0.0).powf(1.8);
+            let alpha = (len_env * width_profile * (0.55 + 0.45 * silk) * 0.72).clamp(0.0, 1.0);
+            let idx = (y * size + x) * 4;
+            data[idx] = 255;
+            data[idx + 1] = 255;
+            data[idx + 2] = 255;
+            data[idx + 3] = (alpha * 255.0) as u8;
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: size as u32,
+            height: size as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        ..default()
+    });
+    img
+}
+
+/// Soft wispy gouache chalk/dust puff texture (low-opacity feathery wisp — zero opaque worms or bubbles!).
+pub fn create_dust_flick_texture() -> Image {
+    let size = 128usize;
+    let mut data = vec![0u8; size * size * 4];
+    for y in 0..size {
+        let v = y as f32 / (size - 1) as f32;
+        for x in 0..size {
+            let u = x as f32 / (size - 1) as f32;
+            let dx = (u - 0.5) * 2.0;
+            let dy = (v - 0.5) * 2.0;
+            let r2 = dx * dx + dy * dy;
+            let wisp = smooth_noise(u * 7.0, v * 7.0, 677) * 0.65
+                + smooth_noise(u * 15.0 + 3.0, v * 15.0 + 5.0, 719) * 0.35;
+            let falloff = (1.0 - r2).max(0.0).powf(2.1);
+            let alpha = (falloff * (0.35 + 0.65 * wisp) * 0.52).clamp(0.0, 1.0);
+            let idx = (y * size + x) * 4;
+            data[idx] = 246;
+            data[idx + 1] = 232;
             data[idx + 2] = 204;
             data[idx + 3] = (alpha * 255.0) as u8;
         }
@@ -854,23 +1211,182 @@ pub fn create_soft_sunbeam_texture() -> Image {
     img
 }
 
-/// Soft radial contact shadow disc for crisp spatial depth grounding beneath the character's feet.
-pub fn create_contact_shadow_texture() -> Image {
-    let size = 128usize;
+/// Warm painterly umber-ochre tree bark texture (vertical flat-brush gouache bark strokes
+/// replacing untextured pale cones!).
+pub fn create_tree_bark_texture() -> Image {
+    let size = 256usize;
     let mut data = vec![0u8; size * size * 4];
     for y in 0..size {
         for x in 0..size {
-            let u = (x as f32 / (size - 1) as f32) * 2.0 - 1.0;
-            let v = (y as f32 / (size - 1) as f32) * 2.0 - 1.0;
-            let r2 = (u * u + v * v).min(1.0);
-            let alpha = (1.0 - r2).powf(2.1) * 0.62;
+            let fx = x as f32;
+            let fy = y as f32;
+            let ridge = gouache_wash(fx, fy, 0.085, 0.014, 383);
+            let moss = smooth_noise(fx * 0.03, fy * 0.02, 401);
+            let mut r = 0.44 + (ridge - 0.5) * 0.18;
+            let mut g = 0.35 + (ridge - 0.5) * 0.15;
+            let mut b = 0.29 + (ridge - 0.5) * 0.12;
+            if moss > 0.65 {
+                let m = ((moss - 0.65) * 2.0).clamp(0.0, 0.35);
+                r = r * (1.0 - m) + 0.36 * m;
+                g = g * (1.0 - m) + 0.46 * m;
+                b = b * (1.0 - m) + 0.32 * m;
+            }
             let idx = (y * size + x) * 4;
-            data[idx] = 14;
-            data[idx + 1] = 18;
-            data[idx + 2] = 26;
+            data[idx] = (r.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 1] = (g.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 2] = (b.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 3] = 255;
+        }
+    }
+    make_repeating_image(size as u32, size as u32, data)
+}
+
+/// Sun-drenched Mediterranean/Oxford gouache sky dome texture: luminous warm-aqua horizon rising
+/// into clean sunlit cerulean sky with perspective-projected horizontal painterly cumulus clouds
+/// (zero equirectangular vertical stripes!).
+pub fn create_painterly_sky_texture() -> Image {
+    let w = 512usize;
+    let h = 256usize;
+    let mut data = vec![0u8; w * h * 4];
+
+    for y in 0..h {
+        let v = y as f32 / (h - 1) as f32;
+        let elev = (1.0 - v * 2.0).clamp(0.0, 1.0);
+        for x in 0..w {
+            let u = x as f32 / w as f32;
+            let theta = u * std::f32::consts::TAU;
+
+            let t_sky = elev.powf(0.55);
+            let mut r = 0.78 * (1.0 - t_sky) + 0.24 * t_sky;
+            let mut g = 0.90 * (1.0 - t_sky) + 0.62 * t_sky;
+            let mut b = 0.95 * (1.0 - t_sky) + 0.94 * t_sky;
+
+            let sun_az = (theta - 0.65).cos().max(0.0);
+            let horizon_band = (1.0 - elev).powf(2.6);
+            let sun_glow = sun_az.powf(3.0) * horizon_band * 0.16;
+            r += sun_glow * 1.05;
+            g += sun_glow * 0.86;
+            b += sun_glow * 0.30;
+
+            // Perspective-projected horizontal sky plane coordinates so clouds float horizontally
+            // like real cumulus puffs instead of stretching vertically toward the zenith pole!
+            let cloud_band =
+                ((elev - 0.14) / 0.14).clamp(0.0, 1.0) * ((0.52 - elev) / 0.22).clamp(0.0, 1.0);
+            if cloud_band > 0.01 {
+                let sky_r = 1.0 / (elev + 0.32);
+                let px = theta.cos() * sky_r * 1.15 + 7.0;
+                let py = theta.sin() * sky_r * 1.15 + 7.0;
+                let n1 = smooth_noise(px, py, 613);
+                let n2 = smooth_noise(px * 2.4 + 13.0, py * 2.4 + 9.0, 647);
+                let fbm = n1 * 0.64 + n2 * 0.36;
+                let cloud = ((fbm - 0.56) * 3.4 * cloud_band).clamp(0.0, 1.0);
+                if cloud > 0.01 {
+                    let lit = (0.55 + n2 * 0.45).clamp(0.0, 1.0);
+                    let cr = 0.88 + lit * 0.11;
+                    let cg = 0.91 + lit * 0.08;
+                    let cb = 0.96 + lit * 0.03;
+                    let alpha = cloud * 0.42;
+                    r = r * (1.0 - alpha) + cr * alpha;
+                    g = g * (1.0 - alpha) + cg * alpha;
+                    b = b * (1.0 - alpha) + cb * alpha;
+                }
+            }
+
+            let idx = (y * w + x) * 4;
+            data[idx] = (r.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 1] = (g.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 2] = (b.clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 3] = 255;
+        }
+    }
+
+    let mut img = Image::new(
+        Extent3d {
+            width: w as u32,
+            height: h as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        ..default()
+    });
+    img
+}
+
+/// Airy, soft-edged Impressionist/gouache botanical leaf-cluster texture: dozens of small
+/// painterly leaf dabs with feathery outer foliage tufts so park crowns feel lush and soft
+/// rather than hard polygonal cutouts.
+pub fn create_painterly_foliage_cluster_texture() -> Image {
+    let size = 256usize;
+    let mut data = vec![0u8; size * size * 4];
+
+    let mut dabs: Vec<(f32, f32, f32, f32, f32, [f32; 3])> = Vec::new();
+    for i in 0..64i32 {
+        let fi = i as f32;
+        let angle = fi * 2.39996;
+        let ring = if i < 16 {
+            0.05 + hash2(i, 1, 311) * 0.14
+        } else if i < 40 {
+            0.16 + hash2(i, 2, 317) * 0.17
+        } else {
+            0.28 + hash2(i, 4, 337) * 0.16
+        };
+        let cx = 0.5 + angle.cos() * ring * 0.92;
+        let cy = 0.5 + angle.sin() * ring * 0.88;
+        let rx = 0.068 + hash2(i, 3, 331) * 0.052;
+        let ry = rx * (0.64 + hash2(i, 5, 349) * 0.44);
+        let rot = hash2(i, 7, 367) * std::f32::consts::PI;
+        let sun = (1.0 - cy) * 0.65 + hash2(i, 6, 353) * 0.35;
+        let col = [
+            0.34 + sun * 0.42,
+            0.58 + sun * 0.28,
+            0.36 + (1.0 - sun) * 0.22,
+        ];
+        dabs.push((cx, cy, rx, ry, rot, col));
+    }
+
+    for y in 0..size {
+        let v = y as f32 / (size - 1) as f32;
+        for x in 0..size {
+            let u = x as f32 / (size - 1) as f32;
+            let mut best_cov = 0.0_f32;
+            let mut best_col = [0.54_f32, 0.74, 0.46];
+
+            let wobble = (smooth_noise(u * 16.0, v * 16.0, 911) - 0.5) * 0.14;
+            let airy_gap = smooth_noise(u * 24.0 + 4.0, v * 24.0 + 9.0, 947);
+
+            for &(cx, cy, rx, ry, rot, col) in &dabs {
+                let dx = u - cx;
+                let dy = v - cy;
+                let (sr, cr) = rot.sin_cos();
+                let lx = (dx * cr + dy * sr) / rx;
+                let ly = (-dx * sr + dy * cr) / ry;
+                let d2 = lx * lx + ly * ly;
+                let cov = (1.02 - d2 + wobble).clamp(0.0, 1.0);
+                if cov > best_cov {
+                    best_cov = cov;
+                    best_col = col;
+                }
+            }
+
+            let dist_c = ((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt();
+            let rim_perforation = if dist_c > 0.26 { airy_gap * 0.32 } else { 0.0 };
+            let alpha = ((best_cov - 0.24 - rim_perforation) * 2.5).clamp(0.0, 1.0);
+
+            let idx = (y * size + x) * 4;
+            data[idx] = (best_col[0].clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 1] = (best_col[1].clamp(0.0, 1.0) * 255.0) as u8;
+            data[idx + 2] = (best_col[2].clamp(0.0, 1.0) * 255.0) as u8;
             data[idx + 3] = (alpha * 255.0) as u8;
         }
     }
+
     let mut img = Image::new(
         Extent3d {
             width: size as u32,
@@ -890,79 +1406,5 @@ pub fn create_contact_shadow_texture() -> Image {
     img
 }
 
-/// Weathered skate/parkour kicker ramp plywood deck with ochre/black caution chevrons & grip scuffs.
-pub fn create_caution_ramp_texture() -> Image {
-    let size = 256usize;
-    let mut data = vec![0u8; size * size * 4];
-    for y in 0..size {
-        for x in 0..size {
-            let fx = x as f32;
-            let fy = y as f32;
-            let u = fx / size as f32;
-            let v = fy / size as f32;
-            let grain = smooth_noise(fx * 0.04, fy * 0.25, 811);
-            let wear = smooth_noise(fx * 0.08, fy * 0.08, 823);
 
-            // Warm weathered birch/plywood base
-            let mut r = 0.56 + (grain - 0.5) * 0.16;
-            let mut g = 0.43 + (grain - 0.5) * 0.13;
-            let mut b = 0.29 + (grain - 0.5) * 0.09;
-
-            // Painted safety hazard stripe band along the top takeoff lip (v < 0.18) and side borders
-            if v < 0.18 || u < 0.08 || u > 0.92 {
-                let diag = ((x + y) / 18) % 2 == 0;
-                if diag {
-                    r = 0.92 * (0.85 + 0.15 * wear);
-                    g = 0.66 * (0.85 + 0.15 * wear);
-                    b = 0.16 * (0.85 + 0.15 * wear);
-                } else {
-                    r = 0.14;
-                    g = 0.15;
-                    b = 0.18;
-                }
-            } else {
-                // Center chalk/rubber sneaker scuff tracks pointing up the ramp
-                let center_dist = (u - 0.5).abs();
-                if center_dist < 0.22 && wear > 0.42 {
-                    r *= 0.84;
-                    g *= 0.84;
-                    b *= 0.86;
-                }
-            }
-
-            let idx = (y * size + x) * 4;
-            data[idx] = (r.clamp(0.0, 1.0) * 255.0) as u8;
-            data[idx + 1] = (g.clamp(0.0, 1.0) * 255.0) as u8;
-            data[idx + 2] = (b.clamp(0.0, 1.0) * 255.0) as u8;
-            data[idx + 3] = 255;
-        }
-    }
-    make_repeating_image(size as u32, size as u32, data)
-}
-
-/// Weathered industrial wood pallet slat texture for environmental storytelling props.
-pub fn create_wood_pallet_texture() -> Image {
-    let size = 256usize;
-    let mut data = vec![0u8; size * size * 4];
-    for y in 0..size {
-        for x in 0..size {
-            let slat = y % 42;
-            let grain = smooth_noise(x as f32 * 0.03, y as f32 * 0.35, 907);
-            let mut r = 0.46 + (grain - 0.5) * 0.18;
-            let mut g = 0.35 + (grain - 0.5) * 0.14;
-            let mut b = 0.23 + (grain - 0.5) * 0.10;
-            if slat < 5 {
-                r *= 0.32;
-                g *= 0.32;
-                b *= 0.34;
-            }
-            let idx = (y * size + x) * 4;
-            data[idx] = (r.clamp(0.0, 1.0) * 255.0) as u8;
-            data[idx + 1] = (g.clamp(0.0, 1.0) * 255.0) as u8;
-            data[idx + 2] = (b.clamp(0.0, 1.0) * 255.0) as u8;
-            data[idx + 3] = 255;
-        }
-    }
-    make_repeating_image(size as u32, size as u32, data)
-}
 
