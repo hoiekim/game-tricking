@@ -21,7 +21,5 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Write out one play
-        run: |
-          grep -m1 "model name" /proc/cpuinfo
-          cargo run --example try_play
+      - name: Run automated physics & player-behavior simulation tests
+        run: cargo test --no-fail-fast -- --nocapture
