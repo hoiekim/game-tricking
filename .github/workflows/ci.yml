@@ -22,4 +22,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Run automated physics & player-behavior simulation tests
-        run: cargo test -- --nocapture
+        run: cargo test --no-fail-fast -- --nocapture
