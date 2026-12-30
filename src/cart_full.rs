@@ -41,7 +41,7 @@ const LEANS_ASIDE: f32 = 0.256;
 const TOES_LEAVE: f32 = 0.01;
 const TOES_REACH: f32 = 0.09;
 /// How much of a turn over and of a twist the feet get out of the floor.
-const TURN_OVER: f32 = 0.1445;
+const TURN_OVER: f32 = 0.1455;
 const TURNS_LESS: f32 = 8.0;
 const TURN_ROUND: f32 = 23.0;
 /// The same with the arms out and no flip.
@@ -65,7 +65,7 @@ const BRIEF: f32 = 0.26;
 /// The head and the tuck held together this long and then both let go of were no tap (s).
 const BOTH: f32 = 0.15;
 /// What the feet give a cart-front to turn over with.
-const TURN_OVER_FRONT: f32 = 0.140;
+const TURN_OVER_FRONT: f32 = 0.1401;
 /// The jump throws a flip when a key for one is held this long before the feet leave the floor (s), and takes this
 /// long to change its mind (s).
 const DECIDES: f32 = 0.05;
@@ -74,7 +74,7 @@ const THROWS_IN: f32 = 0.06;
 const AT_LEAST: f32 = 0.90;
 /// A front flip pulls its legs in once the body has turned this far around (deg), and takes this long for it (s).
 const FOLDS_FROM: f32 = 150.8;
-const FOLDS_IN: f32 = 0.115;
+const FOLDS_IN: f32 = 0.1096;
 /// It opens in time to come down with the trunk turned over this far (deg), as well as the eyes can tell: how fast it
 /// opens or pulls in again for a turn that will be too much or too little. The inertia when open (kg m2), the time in
 /// which it still turns like a ball (s), and from how far over it can see the floor (deg).
@@ -100,6 +100,8 @@ const UPRIGHT_AGAIN: f32 = 2.40;
 const UPRIGHT_FOLDED: f32 = 0.8;
 /// Arms and legs take this long to wrap up or let go (s).
 const WRAPS_IN: f32 = 0.10;
+/// The legs fold in the twist by `AIR`, this much later.
+const FOLDS_LATE: f32 = 1.15;
 const TWISTED_BY: f32 = 0.2;
 /// How far the trunk has turned over when the feet leave the floor (deg).
 const TAKEOFF_LEAN: f32 = 342.7;
@@ -108,8 +110,13 @@ const HANDS_LEAVE: f32 = 242.0;
 /// ...or from here on when the last palm has come up this far (deg, m)...
 const LAST_PALM: f32 = 215.0;
 const PALM_LIFTS: f32 = 0.06;
+/// ...this fast, or this far (m/s, m): one that only wobbles comes down again...
+const GOES_UP: f32 = 2.5;
+const PALM_GONE: f32 = 0.075;
 /// ...with a push that sends the shoulders up at no more than this (m/s).
 const HAND_PUSH: f32 = 0.3;
+/// A palm that lets go before this and has come down again by then pushes again (deg).
+const TOUCHES_AGAIN: f32 = 238.0;
 /// The body stays wrapped until this long before the feet come down, the middle of it this high (s, m), and then takes
 /// this long to open (s). What it turns over with then is held against the inertia of the opened body (kg m2).
 const OPENS_BEFORE: f32 = 0.10;
@@ -134,11 +141,11 @@ const ELBOWS_GIVE_FROM: f32 = 135.0;
 const CLOSES_FROM: f32 = 196.0;
 const CLOSES_IN: f32 = 30.0;
 /// Out of a run the pose of `WHEEL` closes them, from here on (deg).
-const RUN_CLOSES_FROM: f32 = 178.0;
+const RUN_CLOSES_FROM: f32 = 173.5;
 /// Each leg closes this fast at most (rad/s) and slows down by this much (rad/s2) to stop this far out (rad, out of a run
 /// and from standing), so that the legs come together side by side and don't swing past each other.
-const CLOSING: f32 = 8.0;
-const CLOSING_STOPS: f32 = 60.0;
+const CLOSING: f32 = 9.0;
+const CLOSING_STOPS: f32 = 103.0;
 const CLOSED: [f32; 2] = [0.09, 0.2];
 /// A body that wheels on over its feet turns no faster than this on the hands (deg/s).
 const ROLLS_AT: f32 = 400.0;
@@ -438,8 +445,8 @@ const WHEEL: &[Wheel] = &[
         267.0,
         [0.22, -0.01, -0.16],
         [0.65, -0.02, 0.02],
-        [0.25, -0.33, 0.22, -0.52],
-        [0.22, -0.05, -0.35, -0.36],
+        [0.25, -0.33, 0.17, -0.52],
+        [0.22, -0.05, -0.28, -0.36],
     ),
     w(
         216.0,
@@ -448,8 +455,8 @@ const WHEEL: &[Wheel] = &[
         287.0,
         [0.07, -0.05, -0.19],
         [0.59, 0.02, -0.02],
-        [0.68, -0.31, 0.10, -0.55],
-        [0.62, -0.15, -0.15, -0.40],
+        [0.68, -0.31, 0.07, -0.55],
+        [0.62, -0.15, -0.11, -0.40],
     ),
     w(
         228.0,
@@ -592,6 +599,23 @@ impl ParkourWorld {
             [palm(BodyPart::LeftForearm), palm(BodyPart::RightForearm)],
             self.foot_support().clearance,
         )
+    }
+
+    /// A light push off the hands: the floor stops the fall of the shoulders, no more.
+    fn push_off_the_hands(&mut self) {
+        let v = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].linvel().y;
+        for &h in self.rig.bodies.iter().filter(|_| v < HAND_PUSH) {
+            let rb = &mut self.rigid_body_set[h];
+            let lv = *rb.linvel();
+            rb.set_linvel(lv + V::y() * (HAND_PUSH - v), true);
+        }
+    }
+
+    /// How fast a palm goes up (m/s).
+    fn palm_rises(&self, side: usize) -> f32 {
+        let part = [BodyPart::LeftForearm, BodyPart::RightForearm][side];
+        let at = self.distal_point(part, vector![0.0, -0.17, 0.0]);
+        self.rigid_body_set[self.part_handle(part)].velocity_at_point(&Point::from(at)).y
     }
 
     /// The floor can push at the body only through a palm or a sole.
@@ -1019,27 +1043,29 @@ impl ParkourWorld {
             CartFullStage::OnHands => {
                 let off = palms.iter().all(|c| *c > 0.10);
                 // The last palm on its way up has to push now: from the air it can't any more.
-                let last = turned > LAST_PALM && palms.iter().all(|c| *c > PALM_LIFTS);
+                let goes = |i: usize| palms[i] > PALM_LIFTS && (palms[i] > PALM_GONE || self.palm_rises(i) > GOES_UP);
+                let last = turned > LAST_PALM && goes(0) && goes(1);
                 if (turned > HANDS_LEAVE || last || off && turned > 195.0) && turned < 330.0 {
                     self.cartwheel.full = CartFullStage::Down;
                     self.cartwheel.clear_entry();
                     self.cartwheel.hand_push_cooldown = 0.60;
                     self.cartwheel.recent_hand_plant_timer = 0.0;
-                    // A light push off the hands: the floor stops the fall of the shoulders, no more.
-                    let v = *self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].linvel();
-                    let up = HAND_PUSH;
-                    if !off && v.y < up {
-                        for &h in &self.rig.bodies {
-                            let rb = &mut self.rigid_body_set[h];
-                            let lv = *rb.linvel();
-                            rb.set_linvel(lv + V::y() * (up - v.y), true);
-                        }
+                    if !off {
+                        self.push_off_the_hands();
                     }
+                    self.cartwheel.touches_again = turned < TOUCHES_AGAIN;
                 }
                 self.cartwheel.rebound_timer = 0.78;
                 self.cartwheel.snapdown_timer = 0.0;
             }
             CartFullStage::Down => {
+                if self.cartwheel.touches_again && turned > TOUCHES_AGAIN {
+                    // A palm that had only come up for a moment is back on the floor, and holds the body up once more.
+                    self.cartwheel.touches_again = false;
+                    if palms.iter().any(|c| *c < PALM_LIFTS) {
+                        self.push_off_the_hands();
+                    }
+                }
                 if soles.iter().any(|c| *c < 0.03) {
                     self.cartwheel.stood += dt;
                 }
@@ -1358,7 +1384,7 @@ impl ParkourWorld {
             }
             CartFullStage::OnFeet(t) => Shape::at(PUSH, (t + 0.03) / PUSH_TIME).put(pose, 1.0),
             CartFullStage::Twist(t) => {
-                let u = t / self.cartwheel.flight.max(0.3);
+                let u = t / self.cartwheel.flight.max(0.3) / FOLDS_LATE;
                 let k = AIR.partition_point(|r| r.0 <= u).clamp(1, AIR.len() - 1);
                 let (a, b) = (AIR[k - 1], AIR[k]);
                 let share = ((u - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
