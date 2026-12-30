@@ -320,42 +320,22 @@ fn pilot_p12_expanded_pure_physics_trick_repertoire() {
         "Dip + Head Twist + Push + Wrap must produce a twisting aerial (got {bt:?})"
     );
 
-    // 5. Wall-Kick Flip: Run at left wall -> Jump -> Airborne wall contact + Space + K -> Tuck!
+    // 5. Wall-Kick Flip: Run at left wall -> Jump -> Space + K just before the wall -> Tuck!
     let mut kicked = false;
-    let mut world = ParkourWorld::new_at(vector![-8.2, 0.94, 2.0]);
+    let mut world = ParkourWorld::new_at(vector![-5.2, 0.94, 2.0]);
     let mut detector = TrickDetector::new(80.0);
-    for i in 0..190 {
+    for i in 0..220 {
         let t = i as f32 * DT;
-        let pre = world.compute_telemetry();
-        let input = if t < 0.28 {
-            LimbInput {
-                move_dir: [-1.0, 0.0],
-                ..Default::default()
-            }
-        } else if t < 0.40 {
-            LimbInput {
-                move_dir: [-1.0, 0.0],
-                push_off: true,
-                ..Default::default()
-            }
-        } else if !kicked && !pre.feet_grounded && pre.wall_contact {
-            kicked = true;
-            LimbInput {
-                torso_pitch: -1.0,
-                push_off: true,
-                ..Default::default()
-            }
-        } else if kicked && !pre.feet_grounded && pre.pelvis_vel[1] > -2.0 {
-            LimbInput {
-                torso_pitch: -1.0,
-                arm_tuck: true,
-                ..Default::default()
-            }
-        } else {
-            LimbInput::default()
+        let input = LimbInput {
+            move_dir: [if t < 0.72 { -1.0 } else { 0.0 }, 0.0],
+            push_off: (0.60..0.72).contains(&t) || (1.20..1.30).contains(&t),
+            torso_pitch: if (1.20..1.75).contains(&t) { -1.0 } else { 0.0 },
+            arm_tuck: (1.30..1.75).contains(&t),
+            ..Default::default()
         };
         let telem = world.step(DT, input);
         detector.update(DT, DT, &telem, &input);
+        kicked |= telem.just_wall_kicked;
     }
     let wf: Vec<_> = detector
         .completed_history

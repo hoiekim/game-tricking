@@ -134,11 +134,12 @@ fn butterfly_twist() {
 #[test]
 fn wall_kick_flip() {
     let keys = |t: f32, now: &PhysicsTelemetry| match t {
-        t if t < 0.28 => LimbInput { move_dir: [-1.0, 0.0], ..Default::default() },
-        t if t < 0.40 => LimbInput { move_dir: [-1.0, 0.0], push_off: true, ..Default::default() },
-        _ if now.feet_grounded => LimbInput::default(),
-        _ if now.wall_contact => LimbInput { torso_pitch: -1.0, push_off: true, ..Default::default() },
-        _ => LimbInput { torso_pitch: -1.0, arm_tuck: true, ..Default::default() },
+        t if t < 0.60 => LimbInput { move_dir: [-1.0, 0.0], ..Default::default() },
+        t if t < 0.72 => LimbInput { move_dir: [-1.0, 0.0], push_off: true, ..Default::default() },
+        t if t < 1.20 || now.feet_grounded => LimbInput::default(),
+        t if t < 1.75 => LimbInput { torso_pitch: -1.0, push_off: t < 1.30, arm_tuck: t >= 1.30, ..Default::default() },
+        _ => LimbInput::default(),
     };
-    none_goes_on("wall kick", || ParkourWorld::new_at(vector![-8.2, 0.94, 2.0]), Box::new(keys));
+    // (Clear of the crate at z = 1.4: who gets up on its edge steps off it, which isn't the kick going on.)
+    none_goes_on("wall kick", || ParkourWorld::new_at(vector![-5.2, 0.94, 3.0]), Box::new(keys));
 }

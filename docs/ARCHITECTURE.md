@@ -18,7 +18,7 @@ game-tricking/
 │   ├── cart_full.rs           # After recorded people: over the hands, onto both feet, jump, and then what the keys say (Cart-Full, cart-front)
 │   ├── cart_roll.rs           # The roll held with that push: the cartwheel goes on over the feet into a side flip
 │   ├── safety_roll.rs         # Physics-gated Parkour Forward Safety Roll controller & momentum flow
-│   ├── wall_kick.rs           # Airborne wall-kick foot readiness, wall foot-plant contact, and push-off
+│   ├── wall_kick.rs           # The kick off a wall: the foot that goes up to it, and a leg that pushes only while its sole is on it
 │   ├── subconscious.rs        # Procedural animation, dominance blending, anatomical ROM limits
 │   ├── posture.rs             # Subconscious posture authority blending rendered bones & stiffening motors
 │   ├── push_off.rs            # Ground-reaction jump & trick takeoff phases (Gather -> Extend -> Flight)

@@ -862,9 +862,9 @@ impl ParkourWorld {
         }
         if let Some(l) = self.push.flight_l {
             let l = Vector::from(l);
-            // (A side flip opens when the tuck is let go of, not by itself.)
+            // (A side flip and a flip off a wall open when the tuck is let go of, not by themselves.)
             self.push.opening |=
-                !self.push.side_flip_by_keys() && self.cart_full_opens().unwrap_or_else(|| self.should_open(l));
+                !self.flip_is_the_players() && self.cart_full_opens().unwrap_or_else(|| self.should_open(l));
             let pelvis = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
             let nearly_up = (pelvis.rotation * Vector::y()).y > 0.3;
             let head_turn = if self.push.opening && nearly_up { 0.0 } else { head_turn };

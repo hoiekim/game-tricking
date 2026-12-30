@@ -45,7 +45,7 @@ the [motion guard](MOTION_GUARD.md): `cargo motion-guard`.
 4. `test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button` — Off-axis Cart-Fulls + verification that single-button pressing cannot trigger tricks.
 5. `test_goal3_warehouse_wall_containment_and_bracing` — Containment and hand-bracing against all 4 perimeter warehouse walls.
 6. `test_goal3_elevated_obstacles_jump_stand_run_and_drop` — Jumping onto, standing steadily on, and dropping cleanly off the 0.70 m plinth and 1.50 m shipping container.
-7. `test_goal3_airborne_wall_kick` — Airborne wall-kick rebounds. (`test_goal3_obstacle_hand_vault`, vaulting the teal crate, is skipped while the speed vault is paused.)
+7. `test_goal3_airborne_wall_kick` — A kick near the top of the jump throws the body off the wall. (`test_goal3_obstacle_hand_vault`, vaulting the teal crate, is skipped while the speed vault is paused.)
 8. `test_goal2_and_3_mobile_single_thumb_cork_and_container_drop_trick` — Mobile 1-limb-at-a-time Corkscrew timing and container-drop Corkscrew.
 9. `test_biomechanical_realism_corkscrew_and_cartfull` — Strict quantitative audit of head clearance (`>= 0.36 m`), apex height (`1.75..2.45 m`), takeoff smoothness, tight wrap hand distance (`<= 0.40 m`), pinched feet (`<= 0.42 m`), and athletic landing height (`>= 0.68 m`).
 
@@ -133,6 +133,8 @@ One for each trick: shoved over at many moments and in four directions, it falls
 What the keys make of a cartwheel after the push: push alone only jumps, a tap of the head and then a tuck is a cart-front (to both sides, over a grid of timings, looking ahead before the hips fold), bend and tuck after the tap a faster one from the same throw, head and tuck together a Cart-Full (to both sides, at any frame rate), the head alone an upright turn, and tuck alone a jump with the knees up. Keys pressed after take-off flip nothing, the momentum from the floor stays the same in the air, the cart-fronts land at any frame rate and fold about as tight as a person, and the plain jump lands deep in the knees. The back stays straight until the tuck, the hands stay where they are set down, a push never waits until the body has stopped, and the jump is as high as the speed and the turn that are left of the cartwheel.
 
 The keys of the side flip off a run are in `tests/side_flip_keys_tests.rs`: a tuck let go of in time lands from both sides, out of a sprint and a jog, on slow and fast screens; one never pressed, tapped or held into the floor falls; a faster run jumps higher and turns faster; the body folds only while the key is held.
+
+The keys of the kick off a wall are in `tests/wall_kick_keys_tests.rs`: a tuck let go of in time lands out of a run and a sprint, arched or leaned, on slow and fast screens; one never pressed, tapped or held into the floor falls; the leg pushes only with its sole on the wall and nothing but gravity acts after that; without a direction the kick turns nothing, and out of reach of the wall it does nothing.
 
 The legs on the hands and the roll held with the push are in `tests/cartwheel_side_flip_tests.rs`: the feet stay apart upside down and never cross, roll and push give a side flip from standing, out of a run and bent over, push alone only jumps, an early turn of the head wins over a held roll, and a cartwheel that has stopped has no flip left.
 

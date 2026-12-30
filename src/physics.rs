@@ -236,6 +236,8 @@ pub struct PhysicsTelemetry {
     pub just_rolled: bool,
     /// True on the frame an airborne wall-kick fires off a vertical wall
     pub just_wall_kicked: bool,
+    /// In the air with a wall close ahead that a foot is going up to.
+    pub wall_to_kick: bool,
     /// Downward vertical impact speed (m/s) on the touchdown frame (0.0 otherwise)
     pub just_landed_speed: f32,
     /// True when standing/running on the angled launch kicker ramp
@@ -697,6 +699,7 @@ pub struct ParkourWorld {
     /// The side flip under way, and how the body moves in one (side_flip.rs).
     pub side_flip: crate::side_flip::SideFlip,
     pub side_style: crate::side_flip::SideStyle,
+    pub kick_style: crate::wall_kick::KickStyle,
     /// Seconds until a vault in the air comes down (0 when there is none)
     pub speed_vault_timer: f32,
     /// Smoothly blended grounded tuck / crouch intensity `[0..1]` when holding Shift on the ground
@@ -920,6 +923,7 @@ impl ParkourWorld {
             vault: crate::vault::Vault::default(),
             side_flip: crate::side_flip::SideFlip::default(),
             side_style: crate::side_flip::SideStyle::default(),
+            kick_style: crate::wall_kick::KickStyle::default(),
             step_rolled: false,
             step_wall_kicked: false,
             step_landed_speed: 0.0,
@@ -1637,6 +1641,7 @@ impl ParkourWorld {
                     || (self.cartwheel.is_supported()
                         && (self.cartwheel.full == CartFullStage::None || self.has_a_hold())));
             let airborne = self.takeoff_drive.remaining <= 0.0
+                && !self.wall_kick.in_sequence()
                 && self.fall.phase != crate::falling::FallPhase::GettingUp
                 && self.vault.phase != crate::vault::VaultPhase::OnHand
                 && !self.safety_roll.is_active()
@@ -1764,7 +1769,7 @@ impl ParkourWorld {
         let hand_vault =
             telem.obstacle_vault_ready && input.arm_raise < -0.2 || self.vault.is_active();
         let hand_plant = input.wants_hand_plant();
-        let wall_kick = telem.wall_contact && !telem.feet_grounded && !telem.low_obstacle_ahead;
+        let wall_kick = self.can_kick_wall(telem);
         let push_allowed = !hand_vault
             && !hand_plant
             && !self.cartwheel.in_rebound_window()
@@ -1950,7 +1955,7 @@ impl ParkourWorld {
         let wall_kick_phase = self.wall_kick.pose_phase();
         let in_wall_kick_seq = self.wall_kick.in_sequence();
         let mut pose_input = input;
-        if in_cartwheel_takeoff || in_wall_kick_seq {
+        if in_cartwheel_takeoff || self.wall_kick.kicks() {
             pose_input.arm_tuck = false;
             pose_input.kick_left = false;
             pose_input.kick_right = false;
@@ -2030,6 +2035,7 @@ impl ParkourWorld {
         self.shape_butterfly(&mut raw_pose);
         self.shape_flip(&mut raw_pose, &input, telem);
         self.shape_side_flip(&mut raw_pose, telem.feet_grounded);
+        self.shape_wall_kick(&mut raw_pose);
         self.visual.trick_wrist_pitch = [0.0; 2];
         self.visual.trick_ankle_pitch = [0.0; 2];
         self.edit_aim(&mut raw_pose);
@@ -2172,12 +2178,12 @@ impl ParkourWorld {
         self.push_with_hand(dt);
 
         // 5b. Airborne Wall-Kick
-        self.step_wall_kick(dt, input, telem, wall_n);
+        self.step_wall_kick(dt, input, telem);
 
         // 5b2. Data-driven multi-phase physics trick program
         self.step_trick_program(dt, telem, heading_fwd, heading_right);
 
-        // 5c. Smooth contact-window velocity takeoff drive (cartwheel / wall-kick / trick program)
+        // 5c. Smooth contact-window velocity takeoff drive (cartwheel / trick program)
         self.apply_takeoff_drive(dt);
 
         // 6. Free-fall angular momentum latch & neutral jump stabilization
@@ -2581,7 +2587,7 @@ impl ParkourWorld {
             && !telem.feet_grounded
             && !telem.hands_grounded
             && input.head_turn.abs() <= 0.1
-            && (input.torso_pitch.abs() > 0.1 || input.torso_roll.abs() > 0.2 || self.push.side_flip_by_keys());
+            && (input.torso_pitch.abs() > 0.1 || input.torso_roll.abs() > 0.2 || self.push.side_flip_by_keys() || self.wall_kick.flips_by_keys());
         let opening_flip_motor = !telem.feet_grounded
             && !telem.hands_grounded
             && !input.arm_tuck
@@ -2813,7 +2819,7 @@ impl ParkourWorld {
         let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) =
             if self.safety_roll.is_active() {
                 (7400.0, 142.0, 5200.0, 7400.0, 140.0)
-            } else if let Some([k, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()).or_else(|| self.butterfly_legs()).or_else(|| self.side_flip_legs(input.arm_tuck)) {
+            } else if let Some([k, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()).or_else(|| self.butterfly_legs()).or_else(|| self.side_flip_legs(input.arm_tuck)).or_else(|| self.wall_flip_legs(input.arm_tuck)) {
                 (k, d, k, 5200.0, 120.0)
             } else if input.arm_tuck && !telem.feet_grounded && !telem.hands_grounded {
                 (5200.0, 122.0, 4800.0, 4400.0, 110.0)
@@ -4095,6 +4101,7 @@ impl ParkourWorld {
             just_cleared: self.step_cleared,
             just_rolled: self.step_rolled,
             just_wall_kicked: self.step_wall_kicked,
+            wall_to_kick: self.wall_kick.phase() == WallKickPhase::Approach,
             just_landed_speed: self.step_landed_speed,
             on_ramp,
             in_speed_vault: self.speed_vault_timer > 0.0 || self.vault.is_active(),
@@ -4205,8 +4212,8 @@ const LANDED_STRIDE: f32 = 0.8;
 
 /// Tricks whose visible feet stand flat on the floor they push off from and land on
 /// (`ParkourWorld::sole_flatness`), and for how long after the trick (s).
-const SOLES_HELD: [Move; 5] =
-    [Move::CartFull, Move::FrontFlip, Move::BackFlip, Move::SideFlip, Move::ButterflyTwist];
+const SOLES_HELD: [Move; 6] =
+    [Move::CartFull, Move::FrontFlip, Move::BackFlip, Move::SideFlip, Move::ButterflyTwist, Move::WallKick];
 const SOLE_HOLD_TIME: f32 = 1.2;
 
 /// Most a shoulder's forward/back target may lead the arm's actual angle (rad).
@@ -4273,7 +4280,7 @@ mod tests {
         w.push.phase = PushPhase::Gather;
         assert_eq!(w.action_mode(&grounded), ActionMode::PushOff(PushPhase::Gather));
 
-        w.wall_kick.plant_timer = 0.05;
+        w.wall_kick = WallKickState::on_a_wall();
         assert_eq!(w.action_mode(&grounded), ActionMode::WallKick(WallKickPhase::Planting));
 
         w.cartwheel.active = true;

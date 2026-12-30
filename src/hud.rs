@@ -521,7 +521,7 @@ pub fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                      - FRONTFLIP:     Run [W] -> [I] + [Space] together -> Tuck [Shift]\n\
                      - SIDEFLIP:      Run [W] -> [J/L] + [Space] together -> Hold Tuck [Shift], let go to land\n\
                      - B-TWIST:       Run [W] -> Dip [I] + Head [Q/E] + [Space] -> Wrap [Shift + Q/E]\n\
-                     - WALL-KICK FLIP:Jump at Wall -> [Space + K/Q] -> Tuck [Shift]\n\
+                     - WALL-KICK FLIP:Run, jump early at a wall -> [Space + K] just before it -> hold [Shift], let go to land\n\
                      - SPEED VAULT:   Sprint at Crate or Gold Rail -> Hold [O] + [Space]\n\
                      - SAFETY ROLL:   Drop moving forward -> Hold Bend [I] + Tuck [Shift]",
                 ),
@@ -1208,8 +1208,8 @@ pub fn update_hud(
             "OBSTACLE AHEAD  ->  Hold [O] Plant + [Space] for SPEED VAULT!".to_string()
         } else if telem.on_ramp {
             "KICKER RAMP  ->  Press [Space] + [K/I/J/L] at lip for BIG AIR FLIP!".to_string()
-        } else if telem.wall_contact && !telem.feet_grounded {
-            "WALL CONTACT  ->  Tap [Space] (+ [K/Q]) for WALL-KICK FLIP!".to_string()
+        } else if (telem.wall_to_kick || telem.wall_contact) && !telem.feet_grounded {
+            "WALL AHEAD  ->  [Space + K] now, then hold [Shift] and let go in time: WALL-KICK FLIP!".to_string()
         } else if telem.swing_momentum > 0.30 && telem.feet_grounded {
             "SWING SET READY  ->  [Space] Launch  ->  [Shift + Q] CORKSCREW!".to_string()
         } else {
