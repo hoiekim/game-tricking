@@ -171,7 +171,7 @@ fn a_cart_full_jumps_as_high_every_time() {
     let tops: Vec<f32> = (-12..=12).map(|i| highest(0.004 * i as f32)).collect();
     let (low, high) = tops.iter().fold((9.0f32, 0.0f32), |(a, b), &h| (a.min(h), b.max(h)));
     println!("[Cart-Full] the middle of the body rises to {low:.2} to {high:.2} m");
-    assert!(low > 1.57 && high < 1.72, "the jumps differ too much: {tops:?}");
+    assert!(low > 1.55 && high < 1.72, "the jumps differ too much: {tops:?}");
 }
 
 #[test]

@@ -329,8 +329,15 @@ pub fn traits(track: &Track, f: Flight) -> Vec<(&'static str, f32)> {
     // How far the whole body has turned forward or backward. The trunk alone turns the other way while the
     // body folds.
     let axis = front.cross(Vec3::Y);
+    // (Up to that very moment: half of 37 pictures rounds to 18 or to 19 by chance, and that is 7 degrees.)
+    let part_way = |share: f32| {
+        let n = share * (f.on - f.off) * FPS;
+        let whole = (n + 0.01).floor();
+        let end = (n - whole > 0.01).then_some(n);
+        (0..=whole as usize).map(|i| i as f32).chain(end).map(|i| at((f.off + i / FPS).max(0.0))).collect::<Vec<_>>()
+    };
     let turned = |share: f32| {
-        let path: Vec<_> = over(f.off, f.off + share * (f.on - f.off)).collect();
+        let path = part_way(share);
         path.windows(2).map(|w| turn_between(&w[0], &w[1], axis)).sum::<f32>().to_degrees()
     };
     let whole = turned(1.0);
@@ -339,7 +346,7 @@ pub fn traits(track: &Track, f: Flight) -> Vec<(&'static str, f32)> {
     let steps = || over(f.off - STEP[0], f.off - STEP[1]);
     let own = flip_axis(&over(f.off, f.on).collect::<Vec<_>>());
     let flipped = |share: f32| {
-        let path: Vec<_> = over(f.off, f.off + share * (f.on - f.off)).collect();
+        let path = part_way(share);
         path.windows(2).map(|w| turn_between(&w[0], &w[1], own)).sum::<f32>().to_degrees()
     };
     let part = |share: f32| f.off + share * (f.on - f.off);
