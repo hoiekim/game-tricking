@@ -136,10 +136,10 @@ fn wall_kick_flip() {
     let keys = |t: f32, now: &PhysicsTelemetry| match t {
         t if t < 0.60 => LimbInput { move_dir: [-1.0, 0.0], ..Default::default() },
         t if t < 0.72 => LimbInput { move_dir: [-1.0, 0.0], push_off: true, ..Default::default() },
-        t if t < 1.20 || now.feet_grounded => LimbInput::default(),
-        t if t < 1.75 => LimbInput { torso_pitch: -1.0, push_off: t < 1.30, arm_tuck: t >= 1.30, ..Default::default() },
+        t if t < 1.15 || now.feet_grounded => LimbInput::default(),
+        t if t < 1.75 => LimbInput { torso_pitch: -1.0, push_off: t < 1.25, arm_tuck: t >= 1.25, ..Default::default() },
         _ => LimbInput::default(),
     };
-    // (Clear of the crate at z = 1.4: who gets up on its edge steps off it, which isn't the kick going on.)
-    none_goes_on("wall kick", || ParkourWorld::new_at(vector![-5.2, 0.94, 3.0]), Box::new(keys));
+    // (At a wall with 9 m of clear floor in front of it: who gets up on a crate steps off it.)
+    none_goes_on("wall kick", || ParkourWorld::new_at(vector![-33.6, 0.94, 7.1]), Box::new(keys));
 }
