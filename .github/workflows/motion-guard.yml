@@ -6,7 +6,7 @@ name: Motion guard
 
 on:
   push:
-    branches: [main, side-flip-by-keys]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
