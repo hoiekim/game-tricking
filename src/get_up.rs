@@ -1360,6 +1360,14 @@ impl ParkourWorld {
             self.get_up = (g.weight > 0.0).then_some(g);
             return;
         }
+        if g.time > g.gather_time {
+            // On a ramp the feet come to stand higher or lower than the hips have lain.
+            let j = g.pose.joints();
+            let under = [15, 19].map(|b: usize| self.sample_surface_y(j[b].x, g.pose.pelvis.y, j[b].z, 2.0));
+            let to = (under[0].max(under[1]) - g.floor).clamp(-0.35 * dt, 0.35 * dt);
+            g.floor += to;
+            g.shift.y += to;
+        }
         g.advance(dt, &self.run_edits.moves);
         g.bodies = self.pose_bodies(&g.pose, g.bodies, dt);
         self.get_up = Some(g);

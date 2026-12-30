@@ -56,6 +56,8 @@ pub struct CartwheelState {
     pub(crate) punch_timer: f32,
     /// How long a foot has stood on the floor after the hands, before the jump (s).
     pub(crate) stood: f32,
+    /// How upright the trunk has come meanwhile.
+    pub(crate) upright: f32,
     /// How much of the cartwheel's speed and turn is left for the jump (0 to 1).
     pub(crate) carry: f32,
     /// Queued head-turn twist direction for the two-foot Cart-Full launch.
@@ -130,6 +132,7 @@ impl Default for CartwheelState {
             rebound_queued: false,
             punch_timer: 0.0,
             stood: 0.0,
+            upright: 0.0,
             carry: 1.0,
             queued_twist: 0.0,
             full_flight: false,

@@ -76,6 +76,12 @@ pub mod tuning {
     pub const THROW_FALLING: f32 = 4030.0;
     /// After a trick the legs drive the body up to this fast (m/s), see `Fight::catch_up_speed`.
     pub const CATCH_UP_AFTER_A_TRICK: f32 = 2.8;
+    /// The legs can't save a body that would need a foot farther than this from under it (m) ...
+    pub const BEYOND_SAVING: f32 = 0.5;
+    /// ... and never turn it over faster than this (rad/s^2), nor hold on harder than this (N m).
+    pub const TOPPLES: f32 = 20.0;
+    pub const KNEE_GIVES: f32 = 80.0;
+    pub const HIP_GIVES: f32 = 150.0;
     /// Shoe on concrete.
     pub const FRICTION: f32 = 1.0;
     /// Sole from the ankle: toes, heel and half the width (m).
@@ -149,6 +155,10 @@ pub mod tuning {
     pub const UPRIGHT_ENOUGH: f32 = 0.35;
     /// Part of a step after which the only foot on the floor holds.
     pub const ONLY_FOOT_HOLDS: f32 = 0.78;
+    /// The landing of a trick has become a fight for balance once the trunk tips this far from where it is held
+    /// (cosine), or with the second step, or when it takes longer than this (s).
+    pub const TRUNK_TIPS: f32 = 0.70;
+    pub const LANDED_BY: f32 = 0.8;
     /// Stiffness of the back (N m/rad). A slack one folds over the legs that try to save the body.
     pub const TRUNK_STIFFNESS: f32 = 5000.0;
     /// And of the neck that keeps the head level.
@@ -292,6 +302,16 @@ pub fn ground_reaction(r: V, up_force: f32, want_torque: V, want_brake: V, right
     (force, r.cross(&force))
 }
 
+/// A leg that can't get under the body any more gives way. Pushing on would turn the body over far
+/// faster than it topples by itself, and throw it head first at the floor.
+fn gives_way(force: V, r: V, up: V, spin: V, inertia: f32) -> (V, V) {
+    // Where the head is going: the way the body leans, and the way it turns.
+    let goes_to = flat(up) + flat(spin.cross(&Vector::y())) * 0.15;
+    let tips = goes_to.try_normalize(0.05).map_or(0.0, |way| r.cross(&force).dot(&Vector::y().cross(&way)));
+    let force = if tips > inertia * TOPPLES { V::zeros() } else { force };
+    (force, r.cross(&force))
+}
+
 /// One foot during the fight for balance.
 #[derive(Debug, Clone, Copy, Default)]
 enum Foot {
@@ -324,6 +344,12 @@ pub struct Recovery {
     gathering: Option<usize>,
     /// A foot has touched the floor.
     pub(crate) landed: bool,
+    /// How long it has been on its feet, and how long it has been plain that this is a fight for balance and no
+    /// landing any more (s).
+    stood: f32,
+    since: f32,
+    /// The legs can't save the body any more, and give way.
+    lost: bool,
     /// Speed over ground (m/s) up to which the legs may drive the body to catch it.
     top_speed: f32,
     /// Balance came back at speed, so the body carries on running.
@@ -350,6 +376,12 @@ pub struct Recovery {
 }
 
 impl Recovery {
+    /// The landing of a trick keeps its own shape, until it turns into a fight for balance: then
+    /// eyes and neck do what they do for anyone who stumbles.
+    pub(crate) fn landing_left(&self) -> f32 {
+        1.0 - smooth(self.since / 0.15)
+    }
+
     pub(crate) fn planted(&self, side: usize) -> Option<V> {
         if let Foot::Planted(p) = self.feet[side] { Some(p) } else { None }
     }
@@ -1076,6 +1108,10 @@ impl ParkourWorld {
                     arrest_top
                 };
                 let (force, torque) = ground_reaction(r_cop, push, torque, brake, righting, m.vel, arrest_top);
+                // (A trick's landing takes all the legs have, see `Fight::catch_up_speed`.)
+                let lost = flat(m.catch - m.com).norm() > BEYOND_SAVING && !self.lands_a_trick() && !self.collisions.thrown;
+                self.recovery.lost = lost && !self.by_a_hit() && !self.collisions.tripped();
+                let (force, torque) = if lost { gives_way(force, r_cop, m.up, m.spin, inertia) } else { (force, torque) };
                 let slower = self.no_faster_than_knocked(force, m.vel);
                 let torque = torque + (cop - m.com).cross(&(slower - force));
                 let force = slower;
@@ -1171,7 +1207,15 @@ impl ParkourWorld {
         let turn = 9.5 * time;
         let wheel = if tip_x > 0.0 { 1.0 } else { -1.0 };
         let swing = |phase: f32| (0.35 + 0.65 * (turn + phase).sin() * wheel) * t;
-        let tl = if self.recovery.landed { self.trick_landing.clamp(0.0, 1.0) } else { 0.0 };
+        if self.recovery.landed {
+            self.recovery.stood += dt;
+            let tips = m.up.dot(&toward) < TRUNK_TIPS && self.flip_landing().is_none() && self.side_flip_landing().is_none();
+            if self.recovery.steps > 1 || self.recovery.stood > LANDED_BY || tips {
+                self.recovery.since += dt;
+            }
+        }
+        let landing = self.trick_landing * self.recovery.landing_left();
+        let tl = if self.recovery.landed { landing.clamp(0.0, 1.0) } else { 0.0 };
         let tl_spine = tl * (1.0 - (time / 0.30).clamp(0.0, 1.0));
         // Positive tip_x (backward lean) already adds forward spine flexion (-0.5 * tip_x);
         // fade extra tl_bend so flexion doesn't stack, while keeping spine bent forward (<= 0.08).
@@ -1185,8 +1229,8 @@ impl ParkourWorld {
         };
         let neck_x = if tl > 0.05 && self.throw().is_none() {
             ((-0.35 * t) * (1.0 - tl) + (-0.58) * tl).clamp(-0.66, 0.5)
-        } else if self.trick_landing > 0.05 && self.throw().is_none() {
-            (-0.45 * self.trick_landing).clamp(-0.66, 0.5)
+        } else if landing > 0.05 && self.throw().is_none() {
+            (-0.45 * landing).clamp(-0.66, 0.5)
         } else {
             (-0.35 * t).clamp(-0.6, 0.5)
         };
@@ -1217,7 +1261,7 @@ impl ParkourWorld {
             // The blow itself still snaps the head, and then the neck catches it.
             smooth(self.fall.time / 0.15)
         } else {
-            1.0 - tl.max(self.trick_landing)
+            1.0 - tl.max(landing)
         };
         if level > 0.0 {
             let neck = self.level_head();
@@ -1225,11 +1269,16 @@ impl ParkourWorld {
                 pose.neck[n] += (neck[n] - pose.neck[n]) * level;
             }
         }
-        let neck_tone = if level > 0.5 {
+        // After a trick the neck tightens as the head comes up.
+        let head_comes_up = self.trick_landing > 0.05 && self.recovery.since > 0.0 && !self.by_a_hit();
+        let neck_tone = if level > 0.5 && !head_comes_up {
             [NECK_STIFFNESS, 2.0 * NECK_STIFFNESS.sqrt()]
+        } else if head_comes_up && level > 0.02 {
+            let k = 9000.0 + (NECK_STIFFNESS - 9000.0) * level;
+            [k, 2.0 * k.sqrt()]
         } else if tl > 0.05 && self.throw().is_none() {
             [4800.0, 138.0]
-        } else if self.trick_landing > 0.05 && self.throw().is_none() {
+        } else if landing > 0.05 && self.throw().is_none() {
             [1800.0, 85.0]
         } else {
             [500.0, 44.0]
@@ -1373,6 +1422,13 @@ impl ParkourWorld {
                 if let Some(j) = self.impulse_joint_set.get_mut(joint) {
                     let to = j.data.motor(axis).map_or(0.0, |m| m.target_pos);
                     j.data.set_motor(axis, to, speeds[n] * share, k, d);
+                    // One that gets stuck on the floor would spring open and throw the body up again.
+                    let most = match (self.recovery.lost, n, swinging) {
+                        (true, 2, _) => KNEE_GIVES,
+                        (true, _, false) => HIP_GIVES,
+                        _ => Real::MAX,
+                    };
+                    j.data.set_motor_max_force(axis, most);
                 }
             }
         }
