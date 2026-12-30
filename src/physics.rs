@@ -694,8 +694,8 @@ impl ParkourWorld {
                 .build();
             collider_set.insert(floor);
         } else {
-            // Build static environment colliders (warehouse floor, walls, columns & parkour blocks)
-            Self::build_environment_colliders(&mut collider_set);
+            // Build Central Main Hall colliders first so humanoid limb handles remain stable
+            Self::build_core_environment_colliders(&mut collider_set);
         }
 
         let joint_limits = AnatomicalJointLimits::default();
@@ -708,6 +708,11 @@ impl ParkourWorld {
             origin,
             &joint_limits,
         );
+
+        if !runway {
+            // Append the 8 surrounding warehouse wings (outer walls, floor slabs, mezzanine, containers, ramps, silos)
+            Self::build_outer_warehouse_colliders(&mut collider_set);
+        }
 
         let mut integration_parameters = IntegrationParameters::default();
         integration_parameters.dt = 1.0 / 120.0;
@@ -821,10 +826,16 @@ impl ParkourWorld {
     }
 
     fn build_environment_colliders(collider_set: &mut ColliderSet) {
+        Self::build_core_environment_colliders(collider_set);
+        Self::build_outer_warehouse_colliders(collider_set);
+    }
+
+    fn build_core_environment_colliders(collider_set: &mut ColliderSet) {
         // Static environment uses GROUP_2 so raycasts can query environment cleanly while excluding character (GROUP_1).
         let env_groups = InteractionGroups::new(Group::GROUP_2, Group::ALL);
 
-        // Main warehouse floor (top surface at y = 0.0, zero restitution so feet never bounce)
+        // Exact original Central Hall floor slab (x in [-30,+30], z in [-30,+30], top y = 0.0)
+        // kept verbatim in slot 0 so Central Hall contacts & motion-guard baselines stay deterministic.
         let floor = ColliderBuilder::cuboid(30.0, 0.5, 30.0)
             .translation(vector![0.0, -0.5, 0.0])
             .friction(1.1)
@@ -833,7 +844,7 @@ impl ParkourWorld {
             .build();
         collider_set.insert(floor);
 
-        // Parkour vault crate (left side of courtyard, top at y = 1.10m)
+        // Parkour vault crate (Central Main Hall left side, top at y = 1.10m)
         let vault1 = ColliderBuilder::cuboid(1.4, 0.55, 0.9)
             .translation(vector![-5.5, 0.55, -2.0])
             .friction(1.05)
@@ -862,7 +873,7 @@ impl ParkourWorld {
             .build();
         collider_set.insert(kicker_back);
 
-        // Parkour red shipping container platform (right side, top at y = 1.50m)
+        // Parkour red shipping container platform (Central Main Hall right side, top at y = 1.50m)
         let platform = ColliderBuilder::cuboid(2.2, 0.75, 2.2)
             .translation(vector![6.0, 0.75, -3.5])
             .friction(1.05)
@@ -898,7 +909,7 @@ impl ParkourWorld {
             .build();
         collider_set.insert(ledge);
 
-        // Barrels and pallets, where `environment.rs` draws them.
+        // Central Main Hall barrels and pallets, where `environment.rs` draws them.
         for (x, z, _) in crate::environment::BARREL_SPOTS {
             collider_set.insert(
                 ColliderBuilder::cylinder(0.46, 0.30)
@@ -923,29 +934,30 @@ impl ParkourWorld {
             );
         }
 
-        // Warehouse perimeter walls (exact match with environment.rs visual walls!)
-        // Left & right walls (inner faces at x = -10.2 and x = +10.2)
-        for wx in [-10.5_f32, 10.5] {
-            let wall = ColliderBuilder::cuboid(0.3, 6.0, 14.5)
-                .translation(vector![wx, 6.0, -7.0])
-                .friction(0.35)
-                .restitution(0.0)
-                .collision_groups(env_groups)
-                .build();
-            collider_set.insert(wall);
-        }
-        // Back wall (z = -21.0, inner face z = -20.65) and front wall (z = +7.0, inner face z = +6.65)
-        for wz in [-21.0_f32, 7.0] {
-            let wall = ColliderBuilder::cuboid(11.0, 6.0, 0.35)
-                .translation(vector![0.0, 6.0, wz])
-                .friction(0.35)
-                .restitution(0.0)
-                .collision_groups(env_groups)
-                .build();
-            collider_set.insert(wall);
+        let insert_solid_box = |collider_set: &mut ColliderSet, b: crate::environment::SolidBox| {
+            let rot = Rotation::from_axis_angle(&Vector::y_axis(), b.yaw)
+                * Rotation::from_axis_angle(&Vector::x_axis(), b.pitch);
+            collider_set.insert(
+                ColliderBuilder::cuboid(b.size[0] * 0.5, b.size[1] * 0.5, b.size[2] * 0.5)
+                    .position(Isometry::from_parts(
+                        Translation::new(b.center[0], b.center[1], b.center[2]),
+                        rot,
+                    ))
+                    .friction(b.friction)
+                    .restitution(0.0)
+                    .collision_groups(env_groups)
+                    .build(),
+            );
+        };
+
+        // Insert the first 4 core partition walls before the 12 core columns (exact 35-collider
+        // pre-humanoid handle layout matching original single-hall warehouse for Rapier determinism).
+        let core_walls = crate::environment::core_partition_walls();
+        for &b in core_walls.iter().take(4) {
+            insert_solid_box(collider_set, b);
         }
 
-        // Structural steel I-beam columns along both side walls (exact match with environment.rs)
+        // Structural steel I-beam columns along both sides of Central Main Hall (exact match with environment.rs)
         for i in 0..6 {
             let z = 3.0 - i as f32 * 4.6;
             for cx in [-9.6_f32, 9.6] {
@@ -957,6 +969,63 @@ impl ParkourWorld {
                     .build();
                 collider_set.insert(col);
             }
+        }
+    }
+
+    fn build_outer_warehouse_colliders(collider_set: &mut ColliderSet) {
+        let env_groups = InteractionGroups::new(Group::GROUP_2, Group::ALL);
+        let insert_solid_box = |collider_set: &mut ColliderSet, b: crate::environment::SolidBox| {
+            let rot = Rotation::from_axis_angle(&Vector::y_axis(), b.yaw)
+                * Rotation::from_axis_angle(&Vector::x_axis(), b.pitch);
+            collider_set.insert(
+                ColliderBuilder::cuboid(b.size[0] * 0.5, b.size[1] * 0.5, b.size[2] * 0.5)
+                    .position(Isometry::from_parts(
+                        Translation::new(b.center[0], b.center[1], b.center[2]),
+                        rot,
+                    ))
+                    .friction(b.friction)
+                    .restitution(0.0)
+                    .collision_groups(env_groups)
+                    .build(),
+            );
+        };
+
+        for &b in crate::environment::core_partition_walls().iter().skip(4) {
+            insert_solid_box(collider_set, b);
+        }
+        for b in crate::environment::outer_perimeter_walls() {
+            insert_solid_box(collider_set, b);
+        }
+        for b in crate::environment::wing_columns() {
+            insert_solid_box(collider_set, b);
+        }
+        for b in crate::environment::complex_parkour_solids() {
+            insert_solid_box(collider_set, b);
+        }
+        for c in crate::environment::complex_cylinders() {
+            collider_set.insert(
+                ColliderBuilder::cylinder(c.height * 0.5, c.radius)
+                    .translation(vector![c.center[0], c.center[1], c.center[2]])
+                    .friction(c.friction)
+                    .restitution(0.0)
+                    .collision_groups(env_groups)
+                    .build(),
+            );
+        }
+        // Flush non-overlapping outer wing floor slabs extending coverage to [-45,+45] x [-63,+30]
+        for (cx, cz, hx, hz) in [
+            (0.0_f32, -46.5_f32, 45.0_f32, 16.5_f32), // North Wing (z in [-63, -30])
+            (-37.5, 0.0, 7.5, 30.0),                  // West Outer Strip (x in [-45, -30])
+            (37.5, 0.0, 7.5, 30.0),                   // East Outer Strip (x in [+30, +45])
+        ] {
+            collider_set.insert(
+                ColliderBuilder::cuboid(hx, 0.5, hz)
+                    .translation(vector![cx, -0.5, cz])
+                    .friction(1.1)
+                    .restitution(0.0)
+                    .collision_groups(env_groups)
+                    .build(),
+            );
         }
     }
 
