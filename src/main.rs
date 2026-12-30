@@ -28,7 +28,7 @@ use game_tricking::{
     keyboard_controls::KeyboardMoveState,
     obstacle_cases::{self, ObstacleCase},
     physics::{LimbInput, ParkourWorld, PhysicsTelemetry},
-    shaders::PainterlyMaterial,
+    shaders::{CharacterSmearMaterial, PainterlyMaterial},
     touch_controls::{
         camera_relative_move_dir, merge_limb_inputs, spawn_touch_controls,
         update_get_up_button_system, update_touch_controls_system, TouchControlState,
@@ -325,6 +325,7 @@ fn main() {
                     ..default()
                 }),
             MaterialPlugin::<PainterlyMaterial>::default(),
+            MaterialPlugin::<CharacterSmearMaterial>::default(),
             game_tricking::painterly_post::PainterlyPostPlugin,
         ))
         .init_resource::<KeyboardMoveState>()
@@ -677,6 +678,7 @@ fn sync_visuals_and_hud_system(
     commands: Commands,
     time: Res<Time>,
     trail_assets: ResMut<TrailAssets>,
+    smear_materials: ResMut<Assets<CharacterSmearMaterial>>,
     rig: Res<CharacterSkeletonRig>,
     sim: Res<SimState>,
     hud_state: Res<HudState>,
@@ -701,11 +703,14 @@ fn sync_visuals_and_hud_system(
 ) {
     touch.can_get_up = sim.telemetry.can_get_up;
     touch.limbs_disabled = sim.telemetry.fall_phase != FallPhase::None;
-    sync_character_visuals(&sim.world, &rig, transform_q);
+    let _ = sync_character_visuals(&sim.world, &rig, transform_q);
     update_motion_trails(
         commands,
         time,
         trail_assets,
+        &rig,
+        smear_materials,
+        &sim.world,
         &sim.detector,
         &sim.telemetry,
         orb_q,

@@ -412,6 +412,154 @@ pub enum ActionMode {
 /// read by `steps.rs`, `walls.rs`, `collisions.rs`, `move_edits.rs`, `posture_authority`,
 /// and `compute_telemetry` (step floor height) so locomotion transitions stay synchronized
 /// with the visible stride.
+/// Maximum simulation-time full-body pose snapshots retained for curved 21-bone skinned-mesh smearing.
+pub const SMEAR_HISTORY_CAP: usize = 24;
+
+/// Full-body world-space snapshot of all 11 articulated physics bodies plus foot-lock & planted
+/// contact flags, used to derive exact relative past-pose transforms (`W_past * W_now^-1`) for
+/// every bone on the skinned character mesh (legs, arms, torso, pelvis, head & hair).
+#[derive(Debug, Clone, Copy)]
+pub struct BodyPoseSnapshot {
+    pub sim_time: f32,
+    /// World poses in `BodyPart::ALL` order.
+    pub parts: [PartPose; 11],
+    /// Visual foot-lock overrides `[left, right]` as `(hip, knee, ankle, weight)` while running.
+    pub leg_override: [([f32; 3], [f32; 3], [f32; 3], f32); 2],
+    /// Planted surface flags `[left_arm, right_arm, left_leg, right_leg]`.
+    pub planted: [bool; 4],
+    /// True while knocked down / lying on the ground (suppresses hero motion smears).
+    pub is_down: bool,
+}
+
+impl Default for BodyPoseSnapshot {
+    fn default() -> Self {
+        Self {
+            sim_time: 0.0,
+            parts: [PartPose {
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+            }; 11],
+            leg_override: [([0.0; 3], [0.0; 3], [0.0; 3], 0.0); 2],
+            planted: [true; 4],
+            is_down: false,
+        }
+    }
+}
+
+/// Chronological ring buffer of recent full-body poses (newest at `len - 1`).
+#[derive(Debug, Clone)]
+pub struct FullBodySmearHistory {
+    pub samples: [BodyPoseSnapshot; SMEAR_HISTORY_CAP],
+    pub len: usize,
+}
+
+impl Default for FullBodySmearHistory {
+    fn default() -> Self {
+        Self {
+            samples: [BodyPoseSnapshot::default(); SMEAR_HISTORY_CAP],
+            len: 0,
+        }
+    }
+}
+
+impl FullBodySmearHistory {
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    pub fn push(&mut self, sample: BodyPoseSnapshot) {
+        if self.len < SMEAR_HISTORY_CAP {
+            self.samples[self.len] = sample;
+            self.len += 1;
+        } else {
+            self.samples.copy_within(1..SMEAR_HISTORY_CAP, 0);
+            self.samples[SMEAR_HISTORY_CAP - 1] = sample;
+        }
+    }
+
+    pub fn latest(&self) -> Option<&BodyPoseSnapshot> {
+        if self.len == 0 {
+            None
+        } else {
+            Some(&self.samples[self.len - 1])
+        }
+    }
+
+    /// Interpolates a full-body snapshot at `latest.sim_time - age` seconds ago for
+    /// frame-rate-independent and slow-motion-consistent curved Bezier smearing.
+    pub fn sample_at_age(&self, age: f32) -> Option<BodyPoseSnapshot> {
+        if self.len == 0 {
+            return None;
+        }
+        let newest = self.samples[self.len - 1];
+        let target_t = newest.sim_time - age.max(0.0);
+        if self.len == 1 || target_t <= self.samples[0].sim_time {
+            return Some(self.samples[0]);
+        }
+        if target_t >= newest.sim_time {
+            return Some(newest);
+        }
+        for i in (0..(self.len - 1)).rev() {
+            let a = self.samples[i];
+            let b = self.samples[i + 1];
+            if target_t >= a.sim_time && target_t <= b.sim_time {
+                let span = (b.sim_time - a.sim_time).max(1e-5);
+                let u = ((target_t - a.sim_time) / span).clamp(0.0, 1.0);
+                return Some(Self::lerp_snapshot(&a, &b, u));
+            }
+        }
+        Some(self.samples[0])
+    }
+
+    fn lerp_snapshot(a: &BodyPoseSnapshot, b: &BodyPoseSnapshot, u: f32) -> BodyPoseSnapshot {
+        let lerp3 = |p: [f32; 3], q: [f32; 3]| -> [f32; 3] {
+            [
+                p[0] + (q[0] - p[0]) * u,
+                p[1] + (q[1] - p[1]) * u,
+                p[2] + (q[2] - p[2]) * u,
+            ]
+        };
+        let mut parts = a.parts;
+        for k in 0..11 {
+            let qa = bevy::math::Quat::from_xyzw(
+                a.parts[k].rotation[0],
+                a.parts[k].rotation[1],
+                a.parts[k].rotation[2],
+                a.parts[k].rotation[3],
+            )
+            .normalize();
+            let qb = bevy::math::Quat::from_xyzw(
+                b.parts[k].rotation[0],
+                b.parts[k].rotation[1],
+                b.parts[k].rotation[2],
+                b.parts[k].rotation[3],
+            )
+            .normalize();
+            let q = qa.slerp(qb, u).normalize();
+            parts[k] = PartPose {
+                translation: lerp3(a.parts[k].translation, b.parts[k].translation),
+                rotation: [q.x, q.y, q.z, q.w],
+            };
+        }
+        let mut leg_override = a.leg_override;
+        for s in 0..2 {
+            leg_override[s] = (
+                lerp3(a.leg_override[s].0, b.leg_override[s].0),
+                lerp3(a.leg_override[s].1, b.leg_override[s].1),
+                lerp3(a.leg_override[s].2, b.leg_override[s].2),
+                a.leg_override[s].3 + (b.leg_override[s].3 - a.leg_override[s].3) * u,
+            );
+        }
+        BodyPoseSnapshot {
+            sim_time: a.sim_time + (b.sim_time - a.sim_time) * u,
+            parts,
+            leg_override,
+            planted: if u > 0.5 { b.planted } else { a.planted },
+            is_down: a.is_down || b.is_down,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct VisualState {
     /// How far the visible body leans into the current turn as one line from the planted foot
@@ -445,6 +593,10 @@ pub struct VisualState {
     pub(crate) trick_wrist_pitch: [f32; 2],
     /// Optional visual ankle/toe pitch offsets `[left, right]` (rad) from move edits or trick programs.
     pub(crate) trick_ankle_pitch: [f32; 2],
+    /// Cumulative simulation clock (seconds) for read-only visual smear pose timestamps.
+    pub sim_time: f32,
+    /// Full-body 11-part pose history driving 21-bone opaque drybrush skinned-mesh smearing.
+    pub smear_history: FullBodySmearHistory,
 }
 
 impl Default for VisualState {
@@ -465,6 +617,8 @@ impl Default for VisualState {
             ground_hand_rot: [None; 2],
             trick_wrist_pitch: [0.0; 2],
             trick_ankle_pitch: [0.0; 2],
+            sim_time: 0.0,
+            smear_history: FullBodySmearHistory::default(),
         }
     }
 }
@@ -1515,7 +1669,94 @@ impl ParkourWorld {
         self.update_ground_hands(clamped_dt, &input);
         self.update_sole_lifts(clamped_dt);
         self.familiar_motion_cap = 1.0;
-        self.compute_telemetry()
+        let telem = self.compute_telemetry();
+        self.record_full_body_smear_history(clamped_dt, &telem);
+        telem
+    }
+
+    /// Records read-only full-body world-space pose snapshots (all 11 articulated bodies +
+    /// foot-lock overrides + planted flags) for curved 21-bone opaque skinned-mesh smearing.
+    fn record_full_body_smear_history(&mut self, dt: f32, telem: &PhysicsTelemetry) {
+        self.visual.sim_time += dt;
+        let sim_time = self.visual.sim_time;
+        let is_down = telem.fall_phase.is_down();
+
+        let mut parts = [PartPose {
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        }; 11];
+        for (k, &part) in BodyPart::ALL.iter().enumerate() {
+            parts[k] = self.part_pose(part);
+        }
+
+        // Guard against teleports / scene resets so meshes never stretch across the warehouse.
+        if let Some(last) = self.visual.smear_history.latest() {
+            let a = last.parts[0].translation;
+            let b = parts[0].translation;
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            let dz = b[2] - a[2];
+            if dx * dx + dy * dy + dz * dz > 0.85 * 0.85 {
+                self.visual.smear_history.clear();
+            }
+        }
+
+        let mut leg_override = [([0.0; 3], [0.0; 3], [0.0; 3], 0.0_f32); 2];
+        let mut foot_planted = [false; 2];
+        for side in 0..2 {
+            if let Some(s) = self.visual.foot_lock.solves[side] {
+                let w = s.weight.clamp(0.0, 1.0);
+                leg_override[side] = (s.hip, s.knee, s.ankle, w);
+                if w > 0.35 && s.planted {
+                    foot_planted[side] = true;
+                }
+            }
+            let foot_y = if side == 0 {
+                telem.left_foot_pos[1]
+            } else {
+                telem.right_foot_pos[1]
+            };
+            if telem.feet_grounded && (foot_y - telem.ground_y) < 0.11 {
+                foot_planted[side] = true;
+            }
+        }
+
+        let mut hand_planted = [false; 2];
+        for side in 0..2 {
+            let locked = self.visual.ground_hands[side]
+                .map_or(false, |h| h.planted || h.weight > 0.45);
+            let hand_y = if side == 0 {
+                telem.left_hand_pos[1]
+            } else {
+                telem.right_hand_pos[1]
+            };
+            hand_planted[side] =
+                locked || (telem.hands_grounded && (hand_y - telem.ground_y) < 0.14);
+        }
+
+        let snap = BodyPoseSnapshot {
+            sim_time,
+            parts,
+            leg_override,
+            planted: [
+                hand_planted[0],
+                hand_planted[1],
+                foot_planted[0],
+                foot_planted[1],
+            ],
+            is_down,
+        };
+
+        let should_push = match self.visual.smear_history.latest() {
+            None => true,
+            Some(last) => (sim_time - last.sim_time) >= 0.008,
+        };
+        if should_push {
+            self.visual.smear_history.push(snap);
+        } else if self.visual.smear_history.len > 0 {
+            let last_idx = self.visual.smear_history.len - 1;
+            self.visual.smear_history.samples[last_idx] = snap;
+        }
     }
 
     fn apply_limb_controls(&mut self, dt: f32, input: LimbInput, telem: &PhysicsTelemetry) {
