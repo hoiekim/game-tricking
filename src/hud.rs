@@ -53,6 +53,8 @@ pub struct HudState {
     pub pointer_over_ui: bool,
     /// Temporary banner `(message, remaining_seconds)` for live custom `.trick` triggers & landings.
     pub custom_trick_banner: Option<(String, f32)>,
+    /// EMA-smoothed wall-clock frame time (ms) for F3 FPS telemetry readout.
+    pub smoothed_frame_ms: f32,
 }
 
 #[derive(Component)]
@@ -1235,11 +1237,15 @@ pub fn update_hud(
     }
     if hud_state.show_debug_telemetry {
         if let Ok(mut text) = q.texts.p7().get_single_mut() {
+            let ms = hud_state.smoothed_frame_ms;
+            let fps = if ms > 0.01 { 1000.0 / ms } else { 0.0 };
             **text = format!(
-                "MODE: {mode_label}\n\
+                "MODE: {mode_label}  |  FPS: {:4.1} ({:4.1}ms)\n\
                  FLIP: {:5.1} deg  TWIST: {:5.1} deg  SPEED: {:.2}m/s\n\
                  FEET: {}  HANDS: {}  RAMP: {}  WALL: {}\n\
                  Y: {:.2}m (SURF {:.2}m)  UP: {:+.2}  HEAD: {:+.2}",
+                fps,
+                ms,
                 detector.flip_deg,
                 detector.twist_deg,
                 telem.speed_horiz,

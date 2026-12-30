@@ -275,7 +275,12 @@ fn main() {
 
     App::new()
         .insert_resource(ClearColor(Color::srgb(0.45, 0.76, 0.95)))
-        .insert_resource(DirectionalLightShadowMap { size: 2048 })
+        .insert_resource(DirectionalLightShadowMap {
+            #[cfg(target_arch = "wasm32")]
+            size: 1024,
+            #[cfg(not(target_arch = "wasm32"))]
+            size: 2048,
+        })
         .insert_resource(SimState {
             world,
             detector: TrickDetector::with_progression(55.0),
@@ -342,6 +347,8 @@ fn main() {
         .add_systems(
             Update,
             (
+                #[cfg(target_arch = "wasm32")]
+                cap_wasm_scale_factor_system,
                 setup_rigged_character_system,
                 animate_dust_motes_system,
                 update_config_modal_input_system,
@@ -355,6 +362,21 @@ fn main() {
                 .chain(),
         )
         .run();
+}
+
+/// Cap browser canvas DPR at 1.5x on WebGL2 so Retina/3x displays don't tank fillrate while 1x stays native.
+#[cfg(target_arch = "wasm32")]
+fn cap_wasm_scale_factor_system(
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+) {
+    let Ok(mut window) = windows.get_single_mut() else {
+        return;
+    };
+    let base_scale = window.resolution.base_scale_factor();
+    let desired = if base_scale > 1.5 { Some(1.5) } else { None };
+    if window.resolution.scale_factor_override() != desired {
+        window.resolution.set_scale_factor_override(desired);
+    }
 }
 
 fn setup_camera(mut commands: Commands) {
@@ -525,7 +547,7 @@ fn simulation_and_input_system(
         }
     }
 
-    let real_dt = time.delta_secs().clamp(0.001, 0.05);
+    let real_dt = time.delta_secs().clamp(0.001, 1.0 / 30.0);
     let sim_dt = real_dt * sim.detector.time_scale;
 
     let input = if let Some((seq, ref mut t)) = sim.active_demo {
@@ -681,7 +703,7 @@ fn sync_visuals_and_hud_system(
     smear_materials: ResMut<Assets<CharacterSmearMaterial>>,
     rig: Res<CharacterSkeletonRig>,
     sim: Res<SimState>,
-    hud_state: Res<HudState>,
+    mut hud_state: ResMut<HudState>,
     mut touch: ResMut<TouchControlState>,
     transform_q: Query<
         &mut Transform,
@@ -701,6 +723,14 @@ fn sync_visuals_and_hud_system(
     >,
     hud_q: HudQueries,
 ) {
+    let raw_ms = time.delta_secs() * 1000.0;
+    if raw_ms > 0.0 {
+        hud_state.smoothed_frame_ms = if hud_state.smoothed_frame_ms <= 0.0 {
+            raw_ms
+        } else {
+            hud_state.smoothed_frame_ms * 0.88 + raw_ms * 0.12
+        };
+    }
     touch.can_get_up = sim.telemetry.can_get_up;
     touch.limbs_disabled = sim.telemetry.fall_phase != FallPhase::None;
     let _ = sync_character_visuals(&sim.world, &rig, transform_q);
@@ -963,7 +993,7 @@ fn camera_follow_system(
     } else if is_steer_video {
         1.0 / STEER_FPS
     } else {
-        time.delta_secs().clamp(0.001, 0.05)
+        time.delta_secs().clamp(0.001, 1.0 / 30.0)
     };
 
     // Mouse-drag orbit around the head (Right/Middle drag anywhere, or Left drag when touch pad is hidden)

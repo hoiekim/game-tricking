@@ -16,11 +16,12 @@ const PI: f32 = 3.14159265;
 const INV_SQRT2: f32 = 0.70710678;
 
 fn lin_to_perceptual(c: vec3<f32>) -> vec3<f32> {
-    return pow(max(c, vec3<f32>(0.0)), vec3<f32>(0.45454545));
+    return sqrt(max(c, vec3<f32>(0.0)));
 }
 
 fn perceptual_to_lin(c: vec3<f32>) -> vec3<f32> {
-    return pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2));
+    let clamped = max(c, vec3<f32>(0.0));
+    return clamped * clamped;
 }
 
 fn sample_perceptual(uv: vec2<f32>) -> vec3<f32> {
@@ -49,35 +50,19 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-/// Multi-scale inline smoothed structure tensor (1px + 2.2px Sobel) for silky brush flow alignment.
+/// Fast 4-tap bilinear central-difference structure tensor (1.5px offset leverages Linear sampler).
 fn compute_structure_tensor(uv: vec2<f32>, texel: vec2<f32>) -> vec3<f32> {
-    var jxx = 0.0;
-    var jyy = 0.0;
-    var jxy = 0.0;
+    let d = texel * 1.5;
 
-    for (var s = 0; s < 2; s = s + 1) {
-        let step_px = select(2.2, 1.0, s == 0);
-        let w = select(0.55, 1.0, s == 0);
-        let d = texel * step_px;
+    let cl = sample_perceptual(uv + vec2<f32>(-d.x, 0.0));
+    let cr = sample_perceptual(uv + vec2<f32>( d.x, 0.0));
+    let ct = sample_perceptual(uv + vec2<f32>(0.0, -d.y));
+    let cb = sample_perceptual(uv + vec2<f32>(0.0,  d.y));
 
-        let c00 = sample_perceptual(uv + vec2<f32>(-d.x, -d.y));
-        let c10 = sample_perceptual(uv + vec2<f32>( 0.0, -d.y));
-        let c20 = sample_perceptual(uv + vec2<f32>( d.x, -d.y));
-        let c01 = sample_perceptual(uv + vec2<f32>(-d.x,  0.0));
-        let c21 = sample_perceptual(uv + vec2<f32>( d.x,  0.0));
-        let c02 = sample_perceptual(uv + vec2<f32>(-d.x,  d.y));
-        let c12 = sample_perceptual(uv + vec2<f32>( 0.0,  d.y));
-        let c22 = sample_perceptual(uv + vec2<f32>( d.x,  d.y));
+    let sx = cr - cl;
+    let sy = cb - ct;
 
-        let sx = (-c00 - 2.0 * c01 - c02 + c20 + 2.0 * c21 + c22) * 0.25;
-        let sy = (-c00 - 2.0 * c10 - c20 + c02 + 2.0 * c12 + c22) * 0.25;
-
-        jxx += dot(sx, sx) * w;
-        jyy += dot(sy, sy) * w;
-        jxy += dot(sx, sy) * w;
-    }
-
-    return vec3<f32>(jxx, jyy, jxy);
+    return vec3<f32>(dot(sx, sx), dot(sy, sy), dot(sx, sy));
 }
 
 @fragment
@@ -111,40 +96,43 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let rad_a = base_radius * (alpha + anisotropy) / alpha;
     let rad_b = base_radius * alpha / (alpha + anisotropy);
 
-    // 2. 8-Sector Polynomial-Weighted Anisotropic Kuwahara Filter (single 7x7 grid = 49 taps)
+    // 2. 8-Sector Polynomial-Weighted Anisotropic Kuwahara Filter (2-ring 8-spoke = 16 taps; 21 total)
     var m: array<vec3<f32>, 8>;
     var s: array<vec3<f32>, 8>;
     var wsum: array<f32, 8>;
 
-    for (var k = 0; k < 8; k = k + 1) {
-        m[k] = vec3<f32>(0.0);
-        s[k] = vec3<f32>(0.0);
-        wsum[k] = 0.0;
-    }
-
     // Center pixel belongs equally to all sectors with modest weight so fine features stay anchored
-    let c_w = 0.18;
+    let c_w = 0.12;
+    let orig2 = orig * orig;
     for (var k = 0; k < 8; k = k + 1) {
-        m[k] += orig * c_w;
-        s[k] += orig * orig * c_w;
-        wsum[k] += c_w;
+        m[k] = orig * c_w;
+        s[k] = orig2 * c_w;
+        wsum[k] = c_w;
     }
 
     const ZETA: f32 = 0.333333;
     const ETA: f32 = 3.77;
 
-    for (var iy = -3; iy <= 3; iy = iy + 1) {
-        for (var ix = -3; ix <= 3; ix = ix + 1) {
-            if (ix == 0 && iy == 0) {
-                continue;
-            }
-            // Normalized unit-disk coordinates in brush-aligned local frame
-            let vx = f32(ix) / 3.0;
-            let vy = f32(iy) / 3.0;
-            let r2 = vx * vx + vy * vy;
-            if (r2 > 1.08) {
-                continue;
-            }
+    var spokes = array<vec2<f32>, 8>(
+        vec2<f32>( 0.0,        1.0),
+        vec2<f32>( INV_SQRT2,  INV_SQRT2),
+        vec2<f32>(-1.0,        0.0),
+        vec2<f32>(-INV_SQRT2,  INV_SQRT2),
+        vec2<f32>( 0.0,       -1.0),
+        vec2<f32>(-INV_SQRT2, -INV_SQRT2),
+        vec2<f32>( 1.0,        0.0),
+        vec2<f32>( INV_SQRT2, -INV_SQRT2),
+    );
+
+    for (var ring = 0; ring < 2; ring = ring + 1) {
+        let r = select(0.96, 0.50, ring == 0);
+        // Precomputed exp(-2.75 * r^2) for r = 0.50 (0.502831) and r = 0.96 (0.079309)
+        let radial = select(0.079309, 0.502831, ring == 0);
+
+        for (var d = 0; d < 8; d = d + 1) {
+            let spoke = spokes[d];
+            let vx = spoke.x * r;
+            let vy = spoke.y * r;
 
             // Map local ellipse coordinates into screen-space offset aligned with tangent flow
             let local_px = vec2<f32>(vx * rad_a, vy * rad_b);
@@ -155,7 +143,6 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
             let col = sample_perceptual(uv + screen_offset);
             let col2 = col * col;
-            let radial = exp(-2.75 * r2);
 
             // Axis-aligned sectors (0, 2, 4, 6)
             let vxx = vx * vx;
@@ -199,7 +186,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    // Smooth inverse-variance sector blending (q = 8 sharpness yields crisp painted planes)
+    // Smooth inverse-variance sector blending (sharp x^4.5 weighting yields crisp painted planes)
     var kuwahara = vec3<f32>(0.0);
     var total_w = 0.0;
     var mean_all = vec3<f32>(0.0);
@@ -209,7 +196,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let var_vec = max(s[k] / denom - mean_k * mean_k, vec3<f32>(0.0));
         let sigma2 = luma(var_vec);
         // Sharp inverse-variance weighting snaps pixels into confident flat-brush gouache planes
-        let wk = 1.0 / (1.0 + pow(max(0.0, 1300.0 * sigma2), 4.6));
+        let x = max(0.0, 1300.0 * sigma2);
+        let x2 = x * x;
+        let wk = 1.0 / (1.0 + x2 * x2 * sqrt(x));
         kuwahara += mean_k * wk;
         total_w += wk;
         mean_all += mean_k * 0.125;

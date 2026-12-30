@@ -47,7 +47,7 @@ fn voronoi_brush_plane(uv: vec2<f32>) -> vec3<f32> {
     let n = floor(uv);
     let f = fract(uv);
     var best_d = 8.0;
-    var best_id = vec2<f32>(0.0);
+    var best_cell = n;
 
     for (var j = -1; j <= 1; j = j + 1) {
         for (var i = -1; i <= 1; i = i + 1) {
@@ -58,10 +58,11 @@ fn voronoi_brush_plane(uv: vec2<f32>) -> vec3<f32> {
             let d = r.x * r.x * 0.48 + r.y * r.y * 1.55;
             if (d < best_d) {
                 best_d = d;
-                best_id = hash22(cell + vec2<f32>(13.7, 29.3));
+                best_cell = cell;
             }
         }
     }
+    let best_id = hash22(best_cell + vec2<f32>(13.7, 29.3));
     let dab = hash21(best_id * 19.3 + vec2<f32>(4.1, 7.9));
     return vec3<f32>(best_id.x - 0.5, best_id.y - 0.5, dab - 0.5);
 }
@@ -71,13 +72,24 @@ fn triplanar_brush_field(wp: vec3<f32>, n: vec3<f32>, scale: f32) -> vec3<f32> {
     let an = abs(n);
     let w = an / max(an.x + an.y + an.z, 1e-4);
 
-    let uv_x = vec2<f32>(wp.z * 0.72 + wp.y * 0.24, wp.y * 1.85 - wp.z * 0.22) * scale;
-    let uv_y = vec2<f32>(wp.x * 0.80 + wp.z * 0.25, wp.z * 1.80 - wp.x * 0.25) * scale;
-    let uv_z = vec2<f32>(wp.x * 0.72 + wp.y * 0.24, wp.y * 1.85 - wp.x * 0.22) * scale;
-
-    return voronoi_brush_plane(uv_x) * w.x
-         + voronoi_brush_plane(uv_y) * w.y
-         + voronoi_brush_plane(uv_z) * w.z;
+    var acc = vec3<f32>(0.0);
+    var w_sum = 0.0;
+    if (w.x >= 0.05) {
+        let uv_x = vec2<f32>(wp.z * 0.72 + wp.y * 0.24, wp.y * 1.85 - wp.z * 0.22) * scale;
+        acc += voronoi_brush_plane(uv_x) * w.x;
+        w_sum += w.x;
+    }
+    if (w.y >= 0.05) {
+        let uv_y = vec2<f32>(wp.x * 0.80 + wp.z * 0.25, wp.z * 1.80 - wp.x * 0.25) * scale;
+        acc += voronoi_brush_plane(uv_y) * w.y;
+        w_sum += w.y;
+    }
+    if (w.z >= 0.05) {
+        let uv_z = vec2<f32>(wp.x * 0.72 + wp.y * 0.24, wp.y * 1.85 - wp.x * 0.22) * scale;
+        acc += voronoi_brush_plane(uv_z) * w.z;
+        w_sum += w.z;
+    }
+    return acc / max(w_sum, 1e-4);
 }
 
 /// Soft chroma-preserving highlight rolloff keeping sunlit stone creamy ivory-gold and preventing
