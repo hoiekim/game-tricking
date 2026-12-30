@@ -519,7 +519,7 @@ pub fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                      - CART-FRONT:    The same, but tap [Q/E], let go, then [Shift] (+ [I]: faster)\n\
                      - BACKFLIP:      [K] + [U] + [Space] together -> Tuck [Shift]\n\
                      - FRONTFLIP:     Run [W] -> [I] + [Space] together -> Tuck [Shift]\n\
-                     - SIDEFLIP:      Run [W] -> [J/L] + [Space] together -> Tuck [Shift]\n\
+                     - SIDEFLIP:      Run [W] -> [J/L] + [Space] together -> Hold Tuck [Shift], let go to land\n\
                      - B-TWIST:       Run [W] -> Dip [I] + Head [Q/E] + [Space] -> Wrap [Shift + Q/E]\n\
                      - WALL-KICK FLIP:Jump at Wall -> [Space + K/Q] -> Tuck [Shift]\n\
                      - SPEED VAULT:   Sprint at Crate or Gold Rail -> Hold [O] + [Space]\n\

@@ -111,6 +111,7 @@ A flip starts from a body part that is still moving when the feet push: press th
   - Head `[Q/E]` held alone turns the jump around upright, without a flip. Tuck `[Shift]` alone: a jump with the knees up. No keys: just a jump.
   - The head has to turn before the feet leave the floor: without a throw from the floor, nothing flips in the air. The tuck after a tap may come up to about a quarter of a second after take-off.
 - **Backflip / Frontflip / Sideflip**: Arch `[K]` / Bend `[I]` / Roll `[J/L]` pressed together with `[Space]` -> Tuck `[Shift]` in the air (without it the flip doesn't come all the way round) -> release to land.
+  - **Sideflip timing**: It needs a run, and nothing in the air is done for you. The body is folded only while `[Shift]` is held, and opens when you let go: too early and it stops short on its side, too late and it goes over too far. Let go when the head has just come past straight down. A slower run jumps lower and turns less, so hold on a little longer.
 - **Butterfly Twist (B-Twist)**: Run `[W]` -> Dip `[I]` + Head `[Q/E]` + `[Space]` -> Wrap `[Shift + Q/E]`.
 - **Wall-Kick Flip**: Jump toward any brick wall -> Tap `[Space + K/Q]` on wall contact -> Tuck `[Shift]`.
 - **Speed Vault (1.0x Full Speed)**: Sprint at the teal crate or gold steel rail -> Hold `[O]` Plant + `[Space]`.

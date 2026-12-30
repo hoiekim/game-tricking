@@ -32,7 +32,7 @@ fn front_flip(t: f32) -> LimbInput {
 
 fn side_flip(t: f32) -> LimbInput {
     let lean = LimbInput { torso_roll: 1.0, ..Default::default() };
-    running_trick(t, lean, lean, 1.02)
+    running_trick(t, lean, lean, 1.16)
 }
 
 fn butterfly_twist(t: f32) -> LimbInput {
