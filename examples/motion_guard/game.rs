@@ -28,7 +28,7 @@ use game_tricking::character::{
 };
 use game_tricking::environment::spawn_warehouse_environment;
 use game_tricking::get_up::BonePose;
-use game_tricking::shaders::PainterlyMaterial;
+use game_tricking::shaders::{CharacterSmearMaterial, PainterlyMaterial};
 
 use super::player_view::Eye;
 
@@ -148,6 +148,7 @@ fn film(shots: Vec<Shot>, repo: &Path) -> Result<(), String> {
                 .disable::<WinitPlugin>(),
             ScheduleRunnerPlugin::run_loop(Duration::ZERO),
             MaterialPlugin::<PainterlyMaterial>::default(),
+            MaterialPlugin::<CharacterSmearMaterial>::default(),
         ))
         .insert_resource(Film {
             shots,

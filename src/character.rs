@@ -1,7 +1,8 @@
 use bevy::{
+    pbr::NotShadowCaster,
     prelude::*,
     render::{
-        mesh::Indices,
+        mesh::{skinning::SkinnedMesh, Indices},
         render_asset::RenderAssetUsages,
         render_resource::PrimitiveTopology,
         view::NoFrustumCulling,
@@ -10,10 +11,10 @@ use bevy::{
 
 use crate::{
     falling::FallPhase,
-    physics::{BodyPart, ParkourWorld, PhysicsTelemetry},
+    physics::{BodyPart, BodyPoseSnapshot, ParkourWorld, PhysicsTelemetry},
     shaders::{
-        character_stylized_pbr_mat, create_contact_shadow_texture, create_dry_brush_smear_texture,
-        create_dust_flick_texture, PainterlyMaterial,
+        character_smear_pbr_mat, create_contact_shadow_texture, create_dry_brush_smear_texture,
+        create_dust_flick_texture, CharacterSmearMaterial,
     },
     tricks::TrickDetector,
 };
@@ -25,7 +26,7 @@ pub struct RiggedCharacterRoot;
 #[derive(Component)]
 pub struct ContactShadow;
 
-/// Velocity-aligned aerodynamic motion streak emitted from hands & feet during mid-trick slow-mo.
+/// Legacy velocity-aligned streak component kept for compatibility.
 #[derive(Component)]
 pub struct MotionTrailOrb {
     pub age: f32,
@@ -181,6 +182,10 @@ pub struct CharacterSkeletonRig {
     pub root_parent_world_pos: Vec3,
     /// Height (Y) of the Pelvis bone head in bind pose (feet flush at Y=0.0).
     pub pelvis_bind_y: f32,
+    /// Live CharacterSmearMaterial handles attached to the character's skinned glTF mesh primitives.
+    pub smear_materials: Vec<Handle<CharacterSmearMaterial>>,
+    /// Exact glTF skin joint index (`vertex.joint_indices`) -> `RigBone` mapping.
+    pub skin_joint_to_bone: [Option<RigBone>; 24],
 }
 
 impl Default for CharacterSkeletonRig {
@@ -193,6 +198,8 @@ impl Default for CharacterSkeletonRig {
             root_parent_world_rot: Quat::IDENTITY,
             root_parent_world_pos: Vec3::ZERO,
             pelvis_bind_y: 0.92,
+            smear_materials: Vec::new(),
+            skin_joint_to_bone: [None; 24],
         }
     }
 }
@@ -273,7 +280,7 @@ pub fn spawn_parkour_character(
     let smear_tex = images.add(create_dry_brush_smear_texture());
     let dust_flick_tex = images.add(create_dust_flick_texture());
 
-    // Clean streamlined translucent painterly motion sweeps (zero rusty-brown tufts or dirty smudges!)
+    // Legacy streak material handles kept for impact sparks/accents
     let warm_mat = std_materials.add(StandardMaterial {
         base_color: Color::srgba(1.0, 0.94, 0.78, 0.34),
         base_color_texture: Some(smear_tex.clone()),
@@ -282,7 +289,6 @@ pub fn spawn_parkour_character(
         cull_mode: None,
         ..default()
     });
-    // Leg / foot kick sweep: sleek translucent warm ivory-crimson air trail
     let coral_mat = std_materials.add(StandardMaterial {
         base_color: Color::srgba(0.98, 0.88, 0.74, 0.38),
         base_color_texture: Some(smear_tex.clone()),
@@ -291,7 +297,6 @@ pub fn spawn_parkour_character(
         cull_mode: None,
         ..default()
     });
-    // Combo streak: crisp translucent cerulean-ivory air sweep
     let cyan_mat = std_materials.add(StandardMaterial {
         base_color: Color::srgba(0.68, 0.90, 0.98, 0.38),
         base_color_texture: Some(smear_tex.clone()),
@@ -391,17 +396,25 @@ fn compute_hierarchy_world_pose(
 }
 
 /// Discovers all 21 glTF armature bones once the scene spawns and upgrades both Head & Body
-/// glTF materials to our full-PBR AAA stylized character shader (preserving BaseColor, Normal,
-/// Metallic/Roughness maps).
+/// glTF skinned meshes to our 21-bone opaque drybrush smear shader (preserving BaseColor, Normal,
+/// Metallic/Roughness maps) while recording exact glTF skin joint -> RigBone indices.
 pub fn setup_rigged_character_system(
     mut commands: Commands,
     mut rig: ResMut<CharacterSkeletonRig>,
     named_q: Query<(Entity, &Name)>,
     transforms_q: Query<&Transform>,
     parents_q: Query<&Parent>,
-    mesh_q: Query<(Entity, &MeshMaterial3d<StandardMaterial>, Option<&Name>), With<Mesh3d>>,
+    mesh_q: Query<
+        (
+            Entity,
+            &MeshMaterial3d<StandardMaterial>,
+            Option<&Name>,
+            Option<&SkinnedMesh>,
+        ),
+        With<Mesh3d>,
+    >,
     mut std_materials: ResMut<Assets<StandardMaterial>>,
-    mut painterly_materials: ResMut<Assets<PainterlyMaterial>>,
+    mut smear_materials: ResMut<Assets<CharacterSmearMaterial>>,
 ) {
     // 1. Discover all 21 skeleton bone entities once spawned
     if !rig.ready {
@@ -444,11 +457,11 @@ pub fn setup_rigged_character_system(
         }
     }
 
-    // 2. Upgrade character mesh primitives to AAA Stylized Satin PBR (preserving all normal/MR maps!)
+    // 2. Upgrade character mesh primitives to CharacterSmearMaterial (opaque 21-bone drybrush smear!)
     if rig.ready && !rig.materials_upgraded {
         let mut upgraded_count = 0usize;
 
-        for (entity, mat_handle, name_opt) in &mesh_q {
+        for (entity, mat_handle, name_opt, skinned_opt) in &mesh_q {
             let Some(std_mat) = std_materials.get(&mat_handle.0).cloned() else {
                 continue;
             };
@@ -475,6 +488,20 @@ pub fn setup_rigged_character_system(
 
             commands.entity(entity).insert(NoFrustumCulling);
 
+            // Capture exact glTF skin joint index -> RigBone mapping from SkinnedMesh::joints
+            if let Some(skinned) = skinned_opt {
+                for (skin_idx, &joint_ent) in skinned.joints.iter().enumerate().take(24) {
+                    if rig.skin_joint_to_bone[skin_idx].is_none() {
+                        for bone in RigBone::ALL {
+                            if rig.bones[bone as usize] == Some(joint_ent) {
+                                rig.skin_joint_to_bone[skin_idx] = Some(bone);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
             let is_outline = name_opt
                 .map(|n| n.as_str().contains("Outline"))
                 .unwrap_or(false)
@@ -485,7 +512,8 @@ pub fn setup_rigged_character_system(
                 let _ = &mut std_materials;
                 commands.entity(entity).insert(Visibility::Hidden);
             } else {
-                let char_mat = painterly_materials.add(character_stylized_pbr_mat(std_mat));
+                let char_mat = smear_materials.add(character_smear_pbr_mat(std_mat));
+                rig.smear_materials.push(char_mat.clone());
                 commands
                     .entity(entity)
                     .remove::<MeshMaterial3d<StandardMaterial>>()
@@ -496,9 +524,10 @@ pub fn setup_rigged_character_system(
 
         if upgraded_count > 0 {
             rig.materials_upgraded = true;
+            let mapped = rig.skin_joint_to_bone.iter().filter(|b| b.is_some()).count();
             info!(
-                "Upgraded {} AAA character mesh primitive(s) with full PBR Normal + MetallicRoughness maps",
-                upgraded_count
+                "Upgraded {} AAA character mesh primitive(s) with 21-bone opaque drybrush smear shader ({} skin joints mapped)",
+                upgraded_count, mapped
             );
         }
     }
@@ -1238,6 +1267,8 @@ fn apply_gait_profile(world: &ParkourWorld, bones: [Quat; RigBone::COUNT]) -> [Q
 /// Drives all 21 glTF armature bones every frame from the Rapier 3D articulated rigid bodies PLUS
 /// biomechanical secondary articulation (Spine/Chest S-curve, Neck/Head curvature, Clavicle shrug
 /// & protraction, 3-phase Foot/Toe gait roll, pointed airborne feet, and flat palm contact!).
+/// Returns the rendered `BonePose` when the rig is ready so visual effects (such as painterly
+/// drybrush limb smears) lock cleanly onto the exact rendered joints.
 pub fn sync_character_visuals(
     world: &ParkourWorld,
     rig: &CharacterSkeletonRig,
@@ -1245,9 +1276,13 @@ pub fn sync_character_visuals(
         &mut Transform,
         (Without<MotionTrailOrb>, Without<VfxParticle>, Without<ContactShadow>),
     >,
-) {
+) -> Option<crate::get_up::BonePose> {
     if rig.ready {
-        show_pose(&world.rendered_bones(), rig, &mut transform_q);
+        let pose = world.rendered_bones();
+        show_pose(&pose, rig, &mut transform_q);
+        Some(pose)
+    } else {
+        None
     }
 }
 
@@ -1293,12 +1328,206 @@ pub fn show_pose(
     }
 }
 
-/// Updates dynamic ground contact shadow, velocity-aligned kinetic trick streaks, landing dust bursts,
-/// hand-plant chalk puffs, and wall-kick sparks!
+#[inline]
+fn snap_part_mat(snap: &BodyPoseSnapshot, part: BodyPart) -> (Vec3, Quat) {
+    let p = snap.parts[part as usize];
+    (
+        Vec3::from_array(p.translation),
+        Quat::from_xyzw(p.rotation[0], p.rotation[1], p.rotation[2], p.rotation[3]).normalize(),
+    )
+}
+
+/// Computes an approximate world-space rigid transform `(R, T)` for any of the 21 `RigBone`s
+/// from a `BodyPoseSnapshot`. Because the smear shader uses relative deltas `W_past * W_now^-1`,
+/// any constant local offset between a glTF bone origin and its parent rigid body cancels out
+/// identically!
+fn snapshot_bone_world_mat(snap: &BodyPoseSnapshot, bone: RigBone) -> Mat4 {
+    let leg_mat = |side: usize, is_shin: bool, part: BodyPart| -> Mat4 {
+        let (mut pos, mut rot) = snap_part_mat(snap, part);
+        let (hip, knee, ankle, w) = snap.leg_override[side];
+        if w > 0.01 {
+            let v_hip = Vec3::from_array(hip);
+            let v_knee = Vec3::from_array(knee);
+            let v_ankle = Vec3::from_array(ankle);
+            let (seg_mid, seg_dir) = if is_shin {
+                (v_knee.lerp(v_ankle, 0.5), (v_ankle - v_knee).normalize_or(Vec3::NEG_Y))
+            } else {
+                (v_hip.lerp(v_knee, 0.5), (v_knee - v_hip).normalize_or(Vec3::NEG_Y))
+            };
+            let phys_dir = (rot * Vec3::NEG_Y).normalize_or(Vec3::NEG_Y);
+            let dq = Quat::from_rotation_arc(phys_dir, seg_dir);
+            let target_rot = (dq * rot).normalize();
+            pos = pos.lerp(seg_mid, w);
+            rot = rot.slerp(target_rot, w).normalize();
+        }
+        Mat4::from_rotation_translation(rot, pos)
+    };
+
+    let blend_parts = |a: BodyPart, b: BodyPart, t: f32| -> Mat4 {
+        let (pa, qa) = snap_part_mat(snap, a);
+        let (pb, qb) = snap_part_mat(snap, b);
+        Mat4::from_rotation_translation(qa.slerp(qb, t).normalize(), pa.lerp(pb, t))
+    };
+
+    match bone {
+        RigBone::Pelvis => {
+            let (p, q) = snap_part_mat(snap, BodyPart::Pelvis);
+            Mat4::from_rotation_translation(q, p)
+        }
+        RigBone::Spine => blend_parts(BodyPart::Pelvis, BodyPart::Torso, 0.5),
+        RigBone::Chest => {
+            let (p, q) = snap_part_mat(snap, BodyPart::Torso);
+            Mat4::from_rotation_translation(q, p)
+        }
+        RigBone::Neck => blend_parts(BodyPart::Torso, BodyPart::Head, 0.55),
+        RigBone::Head => {
+            let (p, q) = snap_part_mat(snap, BodyPart::Head);
+            Mat4::from_rotation_translation(q, p)
+        }
+        RigBone::LeftClavicle => blend_parts(BodyPart::Torso, BodyPart::LeftUpperArm, 0.45),
+        RigBone::LeftUpperArm => {
+            let (p, q) = snap_part_mat(snap, BodyPart::LeftUpperArm);
+            Mat4::from_rotation_translation(q, p)
+        }
+        RigBone::LeftForearm | RigBone::LeftHand => {
+            let (p, q) = snap_part_mat(snap, BodyPart::LeftForearm);
+            Mat4::from_rotation_translation(q, p)
+        }
+        RigBone::RightClavicle => blend_parts(BodyPart::Torso, BodyPart::RightUpperArm, 0.45),
+        RigBone::RightUpperArm => {
+            let (p, q) = snap_part_mat(snap, BodyPart::RightUpperArm);
+            Mat4::from_rotation_translation(q, p)
+        }
+        RigBone::RightForearm | RigBone::RightHand => {
+            let (p, q) = snap_part_mat(snap, BodyPart::RightForearm);
+            Mat4::from_rotation_translation(q, p)
+        }
+        RigBone::LeftThigh => leg_mat(0, false, BodyPart::LeftThigh),
+        RigBone::LeftShin | RigBone::LeftFoot | RigBone::LeftToe => {
+            leg_mat(0, true, BodyPart::LeftShin)
+        }
+        RigBone::RightThigh => leg_mat(1, false, BodyPart::RightThigh),
+        RigBone::RightShin | RigBone::RightFoot | RigBone::RightToe => {
+            leg_mat(1, true, BodyPart::RightShin)
+        }
+    }
+}
+
+/// Uploads per-bone curved quadratic Bezier motion deltas (`delta_mid[24]`, `delta_old[24]`) and
+/// per-bone weights directly to the live skinned character's `CharacterSmearMaterial` so the
+/// character's OWN 3D geometry (legs, arms, torso, pelvis, head & hair) smears with 100% opaque
+/// drybrush cutout erosion!
+fn update_character_smear_uniforms(
+    rig: &CharacterSkeletonRig,
+    smear_materials: &mut Assets<CharacterSmearMaterial>,
+    world: &ParkourWorld,
+    detector: &TrickDetector,
+    telem: &PhysicsTelemetry,
+) {
+    if rig.smear_materials.is_empty() {
+        return;
+    }
+
+    let history = &world.visual.smear_history;
+    let Some(now_snap) = history.latest().copied() else {
+        return;
+    };
+
+    let expressive = detector.is_mid_trick() || !telem.feet_grounded;
+    let in_roll = world.safety_roll.is_active();
+    let (age_mid, age_old, min_dist, max_dist, global_strength, bristle_scale) = if now_snap.is_down {
+        (0.020_f32, 0.044_f32, 0.35_f32, 0.25_f32, 0.0_f32, 1.0_f32)
+    } else if in_roll {
+        (0.024_f32, 0.052_f32, 0.085_f32, 0.24_f32, 0.84_f32, 1.0_f32)
+    } else if expressive {
+        // Expressive curved kick/spin arc (~24..36 cm soft-capped) so tucked corkscrews & open kicks both read boldly
+        (0.025_f32, 0.056_f32, 0.070_f32, 0.36_f32, 1.0_f32, 1.0_f32)
+    } else {
+        (0.019_f32, 0.040_f32, 0.15_f32, 0.26_f32, 0.86_f32, 1.0_f32)
+    };
+
+    let mid_snap = history.sample_at_age(age_mid).unwrap_or(now_snap);
+    let old_snap = history.sample_at_age(age_old).unwrap_or(mid_snap);
+
+    let mut delta_mid = [Mat4::IDENTITY; 24];
+    let mut delta_old = [Mat4::IDENTITY; 24];
+    let mut weights_flat = [0.0_f32; 24];
+
+    for skin_idx in 0..24 {
+        let Some(bone) = rig.skin_joint_to_bone[skin_idx] else {
+            continue;
+        };
+        let w_now = snapshot_bone_world_mat(&now_snap, bone);
+        let w_mid = snapshot_bone_world_mat(&mid_snap, bone);
+        let w_old = snapshot_bone_world_mat(&old_snap, bone);
+        let inv_now = w_now.inverse();
+        delta_mid[skin_idx] = w_mid * inv_now;
+        delta_old[skin_idx] = w_old * inv_now;
+
+        let [l_hand_p, r_hand_p, l_foot_p, r_foot_p] = now_snap.planted;
+        // Per-part smear hierarchy:
+        // - Distal kicking shins/forearms carry dramatic curved drybrush streaks
+        // - Hands stay compact & cohesive (no crab-claw finger spikes; matches punching fist in photo-1.jpg)
+        // - Chest/Spine/Pelvis & back hair carry kinetic corkscrew/roll spin energy while front face stays 98% locked
+        let hand_cap = if in_roll { 0.34 } else { 0.44 };
+        let arm_cap = if in_roll { 0.48 } else { 0.74 };
+        let foot_cap = if in_roll { 0.42 } else { 0.58 };
+        let toe_cap = if in_roll { 0.18 } else { 0.22 };
+        let w = match bone {
+            RigBone::Pelvis => if in_roll { 0.22 } else { 0.22 },
+            RigBone::Spine => if in_roll { 0.28 } else { 0.28 },
+            RigBone::Chest => if in_roll { 0.38 } else { 0.42 },
+            RigBone::Neck => 0.28,
+            RigBone::Head => 0.42,
+            RigBone::LeftClavicle => if in_roll { 0.36 } else { 0.42 },
+            RigBone::LeftUpperArm => if l_hand_p { 0.04 } else { arm_cap * 0.74 },
+            RigBone::LeftForearm => if l_hand_p { 0.0 } else { arm_cap },
+            RigBone::LeftHand => if l_hand_p { 0.0 } else { hand_cap },
+            RigBone::RightClavicle => if in_roll { 0.36 } else { 0.42 },
+            RigBone::RightUpperArm => if r_hand_p { 0.04 } else { arm_cap * 0.74 },
+            RigBone::RightForearm => if r_hand_p { 0.0 } else { arm_cap },
+            RigBone::RightHand => if r_hand_p { 0.0 } else { hand_cap },
+            RigBone::LeftThigh => if l_foot_p { 0.04 } else { 0.54 },
+            RigBone::LeftShin => if l_foot_p { 0.0 } else { 0.94 },
+            RigBone::LeftFoot => if l_foot_p { 0.0 } else { foot_cap },
+            RigBone::LeftToe => if l_foot_p { 0.0 } else { toe_cap },
+            RigBone::RightThigh => if r_foot_p { 0.04 } else { 0.54 },
+            RigBone::RightShin => if r_foot_p { 0.0 } else { 0.94 },
+            RigBone::RightFoot => if r_foot_p { 0.0 } else { foot_cap },
+            RigBone::RightToe => if r_foot_p { 0.0 } else { toe_cap },
+        };
+        weights_flat[skin_idx] = w;
+    }
+
+    let joint_weights: [Vec4; 6] = std::array::from_fn(|g| {
+        Vec4::new(
+            weights_flat[g * 4],
+            weights_flat[g * 4 + 1],
+            weights_flat[g * 4 + 2],
+            weights_flat[g * 4 + 3],
+        )
+    });
+
+    for handle in &rig.smear_materials {
+        if let Some(mat) = smear_materials.get_mut(handle) {
+            let s = &mut mat.extension.smear;
+            s.delta_mid = delta_mid;
+            s.delta_old = delta_old;
+            s.smear_params = Vec4::new(global_strength, min_dist, max_dist, bristle_scale);
+            s.joint_weights = joint_weights;
+        }
+    }
+}
+
+/// Updates dynamic ground contact shadow, full-body 21-bone opaque skinned-mesh drybrush smears,
+/// landing dust bursts, hand-plant chalk puffs, and wall-kick sparks!
 pub fn update_motion_trails(
     mut commands: Commands,
     time: Res<Time>,
     mut assets: ResMut<TrailAssets>,
+    rig: &CharacterSkeletonRig,
+    mut smear_materials: ResMut<Assets<CharacterSmearMaterial>>,
+    world: &ParkourWorld,
     detector: &TrickDetector,
     telem: &PhysicsTelemetry,
     mut orbs: Query<
@@ -1326,7 +1555,7 @@ pub fn update_motion_trails(
         stf.scale = Vec3::new(scale, scale, 1.0);
     }
 
-    // 2. Age & taper kinetic motion streaks
+    // 2. Age & despawn any legacy motion streak orbs
     for (entity, mut orb, mut tf) in &mut orbs {
         orb.age += dt;
         if orb.age >= orb.max_age {
@@ -1374,6 +1603,7 @@ pub fn update_motion_trails(
                 Transform::from_translation(center + Vec3::new(a.cos() * 0.14, 0.02, a.sin() * 0.14))
                     .with_rotation(Quat::from_rotation_x(-1.35) * Quat::from_rotation_z(a))
                     .with_scale(Vec3::splat(0.65)),
+                NotShadowCaster,
                 VfxParticle {
                     vel: Vec3::new(a.cos() * spd, 0.32 * intensity, a.sin() * spd),
                     age: 0.0,
@@ -1390,7 +1620,9 @@ pub fn update_motion_trails(
     if (telem.hands_grounded
         && !assets.prev_hands_grounded
         && !telem.wall_contact
-        && !telem.fall_phase.is_down()) || telem.just_vaulted {
+        && !telem.fall_phase.is_down())
+        || telem.just_vaulted
+    {
         let mid = (Vec3::from_array(telem.left_hand_pos) + Vec3::from_array(telem.right_hand_pos)) * 0.5;
         for i in 0..5 {
             let a = (i as f32 / 5.0) * std::f32::consts::TAU;
@@ -1400,6 +1632,7 @@ pub fn update_motion_trails(
                 Transform::from_translation(Vec3::new(mid.x, telem.ground_y + 0.035, mid.z))
                     .with_rotation(Quat::from_rotation_x(-1.38) * Quat::from_rotation_z(a))
                     .with_scale(Vec3::splat(0.55)),
+                NotShadowCaster,
                 VfxParticle {
                     vel: Vec3::new(a.cos() * 0.95, 0.18, a.sin() * 0.95),
                     age: 0.0,
@@ -1428,6 +1661,7 @@ pub fn update_motion_trails(
                 Mesh3d(assets.streak_mesh.clone()),
                 MeshMaterial3d(assets.spark_mat.clone()),
                 Transform::from_translation(origin).with_scale(Vec3::splat(0.45)),
+                NotShadowCaster,
                 VfxParticle {
                     vel: wn * 2.8 + spread,
                     age: 0.0,
@@ -1440,77 +1674,11 @@ pub fn update_motion_trails(
         }
     }
 
-    // 7. Cohesive garment-matched dry-brush motion smears hugging only fast-whipping limbs
-    //    (short 0.13s lifetime + jump guard eliminates detached floating fragments & torso furball!)
-    let lh = Vec3::from_array(telem.left_hand_pos);
-    let rh = Vec3::from_array(telem.right_hand_pos);
-    let lf = Vec3::from_array(telem.left_foot_pos);
-    let rf = Vec3::from_array(telem.right_foot_pos);
+    // 7. Upload 21-bone curved-trajectory smear uniforms directly onto the skinned character mesh!
+    update_character_smear_uniforms(rig, &mut smear_materials, world, detector, telem);
 
-    let mid_trick = detector.is_mid_trick();
-    let fast_flow = mid_trick || telem.speed_horiz > 4.8;
-    if fast_flow {
-        assets.timer += dt;
-        let interval = if mid_trick { 0.014 } else { 0.032 };
-        if assets.timer >= interval {
-            assets.timer = 0.0;
-            let (hand_mat, foot_mat, hand_thick, foot_thick, life) = if mid_trick {
-                let hm = if detector.combo_count >= 2 {
-                    assets.cyan_mat.clone()
-                } else {
-                    assets.warm_mat.clone()
-                };
-                (hm, assets.coral_mat.clone(), 0.50_f32, 0.84_f32, 0.13_f32)
-            } else {
-                (assets.dust_mat.clone(), assets.dust_mat.clone(), 0.34_f32, 0.38_f32, 0.11_f32)
-            };
-            let pairs = [
-                (lh, assets.prev_l_hand, hand_mat.clone(), hand_thick, life * 0.80, telem.hands_grounded, 0.034_f32),
-                (rh, assets.prev_r_hand, hand_mat, hand_thick, life * 0.80, telem.hands_grounded, 0.034_f32),
-                (lf, assets.prev_l_foot, foot_mat.clone(), foot_thick, life, telem.feet_grounded, 0.018_f32),
-                (rf, assets.prev_r_foot, foot_mat, foot_thick, life, telem.feet_grounded, 0.018_f32),
-            ];
-            for (cur, prev_opt, mat, thickness, max_age, is_planted, min_trick_step) in pairs {
-                if is_planted {
-                    continue;
-                }
-                let Some(prev) = prev_opt else {
-                    continue;
-                };
-                let delta = cur - prev;
-                let len = delta.length();
-                let min_step = if mid_trick { min_trick_step } else { 0.075 };
-                // Guard against large teleport/cut jumps so smears never detach or spike!
-                if len < min_step || len > 0.30 {
-                    continue;
-                }
-                let dir = delta / len;
-                let rot = Quat::from_rotation_arc(Vec3::Y, dir);
-                let stretch = if mid_trick {
-                    (len * 8.5).clamp(0.55, 1.35)
-                } else {
-                    (len * 2.8).clamp(0.40, 1.05)
-                };
-                let base_scale = Vec3::new(thickness, stretch, thickness);
-                let mid = cur - dir * (stretch * 0.14);
-                commands.spawn((
-                    Mesh3d(assets.streak_mesh.clone()),
-                    MeshMaterial3d(mat),
-                    Transform::from_translation(mid)
-                        .with_rotation(rot)
-                        .with_scale(base_scale),
-                    MotionTrailOrb {
-                        age: 0.0,
-                        max_age,
-                        base_scale,
-                    },
-                ));
-            }
-        }
-    }
-
-    assets.prev_l_hand = Some(lh);
-    assets.prev_r_hand = Some(rh);
-    assets.prev_l_foot = Some(lf);
-    assets.prev_r_foot = Some(rf);
+    assets.prev_l_hand = Some(Vec3::from_array(telem.left_hand_pos));
+    assets.prev_r_hand = Some(Vec3::from_array(telem.right_hand_pos));
+    assets.prev_l_foot = Some(Vec3::from_array(telem.left_foot_pos));
+    assets.prev_r_foot = Some(Vec3::from_array(telem.right_foot_pos));
 }
