@@ -54,10 +54,14 @@ pub type CharacterSmearMaterial = ExtendedMaterial<StandardMaterial, CharacterSm
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 #[allow(dead_code)]
 pub struct CharacterSmearUniform {
-    /// World-space relative transforms mapping current bone pose -> mid-arc (~45 ms ago).
+    /// World-space relative transforms mapping current bone pose -> past mid-arc.
     pub delta_mid: [Mat4; 24],
-    /// World-space relative transforms mapping current bone pose -> trailing-arc (~100 ms ago).
+    /// World-space relative transforms mapping current bone pose -> past trailing-arc.
     pub delta_old: [Mat4; 24],
+    /// World-space relative transforms mapping current bone pose -> velocity-predicted future mid-arc.
+    pub delta_fut_mid: [Mat4; 24],
+    /// World-space relative transforms mapping current bone pose -> velocity-predicted future leading-arc.
+    pub delta_fut: [Mat4; 24],
     /// x: global smear strength (0..1), y: min displacement threshold (m),
     /// z: max displacement clamp (m), w: bristle spatial frequency multiplier
     pub smear_params: Vec4,
@@ -70,6 +74,8 @@ impl Default for CharacterSmearUniform {
         Self {
             delta_mid: [Mat4::IDENTITY; 24],
             delta_old: [Mat4::IDENTITY; 24],
+            delta_fut_mid: [Mat4::IDENTITY; 24],
+            delta_fut: [Mat4::IDENTITY; 24],
             smear_params: Vec4::new(0.0, 0.22, 0.85, 1.0),
             joint_weights: [Vec4::ONE; 6],
         }

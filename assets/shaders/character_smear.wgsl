@@ -26,10 +26,14 @@ struct PainterlyToonUniform {
 };
 
 struct CharacterSmearUniform {
-    /// Relative world-space transforms mapping current bone space -> mid-arc, indexed by glTF joint.
+    /// Relative world-space transforms mapping current bone space -> past mid-arc, indexed by glTF joint.
     delta_mid: array<mat4x4<f32>, 24>,
-    /// Relative world-space transforms mapping current bone space -> trailing-arc, indexed by glTF joint.
+    /// Relative world-space transforms mapping current bone space -> past trailing-arc, indexed by glTF joint.
     delta_old: array<mat4x4<f32>, 24>,
+    /// Relative world-space transforms mapping current bone space -> velocity-predicted future mid-arc.
+    delta_fut_mid: array<mat4x4<f32>, 24>,
+    /// Relative world-space transforms mapping current bone space -> velocity-predicted future leading-arc.
+    delta_fut: array<mat4x4<f32>, 24>,
     /// x: global smear enable/strength, y: min displacement threshold (m), z: max displacement clamp (m), w: bristle scale
     smear_params: vec4<f32>,
     /// Per-joint smear weights [0..24] packed 4 per vec4 (0 = suppress e.g. planted limb, 1 = full smear).
@@ -65,12 +69,11 @@ struct SmearVertexOutput {
     @location(7) @interpolate(flat) visibility_range_dither: i32,
 #endif
     /// x: curved Bezier pull parameter s in [0, 1], y: world-space displacement (m),
-    /// z: local speed gate [0, 1], w: trailing-hemisphere dot (-dot(N, dir))
+    /// z: perpendicular camera-view alignment [0, 1], w: normalized smear wake parameter trail_t [0, 1]
     @location(8) smear_data: vec4<f32>,
-    /// Bind-pose object position (meters) for 100% swim-free gouache regions & bristle fiber projection
+    /// Bind-pose object position (meters) for 100% swim-free gouache regions & hand/face/torso guards
     @location(9) smear_bind: vec3<f32>,
-    /// Bind-pose unit axis strictly perpendicular to BOTH the motion vector AND the camera view ray:
-    /// `u_fiber = dot(smear_bind, normalize(smear_across))` is 100% CONSTANT along every stretched triangle!
+    /// World-space unit axis strictly perpendicular to BOTH the motion vector AND the camera view ray
     @location(10) smear_across: vec3<f32>,
 };
 
@@ -189,7 +192,7 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
     var smear_s = 0.0;
     var pull_dist = 0.0;
     var side_view = 0.0;
-    var trail_t = 0.0;
+    var signed_trail_t = 0.0;
     var across_ws_out = vec3<f32>(0.0, 1.0, 0.0);
 
 #ifdef SKINNED
@@ -209,45 +212,65 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                   + jw.y * smear.delta_old[j1]
                   + jw.z * smear.delta_old[j2]
                   + jw.w * smear.delta_old[j3];
+        let m_fmid = jw.x * smear.delta_fut_mid[j0]
+                   + jw.y * smear.delta_fut_mid[j1]
+                   + jw.z * smear.delta_fut_mid[j2]
+                   + jw.w * smear.delta_fut_mid[j3];
+        let m_fut = jw.x * smear.delta_fut[j0]
+                  + jw.y * smear.delta_fut[j1]
+                  + jw.z * smear.delta_fut[j2]
+                  + jw.w * smear.delta_fut[j3];
         let bone_wt = jw.x * get_joint_weight(j0)
                     + jw.y * get_joint_weight(j1)
                     + jw.z * get_joint_weight(j2)
                     + jw.w * get_joint_weight(j3);
 
-        var p_mid = (m_mid * vec4<f32>(world_pos, 1.0)).xyz;
-        var p_old = (m_old * vec4<f32>(world_pos, 1.0)).xyz;
+        var p_past_mid = (m_mid * vec4<f32>(world_pos, 1.0)).xyz;
+        var p_past_old = (m_old * vec4<f32>(world_pos, 1.0)).xyz;
+        var p_fut_mid  = (m_fmid * vec4<f32>(world_pos, 1.0)).xyz;
+        var p_fut_far  = (m_fut * vec4<f32>(world_pos, 1.0)).xyz;
 
-        let disp_old = world_pos - p_old;
-        let dist = length(disp_old);
+        let disp_past = world_pos - p_past_old;
+        let disp_fut  = p_fut_far - world_pos;
+        let dist_past = length(disp_past);
+        let dist_fut  = length(disp_fut);
+        // Central-difference tangent (P_fut - P_past) gives 2nd-order accurate instantaneous motion axis!
+        let disp_tot = disp_past + disp_fut;
+        let tot_len = length(disp_tot);
+        let eff_dist = max(dist_past, dist_fut);
 
-        if (dist > 0.001 && bone_wt > 0.001) {
-            let dir_world = disp_old / dist;
+        if (tot_len > 0.001 && eff_dist > 0.001 && bone_wt > 0.001) {
+            let dir_world = disp_tot / tot_len;
 
-            // Smooth saturating asymptotic cap: `max_d * tanh(dist / max_d)`
+            // Smooth saturating asymptotic caps for BOTH past and predicted-future curves
             let max_d = max(smear.smear_params.z, 0.05);
-            let soft_dist = max_d * tanh(dist / max_d);
-            let sc = soft_dist / dist;
-            p_mid = mix(world_pos, p_mid, sc);
-            p_old = mix(world_pos, p_old, sc);
+            if (dist_past > 1e-4) {
+                let sc_p = (max_d * tanh(dist_past / max_d)) / dist_past;
+                p_past_mid = mix(world_pos, p_past_mid, sc_p);
+                p_past_old = mix(world_pos, p_past_old, sc_p);
+            }
+            let max_d_fut = max_d * 0.82;
+            if (dist_fut > 1e-4) {
+                let sc_f = (max_d_fut * tanh(dist_fut / max_d_fut)) / dist_fut;
+                p_fut_mid = mix(world_pos, p_fut_mid, sc_f);
+                p_fut_far = mix(world_pos, p_fut_far, sc_f);
+            }
 
-            // 1. Protect front face + front skull + front bangs so face stays 100% crisp
-            let is_front_head = smoothstep(1.40, 1.46, vertex.position.y)
-                              * smoothstep(-0.055, 0.005, vertex.position.z);
-            // 2. Strongly clamp loose crop-top / waist belt hem so it NEVER spikes into a grey fin
-            let is_waist_hem = smoothstep(0.84, 0.91, vertex.position.y)
-                             * (1.0 - smoothstep(1.04, 1.14, vertex.position.y))
+            // 1. Protect front eyes/nose/mouth cleanly while freeing crown, side bangs & back hair to sweep boldly!
+            let is_front_head = smoothstep(1.42, 1.47, vertex.position.y)
+                              * smoothstep(-0.020, 0.030, vertex.position.z);
+            // 2. Moderately damp loose waist belt hem so torso flows cleanly into hips without stray spikes
+            let is_waist_hem = smoothstep(0.85, 0.92, vertex.position.y)
+                             * (1.0 - smoothstep(1.03, 1.12, vertex.position.y))
                              * (1.0 - smoothstep(0.14, 0.21, abs(vertex.position.x)));
-            let eff_bone_wt = bone_wt * (1.0 - is_front_head * 0.98) * (1.0 - is_waist_hem * 0.94);
+            let eff_bone_wt = bone_wt * (1.0 - is_front_head * 0.94) * (1.0 - is_waist_hem * 0.68);
 
             let min_d = smear.smear_params.y;
-            let vel_gate = smoothstep(min_d, min_d + 0.18, dist);
+            let vel_gate = smoothstep(min_d, min_d + 0.18, eff_dist);
             let speed_gate = vel_gate * global_strength * eff_bone_wt;
 
             // World-space unit axis strictly orthogonal to BOTH motion `dir_world` AND camera ray `V`:
-            // Because `dot(V, across_ws) == 0` AND `dot(dir_world, across_ws) == 0`,
-            // `u_screen = dot(world_position, across_ws)` is IDENTICAL across front shell, back shell,
-            // inner cloth folds, AND overlapping legs along the same camera ray — so ALL layers carve
-            // the EXACT SAME deep airy drybrush channels with sunlit background slicing between bristles!
+            // Aligns ray-invariant 1D drybrush bristle channels seamlessly across BOTH past & future sides!
             let v_dir_ws = normalize(view.world_position - world_pos);
             let across_raw = cross(dir_world, v_dir_ws);
             side_view = clamp(length(across_raw), 0.0, 1.0);
@@ -258,33 +281,44 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                 side_view > 0.08,
             );
 
-            // Hard-lock the entire leading hemisphere (`back_dot <= 0.10`) at P_now
+            // BIDIRECTIONAL SMEAR SPLIT:
+            // - Trailing hemisphere (`signed_dot < -0.10`): pulls backward along past Bezier (P_now -> P_past_mid -> P_past_old)
+            // - Leading hemisphere  (`signed_dot > +0.10`): reaches forward along predicted-future Bezier (P_now -> P_fut_mid -> P_fut_far)
+            // - Equatorial core     (`|signed_dot| <= 0.10`): anchored at P_now so the character's true pose stays grounded!
             let n_now = normalize(world_normal);
-            let back_dot = -dot(n_now, dir_world);
-            if (speed_gate > 0.001 && back_dot > 0.10) {
-                let hemi = pow(smoothstep(0.10, 0.90, back_dot), 1.08);
-                trail_t = hemi * vel_gate;
+            let signed_dot = dot(n_now, dir_world);
+            let abs_dot = abs(signed_dot);
+            let is_future = signed_dot > 0.0;
+            let side_active = select(dist_past > 1e-4, dist_fut > 1e-4, is_future);
+
+            if (speed_gate > 0.001 && abs_dot > 0.10 && side_active) {
+                let hemi = pow(smoothstep(0.10, 0.90, abs_dot), 1.08);
+                let trail_mag = hemi * vel_gate;
+                signed_trail_t = select(-trail_mag, trail_mag, is_future);
                 smear_s = clamp(hemi * speed_gate, 0.0, 1.0);
 
-                // Curved quadratic Bezier motion trajectory through P_now -> P_mid -> P_old
+                let p_ctrl = select(p_past_mid, p_fut_mid, is_future);
+                let p_end  = select(p_past_old, p_fut_far, is_future);
+
+                // Curved quadratic Bezier trajectory (either past wake or velocity-predicted future lead)
                 let u1 = 1.0 - smear_s;
                 var p_smeared = u1 * u1 * world_pos
-                              + 2.0 * u1 * smear_s * p_mid
-                              + smear_s * smear_s * p_old;
+                              + 2.0 * u1 * smear_s * p_ctrl
+                              + smear_s * smear_s * p_end;
                 pull_dist = length(p_smeared - world_pos);
 
-                // Aerodynamic cross-sectional taper toward curved bone centerline
+                // Aerodynamic cross-sectional taper toward curved bone centerline on both ends
                 let n_rad_raw = n_now - dir_world * dot(n_now, dir_world);
                 let has_rad = length(n_rad_raw) > 1e-3;
                 let n_rad = select(n_now, normalize(n_rad_raw), has_rad);
-                let taper_amt = trail_t * trail_t * min(pull_dist * 0.48, 0.078);
+                let taper_amt = trail_mag * trail_mag * min(pull_dist * 0.48, 0.078);
                 if (has_rad) {
                     p_smeared -= n_rad * taper_amt;
                 }
                 world_pos = p_smeared;
 
                 // Rotate smeared normal smoothly toward cross-motion radial normal
-                world_normal = normalize(mix(n_now, n_rad, smoothstep(0.04, 0.34, trail_t) * 0.88));
+                world_normal = normalize(mix(n_now, n_rad, smoothstep(0.04, 0.34, trail_mag) * 0.88));
             }
         }
     }
@@ -320,7 +354,7 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
     );
 #endif
 
-    out.smear_data = vec4<f32>(smear_s, pull_dist, side_view, trail_t);
+    out.smear_data = vec4<f32>(smear_s, pull_dist, side_view, signed_trail_t);
     out.smear_bind = vertex.position;
     out.smear_across = across_ws_out;
     return out;
@@ -334,14 +368,13 @@ fn fragment(
     let smear_s = in.smear_data.x;
     let pull_dist = in.smear_data.y;
     let side_view = in.smear_data.z;
-    let trail_t = in.smear_data.w;
+    let signed_trail_t = in.smear_data.w;
+    let trail_t = abs(signed_trail_t);
+    let is_future = signed_trail_t > 0.0;
 
     // 1. NYQUIST-SAFE RAY-INVARIANT 1D DRYBRUSH HOG-BRISTLE CHANNELS
-    //    `u_screen = dot(world_position, normalize(smear_across))` is invariant along BOTH the
-    //    camera ray `V` AND the motion vector `dir_world` — so front shell, back shell, cloth folds,
-    //    and overlapping limbs ALL carve the EXACT SAME parallel bristle channels.
-    //    Compute `u_screen` and `fwidth(u_screen)` in uniform control flow so we strictly band-limit
-    //    higher octaves below Nyquist (eliminating 1-2px floating pepper stipple at 480p/720p!).
+    //    Compute `u_screen` and `fwidth(u_screen)` in uniform control flow to strictly prevent
+    //    sub-pixel aliasing across 480p, 720p, and 1080p.
     let u_screen = dot(in.world_position.xyz, normalize(in.smear_across));
     let du = max(fwidth(u_screen), 1e-4);
 
@@ -351,39 +384,40 @@ fn fragment(
 
     if (active_smear > 0.001) {
         let freq = max(smear.smear_params.w, 1.0);
-        let f0 = 26.0 * freq; // ~3.8 cm major bold gouache brush bands (always 4-7 px wide)
-        let f1 = 52.0 * freq; // ~1.9 cm medium hog bristles
-        let f2 = 96.0 * freq; // ~1.0 cm fine closeup hairs (auto-attenuated at 480p / distance)
+        // Sleek, fine-yet-Nyquist-safe drybrush hair frequencies (3.1 cm cluster, 1.6 cm bristle, 9 mm hair)
+        let f0 = 32.0 * freq;
+        let f1 = 64.0 * freq;
+        let f2 = 112.0 * freq;
 
         let r0 = 1.0 - abs(2.0 * noise1(u_screen * f0 + 1.7) - 1.0);
         let r1 = 1.0 - abs(2.0 * noise1(u_screen * f1 + 11.3) - 1.0);
         let r2 = 1.0 - abs(2.0 * noise1(u_screen * f2 + 27.9) - 1.0);
 
-        let w0 = 0.46;
-        let w1 = 0.36 * (1.0 - smoothstep(0.28, 0.52, f1 * du));
+        let w0 = 0.44;
+        let w1 = 0.38 * (1.0 - smoothstep(0.28, 0.52, f1 * du));
         let w2 = 0.18 * (1.0 - smoothstep(0.26, 0.48, f2 * du));
         let raw_ridge = (r0 * w0 + r1 * w1 + r2 * w2) / max(w0 + w1 + w2, 1e-4);
 
-        // Full [0, 1] expansion so deep airy negative-space valleys cut cleanly & hero needles sweep to 0.96
-        let ridge = smoothstep(0.20, 0.80, raw_ridge);
+        let ridge = smoothstep(0.18, 0.82, raw_ridge);
         bristle_ridge = ridge;
         let fine_w1 = 0.62;
         let fine_w2 = 0.38 * (1.0 - smoothstep(0.26, 0.48, f2 * du));
-        fine_hair_ridge = smoothstep(0.20, 0.80, (r1 * fine_w1 + r2 * fine_w2) / max(fine_w1 + fine_w2, 1e-4));
+        fine_hair_ridge = smoothstep(0.18, 0.82, (r1 * fine_w1 + r2 * fine_w2) / max(fine_w1 + fine_w2, 1e-4));
 
-        // Region-aware drybrush cutout:
-        // - Hands/gloves (`|x| > 0.215, y ∈ [0.70, 0.96]`): keep 100% cohesive chunky gouache fist (no crab-claw finger spikes!)
-        // - Core torso & head: stay 100% solid on body interior, feather cleanly into bristles ONLY on stretched trailing tips!
-        // - Arms, legs, sleeves, cargo pants: bold parallel drybrush hog-bristle separation
+        // Hole-free asymmetric drybrush cutout:
+        // - Keep the inner 50..68% of every smeared limb 100% solid (eliminates interior slits & detached flecks!)
+        // - Predicted-future leading edge stays tauter/cleaner (cutout starts at 0.68) than the past wake (0.48)
+        //   so high-speed sweeps preserve crisp forward directionality like photo-1.jpg!
         let is_hand = abs(in.smear_bind.x) > 0.215 && in.smear_bind.y > 0.70 && in.smear_bind.y < 0.96;
         let is_core_torso = in.smear_bind.y > 0.78 && in.smear_bind.y <= 1.40 && abs(in.smear_bind.x) < 0.17;
         let is_head_region = in.smear_bind.y > 1.40;
         let is_body_or_head = is_core_torso || is_head_region;
-        let min_cut_dist = select(0.042, 0.056, is_body_or_head);
-        let min_cut_t = select(0.24, 0.48, is_body_or_head);
-        let side_gate = select(0.54, 0.42, is_core_torso);
+        let min_cut_dist = select(0.062, 0.068, is_body_or_head);
+        let base_cut_t = select(0.46, 0.54, is_body_or_head);
+        let min_cut_t = select(base_cut_t, max(base_cut_t, 0.66), is_future);
+        let side_gate = select(0.54, 0.44, is_core_torso);
 
-        let bristle_len = mix(min_cut_t, 0.96, ridge);
+        let bristle_len = mix(min_cut_t, 0.98, ridge);
         if (!is_hand && side_view > side_gate && pull_dist > min_cut_dist && trail_t > bristle_len) {
             discard;
         }

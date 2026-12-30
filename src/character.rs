@@ -1413,10 +1413,10 @@ fn snapshot_bone_world_mat(snap: &BodyPoseSnapshot, bone: RigBone) -> Mat4 {
     }
 }
 
-/// Uploads per-bone curved quadratic Bezier motion deltas (`delta_mid[24]`, `delta_old[24]`) and
-/// per-bone weights directly to the live skinned character's `CharacterSmearMaterial` so the
-/// character's OWN 3D geometry (legs, arms, torso, pelvis, head & hair) smears with 100% opaque
-/// drybrush cutout erosion!
+/// Uploads per-bone curved quadratic Bezier motion deltas for BOTH the recorded past
+/// (`delta_mid`, `delta_old`) and velocity-predicted future (`delta_fut_mid`, `delta_fut`)
+/// directly to the live skinned character's `CharacterSmearMaterial` so the character's OWN
+/// 3D geometry smears bidirectionally with 100% opaque drybrush cutout erosion.
 fn update_character_smear_uniforms(
     rig: &CharacterSkeletonRig,
     smear_materials: &mut Assets<CharacterSmearMaterial>,
@@ -1435,22 +1435,28 @@ fn update_character_smear_uniforms(
 
     let expressive = detector.is_mid_trick() || !telem.feet_grounded;
     let in_roll = world.safety_roll.is_active();
-    let (age_mid, age_old, min_dist, max_dist, global_strength, bristle_scale) = if now_snap.is_down {
-        (0.020_f32, 0.044_f32, 0.35_f32, 0.25_f32, 0.0_f32, 1.0_f32)
-    } else if in_roll {
-        (0.024_f32, 0.052_f32, 0.085_f32, 0.24_f32, 0.84_f32, 1.0_f32)
-    } else if expressive {
-        // Expressive curved kick/spin arc (~24..36 cm soft-capped) so tucked corkscrews & open kicks both read boldly
-        (0.025_f32, 0.056_f32, 0.070_f32, 0.36_f32, 1.0_f32, 1.0_f32)
-    } else {
-        (0.019_f32, 0.040_f32, 0.15_f32, 0.26_f32, 0.86_f32, 1.0_f32)
-    };
+    let (age_mid, age_old, age_fut_mid, age_fut_far, min_dist, max_dist, global_strength, bristle_scale) =
+        if now_snap.is_down {
+            (0.020_f32, 0.044_f32, 0.0_f32, 0.0_f32, 0.35_f32, 0.25_f32, 0.0_f32, 1.0_f32)
+        } else if in_roll {
+            (0.028_f32, 0.060_f32, 0.021_f32, 0.045_f32, 0.065_f32, 0.32_f32, 0.94_f32, 1.0_f32)
+        } else if expressive {
+            // Dramatic full-body bidirectional arc: bold past wake (~64 ms) + velocity-predicted future lead (~50 ms)
+            (0.028_f32, 0.064_f32, 0.022_f32, 0.050_f32, 0.055_f32, 0.44_f32, 1.0_f32, 1.0_f32)
+        } else {
+            (0.022_f32, 0.048_f32, 0.017_f32, 0.036_f32, 0.11_f32, 0.32_f32, 0.92_f32, 1.0_f32)
+        };
 
+    // Sample a short lookback (~16 ms, ~2 Rapier 120 Hz steps) to infer clean instantaneous velocity
+    let vel_snap = history.sample_at_age(0.016_f32).unwrap_or(now_snap);
+    let actual_dt = (now_snap.sim_time - vel_snap.sim_time).max(0.0);
     let mid_snap = history.sample_at_age(age_mid).unwrap_or(now_snap);
     let old_snap = history.sample_at_age(age_old).unwrap_or(mid_snap);
 
     let mut delta_mid = [Mat4::IDENTITY; 24];
     let mut delta_old = [Mat4::IDENTITY; 24];
+    let mut delta_fut_mid = [Mat4::IDENTITY; 24];
+    let mut delta_fut = [Mat4::IDENTITY; 24];
     let mut weights_flat = [0.0_f32; 24];
 
     for skin_idx in 0..24 {
@@ -1464,35 +1470,66 @@ fn update_character_smear_uniforms(
         delta_mid[skin_idx] = w_mid * inv_now;
         delta_old[skin_idx] = w_old * inv_now;
 
+        if actual_dt > 1e-4 && age_fut_far > 1e-4 {
+            let w_vel = snapshot_bone_world_mat(&vel_snap, bone);
+            let (_, rot_now, pos_now) = w_now.to_scale_rotation_translation();
+            let (_, rot_vel, pos_vel) = w_vel.to_scale_rotation_translation();
+
+            // Instantaneous linear velocity + shortest-arc angular velocity of this bone
+            let lin_vel = (pos_now - pos_vel) / actual_dt;
+            let mut q_step = (rot_now * rot_vel.inverse()).normalize();
+            if q_step.w < 0.0 {
+                q_step = -q_step;
+            }
+            let (axis, angle) = q_step.to_axis_angle();
+            let ang_speed = (angle / actual_dt).min(24.0);
+            let min_y = (telem.ground_y + 0.02).min(pos_now.y);
+
+            let predict_mat = |tau: f32| -> Mat4 {
+                let mut pos_f = pos_now + lin_vel * tau;
+                pos_f.y = pos_f.y.max(min_y);
+                let ang_f = (ang_speed * tau).min(0.65);
+                let rot_f = if ang_f > 1e-4 {
+                    (Quat::from_axis_angle(axis, ang_f) * rot_now).normalize()
+                } else {
+                    rot_now
+                };
+                Mat4::from_rotation_translation(rot_f, pos_f)
+            };
+
+            delta_fut_mid[skin_idx] = predict_mat(age_fut_mid) * inv_now;
+            delta_fut[skin_idx] = predict_mat(age_fut_far) * inv_now;
+        }
+
         let [l_hand_p, r_hand_p, l_foot_p, r_foot_p] = now_snap.planted;
-        // Per-part smear hierarchy:
-        // - Distal kicking shins/forearms carry dramatic curved drybrush streaks
-        // - Hands stay compact & cohesive (no crab-claw finger spikes; matches punching fist in photo-1.jpg)
-        // - Chest/Spine/Pelvis & back hair carry kinetic corkscrew/roll spin energy while front face stays 98% locked
-        let hand_cap = if in_roll { 0.34 } else { 0.44 };
-        let arm_cap = if in_roll { 0.48 } else { 0.74 };
-        let foot_cap = if in_roll { 0.42 } else { 0.58 };
-        let toe_cap = if in_roll { 0.18 } else { 0.22 };
+        // Dramatic full-body smear hierarchy:
+        // - Torso/Chest/Spine/Pelvis & Head/Hair now sweep boldly during launches, flips, rolls, and spins
+        // - Distal shins/forearms carry dramatic bidirectional drybrush arcs
+        // - Hands stay cohesive gouache fists; planted hands & feet remain rock-solid on the ground
+        let hand_cap = if in_roll { 0.44 } else { 0.54 };
+        let arm_cap = if in_roll { 0.64 } else { 0.84 };
+        let foot_cap = if in_roll { 0.52 } else { 0.68 };
+        let toe_cap = if in_roll { 0.22 } else { 0.26 };
         let w = match bone {
-            RigBone::Pelvis => if in_roll { 0.22 } else { 0.22 },
-            RigBone::Spine => if in_roll { 0.28 } else { 0.28 },
-            RigBone::Chest => if in_roll { 0.38 } else { 0.42 },
-            RigBone::Neck => 0.28,
-            RigBone::Head => 0.42,
-            RigBone::LeftClavicle => if in_roll { 0.36 } else { 0.42 },
-            RigBone::LeftUpperArm => if l_hand_p { 0.04 } else { arm_cap * 0.74 },
+            RigBone::Pelvis => if in_roll { 0.46 } else { 0.48 },
+            RigBone::Spine => if in_roll { 0.56 } else { 0.58 },
+            RigBone::Chest => if in_roll { 0.68 } else { 0.72 },
+            RigBone::Neck => 0.52,
+            RigBone::Head => 0.74,
+            RigBone::LeftClavicle => if in_roll { 0.58 } else { 0.66 },
+            RigBone::LeftUpperArm => if l_hand_p { 0.04 } else { arm_cap * 0.84 },
             RigBone::LeftForearm => if l_hand_p { 0.0 } else { arm_cap },
             RigBone::LeftHand => if l_hand_p { 0.0 } else { hand_cap },
-            RigBone::RightClavicle => if in_roll { 0.36 } else { 0.42 },
-            RigBone::RightUpperArm => if r_hand_p { 0.04 } else { arm_cap * 0.74 },
+            RigBone::RightClavicle => if in_roll { 0.58 } else { 0.66 },
+            RigBone::RightUpperArm => if r_hand_p { 0.04 } else { arm_cap * 0.84 },
             RigBone::RightForearm => if r_hand_p { 0.0 } else { arm_cap },
             RigBone::RightHand => if r_hand_p { 0.0 } else { hand_cap },
-            RigBone::LeftThigh => if l_foot_p { 0.04 } else { 0.54 },
-            RigBone::LeftShin => if l_foot_p { 0.0 } else { 0.94 },
+            RigBone::LeftThigh => if l_foot_p { 0.04 } else { 0.74 },
+            RigBone::LeftShin => if l_foot_p { 0.0 } else { 0.98 },
             RigBone::LeftFoot => if l_foot_p { 0.0 } else { foot_cap },
             RigBone::LeftToe => if l_foot_p { 0.0 } else { toe_cap },
-            RigBone::RightThigh => if r_foot_p { 0.04 } else { 0.54 },
-            RigBone::RightShin => if r_foot_p { 0.0 } else { 0.94 },
+            RigBone::RightThigh => if r_foot_p { 0.04 } else { 0.74 },
+            RigBone::RightShin => if r_foot_p { 0.0 } else { 0.98 },
             RigBone::RightFoot => if r_foot_p { 0.0 } else { foot_cap },
             RigBone::RightToe => if r_foot_p { 0.0 } else { toe_cap },
         };
@@ -1513,6 +1550,8 @@ fn update_character_smear_uniforms(
             let s = &mut mat.extension.smear;
             s.delta_mid = delta_mid;
             s.delta_old = delta_old;
+            s.delta_fut_mid = delta_fut_mid;
+            s.delta_fut = delta_fut;
             s.smear_params = Vec4::new(global_strength, min_dist, max_dist, bristle_scale);
             s.joint_weights = joint_weights;
         }
