@@ -2,21 +2,21 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-29
-commit,3ac9b13
-note,Hoie on Dec 29, 2026: looks better, merge it. On the video brushes-and-trips-compared.mp4: the head stays level after the wall, and it steps on a moment longer over the pallets
-wobble,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0014,0.0155,0.0435,0.1049,0.3266,0.5924,0.6851,0.6932,0.6566,0.6531,0.6732,0.7366,0.7737,0.7816,0.7302,0.7624,0.7804,0.7710,0.7678,0.7641,0.7634,0.7652,0.7667
-path_wobble,0.7926
+date,2026-12-30
+commit,c5d9f6b
+note,Hoie on Dec 29, 2026: Put the falls on main. On the video falls-before-and-now.mp4
+wobble,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0014,0.0155,0.0435,0.1048,0.2917,0.5633,0.6159,0.6046,0.5836,0.5844,0.5336,0.4947,0.4594,0.4065,0.3703,0.3809,0.3893,0.3749,0.4259,0.4341,0.4467,0.4709,0.4575
+path_wobble,0.6564
 fell,1.0000,0.0000
-thrown_back,0.5240,59.6179
-back_speed,1.6644,0.4263
+thrown_back,17.7037,17.7037
+back_speed,1.6644,0.5822
 balance_time,0.3167,0.1833
-into_obstacle,6.9251,4.6349
+into_obstacle,0.0000,6.8748
 sideways,0.4119,0.0279
-chest_from_up,161.6910,94.1222
-head_back,-28.4760,25.7063
-end_speed,0.0378,0.1289
-end_tilt,98.1272,37.8079
-limb_gap,-1.8297,7.5789
+chest_from_up,161.0687,69.2015
+head_back,-48.1104,14.1637
+end_speed,0.0127,0.8266
+end_tilt,77.5220,42.1656
+limb_gap,-2.8747,6.4091
 into_floor,3.3706,0.0005
-worst_jolt,24.8821,11.6921
+worst_jolt,27.1658,31.6316

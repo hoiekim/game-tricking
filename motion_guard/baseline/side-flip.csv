@@ -2,11 +2,11 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-29
-commit,b420db8
-note,Dec 28 recording fixes, on the videos recording-bugs-compared.mp4 and changed-guard-scenes.mp4
-wobble,0.0000,0.0001,0.0001,0.0000,0.0000,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0002,0.0006,0.0006,0.0006,0.0004,0.0004,0.0004,0.0003,0.0001,0.0001,0.0001
-path_wobble,0.0009
+date,2026-12-30
+commit,c5d9f6b
+note,Hoie on Dec 29, 2026: Put the falls on main. On the video falls-before-and-now.mp4
+wobble,0.0000,0.0001,0.0001,0.0000,0.0000,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0002,0.0006,0.0006,0.0006,0.0004,0.0004,0.0004,0.0003,0.0002,0.0001,0.0001
+path_wobble,0.0008
 crouch,26.4278,0.0014
 rise,73.3648,0.0004
 flight,0.5167,0.0000
@@ -15,10 +15,10 @@ braced_going_up,0.0000,0.0000
 landing_tilt,40.4614,0.0063
 fell,0.0000,0.0000
 balance_time,0.9667,0.0000
-righted_from,3.3324,0.0058
+righted_from,3.7886,0.0047
 falls_at,15.4886,0.0000
 off_free_fall,0.7961,0.0000
-end_tilt,3.3324,0.0058
+end_tilt,3.4765,0.0023
 recognised,1.0000,0.0000
 flip,264.5225,0.0018
 twist,53.2409,0.0007
