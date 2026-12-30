@@ -154,6 +154,26 @@ fn a_cart_full_lands_at_any_frame_rate() {
     }
 }
 
+/// A last hand that comes up for a moment and down again must not cost the jump its height: with the keys a little
+/// earlier or later, the Cart-Full jumps as high every time.
+#[test]
+fn a_cart_full_jumps_as_high_every_time() {
+    let highest = |shift: f32| {
+        let mut w = ParkourWorld::new_at(vector![0.0, 0.94, 0.0]);
+        let (mut top, mut t) = (0.0f32, 0.0f32);
+        while t < 1.95 {
+            w.step(DT, cart_full((t + shift).max(0.0)));
+            top = top.max(w.compute_com_state().0.y);
+            t += DT;
+        }
+        top
+    };
+    let tops: Vec<f32> = (-12..=12).map(|i| highest(0.004 * i as f32)).collect();
+    let (low, high) = tops.iter().fold((9.0f32, 0.0f32), |(a, b), &h| (a.min(h), b.max(h)));
+    println!("[Cart-Full] the middle of the body rises to {low:.2} to {high:.2} m");
+    assert!(low > 1.55 && high < 1.72, "the jumps differ too much: {tops:?}");
+}
+
 #[test]
 fn a_butterfly_twist_stays_level() {
     let mut lowest = 1.0f32;

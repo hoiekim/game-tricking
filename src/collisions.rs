@@ -644,7 +644,9 @@ impl ParkourWorld {
             let mut on_part = 0.0;
             for pair in self.narrow_phase.contact_pairs_with(ch).filter(|p| p.has_any_active_contact) {
                 let other = if pair.collider1 == ch { pair.collider2 } else { pair.collider1 };
-                if self.collider_set.get(other).is_some_and(|c| c.parent().is_some()) {
+                // (Nor the floor it stands on: a toe that is pressed in can get a push to the side from that.)
+                let stands_on = |c: &Collider| c.compute_aabb().maxs.y <= self.fall.floor + 0.02;
+                if self.collider_set.get(other).is_some_and(|c| c.parent().is_some() || stands_on(c)) {
                     continue;
                 }
                 // Manifold normals point from the first collider to the second.

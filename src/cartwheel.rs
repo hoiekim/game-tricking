@@ -86,6 +86,8 @@ pub struct CartwheelState {
     pub(crate) roll_key: f32,
     /// How far the closing legs still are out to the side, left and right (rad).
     pub(crate) apart: [f32; 2],
+    /// The last palm let go early, and may come down again.
+    pub(crate) touches_again: bool,
     pub(crate) any_roll: bool,
     /// In the air in a side flip out of the cartwheel.
     pub(crate) side_flight: bool,
@@ -147,6 +149,7 @@ impl Default for CartwheelState {
             tap: 0.0,
             roll_key: 0.0,
             apart: [0.0; 2],
+            touches_again: false,
             any_roll: false,
             side_flight: false,
             head_for: 0.0,
