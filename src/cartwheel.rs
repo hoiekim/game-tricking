@@ -206,8 +206,6 @@ impl CartwheelState {
             || self.punch_timer > 0.0
             || (self.rebound_timer > 0.0 && self.rebound_queued)
             || (takeoff_active && self.full_flight)
-            // (Leaning into its turn while both feet push is no loss of balance.)
-            || matches!(self.full, CartFullStage::OnFeet(_))
             || matches!(self.full, CartFullStage::Twist(t) if t < 0.20)
     }
 
