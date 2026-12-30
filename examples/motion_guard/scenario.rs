@@ -555,7 +555,7 @@ pub const SCENARIOS: &[Scenario] = &[
         keys: |m| match m.t {
             t if t < 0.40 => go(0.0, 1.0),
             t if t < 0.54 => LimbInput { torso_roll: 1.0, push_off: true, ..go(0.0, 1.0) },
-            t if t < 1.02 => LimbInput { torso_roll: 1.0, arm_tuck: true, ..none() },
+            t if t < 1.16 => LimbInput { torso_roll: 1.0, arm_tuck: true, ..none() },
             _ => none(),
         },
         kind: Kind::Trick(Name::Sideflip),

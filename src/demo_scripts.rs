@@ -276,7 +276,7 @@ pub const INVERSION_CASES: [InversionCase; 12] = [
         seconds: 2.0,
         inversions: 1,
         thrown: None,
-        script: |t| running_trick(t, bend(0.0, 1.0, false), bend(0.0, 1.0, false), 1.02),
+        script: |t| running_trick(t, bend(0.0, 1.0, false), bend(0.0, 1.0, false), 1.16),
     },
     InversionCase {
         name: "cartwheel",
