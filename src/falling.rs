@@ -956,7 +956,9 @@ impl ParkourWorld {
             .any(|p| self.part_on_floor(p))
     }
 
+    #[track_caller]
     fn begin_fall_phase(&mut self, phase: FallPhase) {
+        if std::env::var("SAY").is_ok() { println!("begin_fall_phase from {}, stage {:?}", std::panic::Location::caller(), self.cartwheel.full); }
         if self.fall.phase == FallPhase::None {
             // Drop whatever conscious move was running.
             self.takeoff_drive = TakeoffDrive::default();
@@ -1041,7 +1043,9 @@ impl ParkourWorld {
 
     /// Carries on from a landing on the feet that isn't simply stable. A shaky one is fought for.
     /// In a lost one nothing holds the body up: it goes over, reaching for the ground.
+    #[track_caller]
     pub(crate) fn leave_the_feet(&mut self, landing: Landing) {
+        if std::env::var("SAY").is_ok() { println!("leave_the_feet from {}, stage {:?}", std::panic::Location::caller(), self.cartwheel.full); }
         self.step_landed_speed = self.step_landed_speed.max(self.fall.impact_speed);
         if landing == Landing::Lost {
             self.begin_fall_phase(FallPhase::Bracing);
