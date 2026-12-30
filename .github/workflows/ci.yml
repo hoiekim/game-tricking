@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, falls-tests-try]
   pull_request:
-    branches: [main]
+    branches: [main, falls-tests-try]
 
 jobs:
   physics-and-behavior-tests:
