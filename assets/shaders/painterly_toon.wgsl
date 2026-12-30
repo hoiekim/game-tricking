@@ -16,9 +16,12 @@
 #endif
 
 struct PainterlyToonUniform {
+    /// rgb: sunlit grazing rim color, a: rim intensity
     rim_color: vec4<f32>,
+    /// rgb: lifted atmospheric shadow tint (cool lavender-periwinkle), a: upward ground bounce strength
     shadow_tint: vec4<f32>,
-    /// x: cel bands, y: rim_power, z: brush_strength, w: ink_strength
+    /// x: bands (< 0.5 = character gouache, >= 0.5 = environment gouache),
+    /// y: rim_power, z: brush_strength, w: warm terminator scatter strength
     params: vec4<f32>,
 };
 
@@ -26,19 +29,67 @@ struct PainterlyToonUniform {
 var<uniform> toon: PainterlyToonUniform;
 
 fn hash21(p: vec2<f32>) -> f32 {
-    let h = dot(p, vec2<f32>(127.1, 311.7));
-    return fract(sin(h) * 43758.5453123);
+    let q = fract(p * vec2<f32>(127.1, 311.7));
+    let d = dot(q, q + 34.5);
+    return fract((q.x + q.y) * d);
 }
 
-fn painterly_grain(uv: vec2<f32>) -> f32 {
-    let i = floor(uv);
+fn hash22(p: vec2<f32>) -> vec2<f32> {
+    let n = vec2<f32>(
+        dot(p, vec2<f32>(127.1, 311.7)),
+        dot(p, vec2<f32>(269.5, 183.3)),
+    );
+    return fract(sin(n) * 43758.5453);
+}
+
+/// Broad anisotropic Voronoi flat-brush cell field (Cody Gindy / Alan Wyatt painterly normal faceting).
+fn voronoi_brush_plane(uv: vec2<f32>) -> vec3<f32> {
+    let n = floor(uv);
     let f = fract(uv);
-    let u = f * f * (3.0 - 2.0 * f);
-    let a = hash21(i);
-    let b = hash21(i + vec2<f32>(1.0, 0.0));
-    let c = hash21(i + vec2<f32>(0.0, 1.0));
-    let d = hash21(i + vec2<f32>(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    var best_d = 8.0;
+    var best_id = vec2<f32>(0.0);
+
+    for (var j = -1; j <= 1; j = j + 1) {
+        for (var i = -1; i <= 1; i = i + 1) {
+            let g = vec2<f32>(f32(i), f32(j));
+            let cell = n + g;
+            let o = hash22(cell);
+            let r = g + o - f;
+            let d = r.x * r.x * 0.48 + r.y * r.y * 1.55;
+            if (d < best_d) {
+                best_d = d;
+                best_id = hash22(cell + vec2<f32>(13.7, 29.3));
+            }
+        }
+    }
+    let dab = hash21(best_id * 19.3 + vec2<f32>(4.1, 7.9));
+    return vec3<f32>(best_id.x - 0.5, best_id.y - 0.5, dab - 0.5);
+}
+
+/// Triplanar brushstroke field in world space (organic broad brush dabs with zero UV stretching).
+fn triplanar_brush_field(wp: vec3<f32>, n: vec3<f32>, scale: f32) -> vec3<f32> {
+    let an = abs(n);
+    let w = an / max(an.x + an.y + an.z, 1e-4);
+
+    let uv_x = vec2<f32>(wp.z * 0.72 + wp.y * 0.24, wp.y * 1.85 - wp.z * 0.22) * scale;
+    let uv_y = vec2<f32>(wp.x * 0.80 + wp.z * 0.25, wp.z * 1.80 - wp.x * 0.25) * scale;
+    let uv_z = vec2<f32>(wp.x * 0.72 + wp.y * 0.24, wp.y * 1.85 - wp.x * 0.22) * scale;
+
+    return voronoi_brush_plane(uv_x) * w.x
+         + voronoi_brush_plane(uv_y) * w.y
+         + voronoi_brush_plane(uv_z) * w.z;
+}
+
+/// Soft chroma-preserving highlight rolloff keeping sunlit stone creamy ivory-gold and preventing
+/// saturated red/crimson fabric from blowing out into glowing salmon-pink.
+fn compress_sunlight(c: vec3<f32>, knee: f32) -> vec3<f32> {
+    let peak = max(c.r, max(c.g, c.b));
+    if (peak <= knee) {
+        return c;
+    }
+    let excess = peak - knee;
+    let target_peak = knee + excess / (1.0 + excess * 1.85);
+    return c * (target_peak / max(peak, 1e-4));
 }
 
 @fragment
@@ -49,65 +100,180 @@ fn fragment(
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
 
+    let is_character = toon.params.x < 0.5;
+    let is_foliage = toon.params.x > 8.0;
+    let wp = pbr_input.world_position.xyz;
+    let orig_n = normalize(pbr_input.N);
+
+    let brush_scale = select(select(1.25, 0.72, is_foliage), 2.6, is_character);
+    let brush_cell = triplanar_brush_field(wp, orig_n, brush_scale);
+
+    if (is_character) {
+        // Pure matte gouache character shading (zero glossy CG plastic specular!)
+        pbr_input.material.perceptual_roughness = max(pbr_input.material.perceptual_roughness, 0.88);
+        pbr_input.material.metallic = pbr_input.material.metallic * 0.10;
+
+        let a_rgb = pbr_input.material.base_color.rgb;
+        let is_skin = clamp((a_rgb.r - a_rgb.b) * 2.6, 0.0, 1.0)
+                    * clamp((a_rgb.g - a_rgb.b) * 3.5, 0.0, 1.0)
+                    * smoothstep(0.28, 0.62, a_rgb.r);
+        let n_strength = mix(0.22, 0.06, is_skin);
+        pbr_input.N = normalize(orig_n + vec3<f32>(brush_cell.x, brush_cell.y, brush_cell.z) * n_strength);
+    } else if (is_foliage) {
+        // Soft Impressionist gouache foliage: keep smooth spherical normals for gentle botanical volume
+        pbr_input.material.perceptual_roughness = 0.96;
+        pbr_input.N = normalize(orig_n + vec3<f32>(brush_cell.x, brush_cell.y, brush_cell.z) * 0.10);
+    } else {
+        // Chalky matte sunlit gouache limestone/timber with crisp flat-brush normal planes
+        pbr_input.material.perceptual_roughness = max(pbr_input.material.perceptual_roughness, 0.92);
+        let n_strength = 0.22 * clamp(toon.params.z * 3.0, 0.25, 1.10);
+        pbr_input.N = normalize(orig_n + vec3<f32>(brush_cell.x, brush_cell.y * 0.85, brush_cell.z) * n_strength);
+    }
+
 #ifdef PREPASS_PIPELINE
     let out = deferred_output(in, pbr_input);
 #else
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
 
-    let N = normalize(pbr_input.N);
     let V = normalize(pbr_input.V);
-    let wp = pbr_input.world_position.xyz;
     let lit = out.color.rgb;
     let lum = dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let ndotv = clamp(dot(N, V), 0.0, 1.0);
+    let ndotv = clamp(dot(orig_n, V), 0.0, 1.0);
+    let albedo = pbr_input.material.base_color.rgb;
+    let albedo_lum = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+
+    // Warm sunlit terracotta-gold reflected light bouncing upward onto undersides of arches, faces & limbs
+    let ground_bounce_mask = clamp(-orig_n.y * 0.48 + 0.46, 0.0, 1.0) * (1.0 - smoothstep(0.24, 0.88, lum));
+    let ground_bounce = vec3<f32>(1.00, 0.76, 0.48) * ground_bounce_mask * toon.shadow_tint.a;
+
+    // Warm terracotta/rosy-peach subsurface scatter glow right along the shadow terminator
+    let term_band = smoothstep(0.06, 0.26, lum) * (1.0 - smoothstep(0.26, 0.58, lum));
 
     var stylized: vec3<f32>;
-    if (toon.params.x < 0.5) {
-        // AAA Stylized Satin PBR Character Mode (Fortnite / UE5 studio look):
-        // Preserves full tangent-space normal map, glossy eye catchlights, hair sheen, and metallic
-        // hardware with zero blotchy brush grain, zero posterized cheek banding, and zero muddy ink!
-        let soft_shadow = 1.0 - smoothstep(0.02, 0.36, lum);
-        let warm_key = smoothstep(0.48, 1.25, lum);
-        // Subtle cool-sky shadow bounce keeps under-chin & skin luminous and alive
-        stylized = lit + toon.shadow_tint.rgb * soft_shadow * 0.14;
-        // Gentle golden sunlight warmth on key highlights
-        stylized += vec3<f32>(1.0, 0.94, 0.82) * warm_key * 0.045;
-        // Clean grazing sunlit rim light to pop character silhouette cleanly against warehouse walls
-        let rim = pow(1.0 - ndotv, toon.params.y) * smoothstep(0.06, 0.55, lum);
+    if (is_character) {
+        // Sculpted Matte Planar Gouache Character Mode (photo-1.jpg luminous hero contrast):
+        // Clean luminous whites & glowing warm skin even inside cloister shadow, rich dark anchors,
+        // warm peach-coral terminator, and smooth non-clipping direct sun highlights!
+        let soft_bands = 3.2;
+        let scaled = max(lum + brush_cell.z * 0.036, 0.002) * soft_bands;
+        let b_idx = floor(scaled);
+        let b_frac = fract(scaled);
+        let planar_lum = (b_idx + smoothstep(0.20, 0.62, b_frac)) / soft_bands;
+        let plane_ratio = select(1.0, clamp(planar_lum / max(lum, 0.002), 0.84, 1.18), lum < 1.35);
+        stylized = mix(lit, lit * plane_ratio, 0.62);
+
+        let is_skin = clamp((albedo.r - albedo.b) * 2.5, 0.0, 1.0)
+                    * clamp((albedo.g - albedo.b) * 3.2, 0.0, 1.0)
+                    * smoothstep(0.26, 0.58, albedo.r);
+
+        // Preserve deep dark value anchors (gloves, belt, choker, lashes stay rich velvety dark!)
+        let dark_anchor = smoothstep(0.06, 0.26, albedo_lum);
+        let light_cloth = smoothstep(0.45, 0.82, albedo_lum);
+        let shadow_mask = (1.0 - smoothstep(0.05, 0.42, lum)) * dark_anchor;
+        let key_mask = smoothstep(0.38, 0.92, lum);
+
+        // Rich cool-periwinkle shadow on cloth + warm luminous coral-peach on shadowed skin
+        let cloth_shadow = stylized * 0.72 + albedo * (toon.shadow_tint.rgb * 0.46 + vec3<f32>(0.18, 0.19, 0.26) * light_cloth);
+        let skin_shadow = stylized * 0.82 + albedo * vec3<f32>(0.76, 0.50, 0.52) * 0.54;
+        let target_shadow = mix(cloth_shadow, skin_shadow, is_skin);
+        stylized = mix(stylized, target_shadow, shadow_mask * 0.64);
+
+        // Warm golden courtyard floor bounce separating hero cleanly from shaded vaults
+        stylized += albedo * ground_bounce * mix(0.44, 0.68, is_skin) * dark_anchor;
+
+        // Crisp rosy-terracotta subsurface scatter right along the shadow terminator
+        let term_tint = mix(vec3<f32>(1.0, 0.44, 0.26), vec3<f32>(1.0, 0.50, 0.36), is_skin);
+        stylized += albedo * term_tint * term_band * toon.params.w * (0.45 + 0.55 * dark_anchor);
+
+        // Creamy luminous sunlit key highlight (high figure-ground pop without clipping red pants)
+        let key_glaze = mix(vec3<f32>(1.10, 1.05, 0.95), vec3<f32>(1.12, 1.05, 0.94), is_skin);
+        stylized = mix(stylized, stylized * key_glaze, key_mask * 0.58);
+
+        // Confident gouache planar brushstroke variation across clothing & hair
+        let dab_shift = mix(vec3<f32>(0.92, 0.95, 1.07), vec3<f32>(1.08, 1.01, 0.91), brush_cell.z + 0.5);
+        stylized *= mix(vec3<f32>(1.0), dab_shift, toon.params.z * mix(0.95, 0.28, is_skin));
+
+        // Crisp sunlit creamy-ivory rim light separating silhouette cleanly from warm sandstone!
+        let rim = pow(1.0 - ndotv, toon.params.y) * (0.34 + 0.66 * smoothstep(0.05, 0.42, lum));
         stylized += toon.rim_color.rgb * rim * toon.rim_color.a;
+
+        // Crisp upward sky catchlight on eyes so close-ups look alive
+        let sky_glint = pow(clamp(dot(orig_n, normalize(V + vec3<f32>(0.25, 0.55, 0.35))), 0.0, 1.0), 22.0);
+        let dark_eye_zone = (1.0 - dark_anchor) * smoothstep(1.38, 1.65, wp.y);
+        stylized += vec3<f32>(1.0, 0.97, 0.92) * sky_glint * dark_eye_zone * 0.48;
+
+        stylized = compress_sunlight(stylized, 0.94);
+    } else if (is_foliage) {
+        // Vibrant Impressionist Gouache Park Foliage Mode (crisp sunlit chartreuse + lush emerald shadows,
+        // delicate sunlit aerial depth — zero chalky milky haze!)
+        let sun_grad = clamp(orig_n.y * 0.5 + 0.5, 0.0, 1.0);
+        let soft_lit = mix(
+            albedo * vec3<f32>(0.28, 0.48, 0.52),  // Rich cool emerald-teal canopy shadow
+            albedo * vec3<f32>(1.14, 1.15, 0.74),  // Vivid sunlit chartreuse crown highlight
+            smoothstep(0.14, 0.86, sun_grad * 0.60 + clamp(lum * 0.75, 0.0, 1.0) * 0.40),
+        );
+        let dab_col = mix(vec3<f32>(0.88, 0.95, 1.06), vec3<f32>(1.10, 1.05, 0.86), brush_cell.z + 0.5);
+        stylized = mix(lit * 0.88, soft_lit, 0.74) * dab_col;
+
+        let rim = pow(1.0 - ndotv, 2.2) * smoothstep(0.25, 0.85, sun_grad);
+        stylized += vec3<f32>(0.96, 1.0, 0.62) * rim * 0.24;
+        stylized = compress_sunlight(stylized, 0.98);
     } else {
-        // Environment Illustrated Sunlit Painterly Cel-Shading Mode
-        let stroke_uv = vec2<f32>(wp.x * 16.0 + wp.z * 13.0, wp.y * 24.0 - wp.x * 4.5);
-        let grain = painterly_grain(stroke_uv) * 0.65 + painterly_grain(stroke_uv * 2.35) * 0.35;
-        let brush_delta = (grain - 0.5) * toon.params.z;
+        // Environment Sun-Drenched Gouache Architecture Mode:
+        // Bold dynamic range: creamy sunlit golden-ivory highlights vs rich cool-slate/periwinkle shadows!
+        let brush_delta = (brush_cell.x * 0.50 + brush_cell.z * 0.50) * toon.params.z;
 
-        let bands = max(toon.params.x, 2.0);
-        let shifted_lum = max(lum + brush_delta * 0.12, 0.001);
-        let scaled = shifted_lum * bands;
-        let band_idx = floor(scaled);
-        let band_frac = fract(scaled);
-        let smooth_step = smoothstep(0.30, 0.54, band_frac);
-        let toon_lum = (band_idx + smooth_step) / bands;
+        let penumbra_band = smoothstep(0.04, 0.26, lum) * (1.0 - smoothstep(0.26, 0.58, lum));
+        let painted_lum = max(lum + brush_delta * (0.14 + 0.20 * penumbra_band), 0.002);
 
-        let stylize_factor = select(1.0, clamp(toon_lum / max(lum, 0.001), 0.76, 1.24), lum < 1.9);
-        stylized = lit * stylize_factor;
+        let bands = max(toon.params.x, 4.2);
+        let scaled = painted_lum * bands;
+        let b_idx = floor(scaled);
+        let b_frac = fract(scaled);
+        let smooth_step = smoothstep(0.16, 0.64, b_frac);
+        let toon_lum = (b_idx + smooth_step) / bands;
 
-        let shadow_mask = 1.0 - smoothstep(0.05, 0.42, lum);
-        let highlight_mask = smoothstep(0.52, 1.18, lum);
-        stylized = mix(stylized, stylized * 0.74 + toon.shadow_tint.rgb * 0.24, shadow_mask * 0.52);
-        stylized += vec3<f32>(1.0, 0.91, 0.72) * highlight_mask * 0.075;
-        stylized *= (1.0 + brush_delta * 0.075);
+        let stylize_factor = select(1.0, clamp(toon_lum / max(lum, 0.002), 0.84, 1.15), lum < 1.5);
+        stylized = mix(lit, lit * stylize_factor, 0.56);
 
-        let rim = pow(1.0 - ndotv, toon.params.y) * smoothstep(0.10, 0.60, lum);
+        let shadow_mask = 1.0 - smoothstep(0.04, 0.40, painted_lum);
+        let highlight_mask = smoothstep(0.42, 0.96, painted_lum);
+
+        // Rich cool dusty-periwinkle/slate warehouse shadow (luminous contrast against golden sunbeams!)
+        let shadow_base = stylized * vec3<f32>(0.62, 0.66, 0.84);
+        let shadow_col = shadow_base + mix(albedo, vec3<f32>(0.74, 0.79, 0.94), 0.22) * toon.shadow_tint.rgb * 0.34;
+        stylized = mix(stylized, shadow_col, shadow_mask * 0.70);
+
+        // Warm floor bounce glowing subtly up lower columns, brickwork & truss undersides
+        let low_pillar_bounce = (1.0 - smoothstep(0.2, 3.0, wp.y)) * (1.0 - abs(orig_n.y)) * shadow_mask;
+        stylized += albedo * ground_bounce * 0.30;
+        stylized += albedo * vec3<f32>(0.96, 0.68, 0.46) * low_pillar_bounce * 0.16;
+
+        // Warm ochre-apricot bounce glow right along the shadow-to-sunlight boundary
+        stylized += albedo * vec3<f32>(0.96, 0.62, 0.34) * term_band * toon.params.w;
+
+        // Luminous creamy sunlit gold highlights preserving crisp mortar & concrete relief
+        stylized = mix(stylized, stylized * vec3<f32>(1.08, 1.03, 0.90), highlight_mask * 0.48);
+        let mortar_guard = smoothstep(0.18, 0.62, albedo_lum);
+        stylized *= mix(0.82, 1.0, mortar_guard);
+
+        let pigment_shift = mix(vec3<f32>(0.94, 0.96, 1.06), vec3<f32>(1.06, 1.01, 0.91), brush_cell.z + 0.5);
+        stylized *= pigment_shift * (1.0 + brush_delta * 0.09);
+
+        // Crisp contact AO grounding vertical walls, columns, containers & plinths onto the floor
+        let vertical_mask = 1.0 - abs(orig_n.y);
+        let ground_ao = mix(0.74, 1.0, smoothstep(0.0, 0.38, wp.y));
+        stylized *= mix(1.0, ground_ao, vertical_mask * 0.78);
+
+        // Creamy sunlit edge catchlight along steel beams & brick edges (zero black outlines!)
+        let rim = pow(1.0 - ndotv, toon.params.y) * smoothstep(0.08, 0.52, painted_lum);
         stylized += toon.rim_color.rgb * rim * toon.rim_color.a;
 
-        let ink_edge = smoothstep(0.24, 0.08, ndotv) * toon.params.w;
-        let ink_color = vec3<f32>(0.055, 0.058, 0.095);
-        stylized = mix(stylized, ink_color, clamp(ink_edge * 0.85, 0.0, 0.88));
+        stylized = compress_sunlight(stylized, 1.04);
     }
 
-    out.color = vec4<f32>(stylized, out.color.a);
+    out.color = vec4<f32>(max(stylized, vec3<f32>(0.0)), out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 #endif
     return out;

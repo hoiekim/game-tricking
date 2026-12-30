@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use bevy::{
     asset::AssetMetaCheck,
     input::mouse::MouseMotion,
-    pbr::MaterialPlugin,
+    pbr::{DirectionalLightShadowMap, MaterialPlugin},
     prelude::*,
     render::view::screenshot::{save_to_disk, Screenshot},
 };
@@ -27,7 +27,7 @@ use game_tricking::{
     inversion_camera::{trunk_up, InversionCamera},
     keyboard_controls::KeyboardMoveState,
     obstacle_cases::{self, ObstacleCase},
-    physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry},
+    physics::{LimbInput, ParkourWorld, PhysicsTelemetry},
     shaders::PainterlyMaterial,
     touch_controls::{
         camera_relative_move_dir, merge_limb_inputs, spawn_touch_controls,
@@ -134,6 +134,10 @@ enum CaptureMode {
     FallVideo,
     /// The player's own camera at 30 fps while scripted keys steer (`STEER_CLIPS`).
     SteerVideo,
+    /// Six wide architectural vista stills across the 9-zone 10x warehouse complex.
+    Vistas,
+    /// 24 fps architectural tour fly-through video showcasing all 9 warehouse wings.
+    TourVideo,
 }
 
 #[derive(Resource, Default)]
@@ -206,6 +210,14 @@ fn main() {
             .windows(2)
             .find(|w| w[0] == "--capture-scenarios")
             .map(|w| PathBuf::from(&w[1]));
+        let vistas = args
+            .windows(2)
+            .find(|w| w[0] == "--capture-vistas")
+            .map(|w| PathBuf::from(&w[1]));
+        let tour_vid = args
+            .windows(2)
+            .find(|w| w[0] == "--capture-tour-video")
+            .map(|w| PathBuf::from(&w[1]));
         let demo = args
             .windows(2)
             .find(|w| w[0] == "--capture-demo")
@@ -216,8 +228,12 @@ fn main() {
             (Some(d), CaptureMode::FallVideo)
         } else if let Some(d) = steer_vid {
             (Some(d), CaptureMode::SteerVideo)
+        } else if let Some(d) = tour_vid {
+            (Some(d), CaptureMode::TourVideo)
         } else if let Some(d) = demo_vid {
             (Some(d), CaptureMode::DemoVideo)
+        } else if let Some(d) = vistas {
+            (Some(d), CaptureMode::Vistas)
         } else if let Some(d) = phys_audit {
             (Some(d), CaptureMode::PhysicsAudit)
         } else if let Some(d) = audit {
@@ -243,6 +259,7 @@ fn main() {
             | CaptureMode::RunVideo
             | CaptureMode::FallVideo
             | CaptureMode::SteerVideo
+            | CaptureMode::TourVideo
     ) {
         if std::env::args().any(|a| a == "--obstacle-review") {
             (560.0_f32, 420.0_f32)
@@ -257,7 +274,8 @@ fn main() {
     let telemetry = world.compute_telemetry();
 
     App::new()
-        .insert_resource(ClearColor(Color::srgb(0.76, 0.85, 0.89)))
+        .insert_resource(ClearColor(Color::srgb(0.45, 0.76, 0.95)))
+        .insert_resource(DirectionalLightShadowMap { size: 2048 })
         .insert_resource(SimState {
             world,
             detector: TrickDetector::with_progression(55.0),
@@ -307,6 +325,7 @@ fn main() {
                     ..default()
                 }),
             MaterialPlugin::<PainterlyMaterial>::default(),
+            game_tricking::painterly_post::PainterlyPostPlugin,
         ))
         .init_resource::<KeyboardMoveState>()
         .add_systems(
@@ -350,13 +369,14 @@ fn setup_camera(mut commands: Commands) {
                 ..default()
             },
             DistanceFog {
-                color: Color::srgb(0.68, 0.76, 0.80),
+                color: Color::srgb(0.68, 0.75, 0.84),
                 falloff: FogFalloff::Linear {
-                    start: 30.0,
-                    end: 105.0,
+                    start: 46.0,
+                    end: 150.0,
                 },
                 ..default()
             },
+            game_tricking::painterly_post::PainterlyPostSettings::default(),
             Transform::from_xyz(3.2, 2.2, 4.8).looking_at(Vec3::new(0.0, 1.3, -1.0), Vec3::Y),
             MainCamera,
         ))
@@ -364,7 +384,7 @@ fn setup_camera(mut commands: Commands) {
 
     #[cfg(not(target_arch = "wasm32"))]
     commands.entity(cam).insert(Bloom {
-        intensity: 0.14,
+        intensity: 0.07,
         ..default()
     });
 
@@ -859,10 +879,69 @@ fn camera_follow_system(
                 };
                 (p + offset, p + look_offset)
             }
+            CaptureMode::Vistas => match capture.stage {
+                0 => (Vec3::new(6.8, 4.8, -22.5), Vec3::new(-1.0, 4.0, -46.0)),
+                1 => (Vec3::new(13.2, 4.8, -18.5), Vec3::new(28.5, 2.2, -4.5)),
+                2 => (Vec3::new(-13.2, 4.4, 4.5), Vec3::new(-26.5, 1.8, -14.5)),
+                3 => (Vec3::new(-15.5, 3.8, -23.5), Vec3::new(-27.5, 2.0, -44.5)),
+                4 => (Vec3::new(15.2, 3.8, -24.0), Vec3::new(27.5, 1.2, -44.0)),
+                _ => (Vec3::new(-11.8, 4.2, 10.2), Vec3::new(14.5, 2.2, 19.2)),
+            },
+            CaptureMode::TourVideo => {
+                // 6 sweeping architectural camera glides (28 frames each = 168 frames @ 24fps = 7.0s)
+                let seg = (capture.stage / 28).min(5);
+                let u = ((capture.stage % 28) as f32 / 27.0).clamp(0.0, 1.0);
+                let s = u * u * (3.0 - 2.0 * u);
+                let (e0, e1, l0, l1) = match seg {
+                    // 0: Central Main Hall glide toward North portals & soaring yellow bridge crane
+                    0 => (
+                        Vec3::new(3.2, 2.6, 5.2),
+                        Vec3::new(4.8, 4.4, -18.5),
+                        Vec3::new(-0.5, 2.4, -16.0),
+                        Vec3::new(0.0, 5.2, -44.0),
+                    ),
+                    // 1: North High-Bay Crane Nave sweeping past Raised Tricking Stage & Bridge Crane
+                    1 => (
+                        Vec3::new(9.5, 5.4, -24.0),
+                        Vec3::new(-8.5, 4.6, -42.0),
+                        Vec3::new(-1.0, 3.8, -42.0),
+                        Vec3::new(4.0, 4.2, -52.0),
+                    ),
+                    // 2: Northwest Foundry Brick Wall-Kick Alley & Stepped Concrete Terraces
+                    2 => (
+                        Vec3::new(-16.0, 4.0, -24.0),
+                        Vec3::new(-25.0, 3.4, -39.0),
+                        Vec3::new(-26.5, 2.0, -37.0),
+                        Vec3::new(-32.0, 1.8, -50.0),
+                    ),
+                    // 3: West Shipping Container Canyon, Ramp & Timber Skybridge
+                    3 => (
+                        Vec3::new(-13.5, 4.4, 4.2),
+                        Vec3::new(-23.0, 4.0, -18.0),
+                        Vec3::new(-26.0, 1.8, -11.0),
+                        Vec3::new(-29.0, 2.2, -4.0),
+                    ),
+                    // 4: East Two-Level Mezzanine Gallery, Walkable Ramps & Machine Shop
+                    4 => (
+                        Vec3::new(13.5, 4.6, -18.5),
+                        Vec3::new(18.5, 4.8, 4.5),
+                        Vec3::new(29.0, 2.5, -6.5),
+                        Vec3::new(30.5, 2.8, -12.0),
+                    ),
+                    // 5: South Covered Loading Dock, Drive-Up Ramps & SE Boiler Silos
+                    _ => (
+                        Vec3::new(-11.8, 4.2, 10.2),
+                        Vec3::new(16.0, 4.6, 11.4),
+                        Vec3::new(6.0, 1.6, 20.0),
+                        Vec3::new(31.5, 3.2, 18.0),
+                    ),
+                };
+                (e0.lerp(e1, s), l0.lerp(l1, s))
+            }
         };
         let mut cam_pos = cam_pos;
-        cam_pos.x = cam_pos.x.clamp(-9.4, 9.4);
-        cam_pos.z = cam_pos.z.clamp(-19.5, 6.0);
+        cam_pos.x = cam_pos.x.clamp(-37.8, 37.8);
+        cam_pos.z = cam_pos.z.clamp(-54.8, 24.8);
         cam.translation = cam_pos;
         cam.look_at(look_target, Vec3::Y);
         return;
@@ -982,9 +1061,9 @@ fn camera_follow_system(
     let follow_alpha = if snap_demo_clip { 1.0 } else { (1.0 - (-dt * 8.5).exp()).clamp(0.05, 0.40) };
     if rig.through_walls {
         let mut target_pos = head_pivot + orbit_offset;
-        target_pos.x = target_pos.x.clamp(-9.2, 9.2);
-        target_pos.y = target_pos.y.clamp(0.68, 9.2);
-        target_pos.z = target_pos.z.clamp(-19.4, 5.9);
+        target_pos.x = target_pos.x.clamp(-37.8, 37.8);
+        target_pos.y = target_pos.y.clamp(0.68, 15.0);
+        target_pos.z = target_pos.z.clamp(-54.8, 24.8);
         cam.translation = cam.translation.lerp(target_pos, follow_alpha);
     } else {
         let pelvis = Vec3::from_array(sim.telemetry.pelvis_pos);
@@ -1733,6 +1812,28 @@ fn capture_demo_driver_system(
         return;
     }
 
+    if cap.mode == CaptureMode::TourVideo {
+        let total_frames = 168usize;
+        if cap.stage >= total_frames {
+            cap.stage_frames += 1;
+            if cap.stage_frames > 10 {
+                exit.send(AppExit::Success);
+            }
+            return;
+        }
+        cap.stage_frames += 1;
+        if cap.stage_frames < 2 {
+            return;
+        }
+        let out_path = dir.join(format!("frame_{:04}.png", cap.stage));
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(out_path));
+        cap.stage += 1;
+        cap.stage_frames = 0;
+        return;
+    }
+
     cap.stage_frames += 1;
 
     let demo_stages: [(&str, Option<DemoSequence>, f32); 6] = [
@@ -1742,6 +1843,15 @@ fn capture_demo_driver_system(
         ("02_cartfull_handplant.png", Some(DemoSequence::CartFull), 0.85),
         ("03_cartfull_twist_apex.png", Some(DemoSequence::CartFull), 1.17),
         ("04_corkscrew_apex.png", Some(DemoSequence::Corkscrew), 1.08),
+    ];
+
+    let vista_stages: [&str; 6] = [
+        "v01_north_crane_nave.png",
+        "v02_east_mezzanine.png",
+        "v03_west_container_canyon.png",
+        "v04_nw_foundry_wallkick.png",
+        "v05_ne_rail_garden.png",
+        "v06_south_loading_dock.png",
     ];
 
     let scenario_stages: [(&str, [f32; 3], f32); 6] = [
@@ -1769,6 +1879,7 @@ fn capture_demo_driver_system(
 
     let total_stages = match cap.mode {
         CaptureMode::Demo => demo_stages.len(),
+        CaptureMode::Vistas => vista_stages.len(),
         CaptureMode::Scenarios => scenario_stages.len(),
         CaptureMode::Filmstrips => 40,
         CaptureMode::MotionAudit => 60,
@@ -1776,7 +1887,8 @@ fn capture_demo_driver_system(
         | CaptureMode::DemoVideo
         | CaptureMode::RunVideo
         | CaptureMode::FallVideo
-        | CaptureMode::SteerVideo => 30,
+        | CaptureMode::SteerVideo
+        | CaptureMode::TourVideo => 30,
     };
 
     if cap.stage >= total_stages {
@@ -1802,11 +1914,13 @@ fn capture_demo_driver_system(
     }
 
     let (filename, target_t, film_seq, is_new_pass) = match cap.mode {
+        CaptureMode::Vistas => (vista_stages[cap.stage].to_string(), 0.05, None, cap.stage == 0),
         CaptureMode::PhysicsAudit
         | CaptureMode::DemoVideo
         | CaptureMode::RunVideo
         | CaptureMode::FallVideo
-        | CaptureMode::SteerVideo => {
+        | CaptureMode::SteerVideo
+        | CaptureMode::TourVideo => {
             let pass = cap.stage / 6;
             let idx = cap.stage % 6;
             let (prefix, seq, times) = match pass {
@@ -1892,12 +2006,14 @@ fn capture_demo_driver_system(
                 sim.active_demo = film_seq.map(|s| (s, 0.0));
             }
             CaptureMode::Demo
+            | CaptureMode::Vistas
             | CaptureMode::Filmstrips
             | CaptureMode::PhysicsAudit
             | CaptureMode::DemoVideo
             | CaptureMode::RunVideo
             | CaptureMode::FallVideo
-            | CaptureMode::SteerVideo => {
+            | CaptureMode::SteerVideo
+            | CaptureMode::TourVideo => {
                 sim.world.reset();
                 sim.active_demo = film_seq.map(|s| (s, 0.0));
             }
@@ -1932,10 +2048,11 @@ fn capture_demo_driver_system(
                     sample_scenario_stage_input(cap.stage, cap.sim_elapsed, &pre)
                 }
                 CaptureMode::PhysicsAudit
-        | CaptureMode::DemoVideo
-        | CaptureMode::RunVideo
-        | CaptureMode::FallVideo
-        | CaptureMode::SteerVideo => {
+                | CaptureMode::DemoVideo
+                | CaptureMode::RunVideo
+                | CaptureMode::FallVideo
+                | CaptureMode::SteerVideo
+                | CaptureMode::TourVideo => {
                     let pass = cap.stage / 6;
                     let t = cap.sim_elapsed;
                     match pass {
@@ -2004,7 +2121,7 @@ fn capture_demo_driver_system(
                             .unwrap_or_default(),
                     }
                 }
-                CaptureMode::Demo | CaptureMode::Filmstrips => film_seq
+                CaptureMode::Demo | CaptureMode::Vistas | CaptureMode::Filmstrips => film_seq
                     .map(|s| s.sample_input(cap.sim_elapsed))
                     .unwrap_or_default(),
             };

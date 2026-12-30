@@ -1,12 +1,20 @@
 use bevy::{
     prelude::*,
-    render::{render_resource::Face, view::NoFrustumCulling},
+    render::{
+        mesh::Indices,
+        render_asset::RenderAssetUsages,
+        render_resource::PrimitiveTopology,
+        view::NoFrustumCulling,
+    },
 };
 
 use crate::{
     falling::FallPhase,
     physics::{BodyPart, ParkourWorld, PhysicsTelemetry},
-    shaders::{character_stylized_pbr_mat, create_contact_shadow_texture, PainterlyMaterial},
+    shaders::{
+        character_stylized_pbr_mat, create_contact_shadow_texture, create_dry_brush_smear_texture,
+        create_dust_flick_texture, PainterlyMaterial,
+    },
     tricks::TrickDetector,
 };
 
@@ -201,6 +209,60 @@ fn apose_rest_offset(bone: RigBone) -> Quat {
     }
 }
 
+/// Crossed double-sided ribbon mesh aligned along +Y so feathered dry-brush motion smears read
+/// cleanly from every 3D camera angle (inspired by the dry-brush kick smear in the reference art).
+fn build_crossed_brush_ribbon_mesh(width: f32, height: f32) -> Mesh {
+    let hw = width * 0.5;
+    let hh = height * 0.5;
+    let positions: Vec<[f32; 3]> = vec![
+        // Plane XY
+        [-hw, -hh, 0.0],
+        [hw, -hh, 0.0],
+        [hw, hh, 0.0],
+        [-hw, hh, 0.0],
+        // Perpendicular Plane ZY
+        [0.0, -hh, -hw],
+        [0.0, -hh, hw],
+        [0.0, hh, hw],
+        [0.0, hh, -hw],
+    ];
+    let normals: Vec<[f32; 3]> = vec![
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+    ];
+    let uvs: Vec<[f32; 2]> = vec![
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 1.0],
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 1.0],
+    ];
+    let indices = vec![
+        0, 1, 2, 0, 2, 3, // XY front
+        0, 2, 1, 0, 3, 2, // XY back
+        4, 5, 6, 4, 6, 7, // ZY front
+        4, 6, 5, 4, 7, 6, // ZY back
+    ];
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
 pub fn spawn_parkour_character(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -208,45 +270,58 @@ pub fn spawn_parkour_character(
     mut std_materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
+    let smear_tex = images.add(create_dry_brush_smear_texture());
+    let dust_flick_tex = images.add(create_dust_flick_texture());
+
+    // Clean streamlined translucent painterly motion sweeps (zero rusty-brown tufts or dirty smudges!)
     let warm_mat = std_materials.add(StandardMaterial {
-        base_color: Color::srgba(1.0, 0.84, 0.36, 0.85),
-        emissive: LinearRgba::rgb(2.2, 1.55, 0.45),
+        base_color: Color::srgba(1.0, 0.94, 0.78, 0.34),
+        base_color_texture: Some(smear_tex.clone()),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
+        cull_mode: None,
         ..default()
     });
+    // Leg / foot kick sweep: sleek translucent warm ivory-crimson air trail
     let coral_mat = std_materials.add(StandardMaterial {
-        base_color: Color::srgba(0.98, 0.38, 0.24, 0.85),
-        emissive: LinearRgba::rgb(2.2, 0.60, 0.32),
+        base_color: Color::srgba(0.98, 0.88, 0.74, 0.38),
+        base_color_texture: Some(smear_tex.clone()),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
+        cull_mode: None,
         ..default()
     });
+    // Combo streak: crisp translucent cerulean-ivory air sweep
     let cyan_mat = std_materials.add(StandardMaterial {
-        base_color: Color::srgba(0.32, 0.92, 1.0, 0.88),
-        emissive: LinearRgba::rgb(0.55, 1.95, 2.3),
+        base_color: Color::srgba(0.68, 0.90, 0.98, 0.38),
+        base_color_texture: Some(smear_tex.clone()),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
+        cull_mode: None,
         ..default()
     });
+    // Soft low-opacity wispy radial chalk dust (zero vertical opaque worms or bubbles!)
     let dust_mat = std_materials.add(StandardMaterial {
-        base_color: Color::srgba(0.95, 0.96, 0.98, 0.44),
-        emissive: LinearRgba::rgb(0.45, 0.48, 0.52),
+        base_color: Color::srgba(0.96, 0.90, 0.78, 0.28),
+        base_color_texture: Some(dust_flick_tex),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
+        cull_mode: None,
         ..default()
     });
+    // Sunlit honey-gold gouache impact fleck
     let spark_mat = std_materials.add(StandardMaterial {
-        base_color: Color::srgba(1.0, 0.90, 0.55, 0.92),
-        emissive: LinearRgba::rgb(2.8, 2.0, 0.6),
+        base_color: Color::srgba(0.98, 0.86, 0.52, 0.68),
+        base_color_texture: Some(smear_tex),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
+        cull_mode: None,
         ..default()
     });
 
     commands.insert_resource(TrailAssets {
-        streak_mesh: meshes.add(Capsule3d::new(0.013, 0.105)),
-        puff_mesh: meshes.add(Sphere::new(0.065)),
+        streak_mesh: meshes.add(build_crossed_brush_ribbon_mesh(0.11, 0.26)),
+        puff_mesh: meshes.add(Rectangle::new(0.22, 0.22)),
         warm_mat,
         coral_mat,
         cyan_mat,
@@ -406,14 +481,9 @@ pub fn setup_rigged_character_system(
                 || std_mat.base_color_texture.is_none();
 
             if is_outline {
-                let ink_mat = std_materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.045, 0.038, 0.062),
-                    unlit: true,
-                    double_sided: false,
-                    cull_mode: Some(Face::Back),
-                    ..default()
-                });
-                commands.entity(entity).insert(MeshMaterial3d(ink_mat));
+                // Outline-free gouache painting style: hide black ink hull meshes
+                let _ = &mut std_materials;
+                commands.entity(entity).insert(Visibility::Hidden);
             } else {
                 let char_mat = painterly_materials.add(character_stylized_pbr_mat(std_mat));
                 commands
@@ -1246,10 +1316,12 @@ pub fn update_motion_trails(
 ) {
     let dt = time.delta_secs().clamp(0.001, 0.05);
 
-    // 1. Update dynamic ground contact shadow directly beneath pelvis
+    // 1. Update dynamic ground contact shadow directly beneath pelvis (fades cleanly when airborne
+    //    so it strengthens grounded foot contact without contradicting directional sun shadows mid-air)
     if let Ok(mut stf) = shadow_q.get_single_mut() {
         let h_above = (telem.pelvis_pos[1] - telem.ground_y - 0.90).max(0.0);
-        let scale = (1.0 / (1.0 + h_above * 0.42)).clamp(0.32, 1.05);
+        let fade = (1.0 - (h_above / 0.58)).clamp(0.0, 1.0);
+        let scale = fade * (1.0 / (1.0 + h_above * 0.65)).clamp(0.0, 1.02);
         stf.translation = Vec3::new(telem.pelvis_pos[0], telem.ground_y + 0.015, telem.pelvis_pos[2]);
         stf.scale = Vec3::new(scale, scale, 1.0);
     }
@@ -1262,9 +1334,9 @@ pub fn update_motion_trails(
         } else {
             let t = 1.0 - (orb.age / orb.max_age);
             tf.scale = Vec3::new(
-                orb.base_scale.x * t.max(0.04),
-                orb.base_scale.y * (0.35 + 0.65 * t),
-                orb.base_scale.z * t.max(0.04),
+                orb.base_scale.x * (t * t).max(0.03),
+                orb.base_scale.y * (0.28 + 0.72 * t),
+                orb.base_scale.z * (t * t).max(0.03),
             );
         }
     }
@@ -1276,7 +1348,7 @@ pub fn update_motion_trails(
             commands.entity(entity).despawn();
         } else {
             p.vel.y += p.gravity * dt;
-            p.vel *= (-dt * 3.8).exp();
+            p.vel *= (-dt * 4.2).exp();
             tf.translation += p.vel * dt;
             let frac = p.age / p.max_age;
             let s = p.start_scale + (p.end_scale - p.start_scale) * frac;
@@ -1284,54 +1356,57 @@ pub fn update_motion_trails(
         }
     }
 
-    // 4. Spawn landing concrete dust burst on touchdown
+    // 4. Spawn low wispy sandstone chalk dust burst on touchdown (oriented flat along floor!)
     if telem.just_landed_speed > 2.2 {
-        let intensity = ((telem.just_landed_speed - 2.0) / 5.0).clamp(0.4, 1.4);
+        let intensity = ((telem.just_landed_speed - 2.0) / 5.0).clamp(0.4, 1.3);
         let center = Vec3::new(
             (telem.left_foot_pos[0] + telem.right_foot_pos[0]) * 0.5,
-            telem.ground_y + 0.05,
+            telem.ground_y + 0.04,
             (telem.left_foot_pos[2] + telem.right_foot_pos[2]) * 0.5,
         );
-        let count = if intensity > 0.9 { 10 } else { 6 };
+        let count = if intensity > 0.9 { 8 } else { 5 };
         for i in 0..count {
             let a = (i as f32 / count as f32) * std::f32::consts::TAU + time.elapsed_secs();
-            let spd = (1.1 + (i % 3) as f32 * 0.45) * intensity;
+            let spd = (0.95 + (i % 3) as f32 * 0.35) * intensity;
             commands.spawn((
                 Mesh3d(assets.puff_mesh.clone()),
                 MeshMaterial3d(assets.dust_mat.clone()),
                 Transform::from_translation(center + Vec3::new(a.cos() * 0.14, 0.02, a.sin() * 0.14))
-                    .with_scale(Vec3::splat(0.55)),
+                    .with_rotation(Quat::from_rotation_x(-1.35) * Quat::from_rotation_z(a))
+                    .with_scale(Vec3::splat(0.65)),
                 VfxParticle {
-                    vel: Vec3::new(a.cos() * spd, 0.65 * intensity, a.sin() * spd),
+                    vel: Vec3::new(a.cos() * spd, 0.32 * intensity, a.sin() * spd),
                     age: 0.0,
-                    max_age: 0.42,
-                    start_scale: 0.55 * intensity,
-                    end_scale: 1.65 * intensity,
-                    gravity: -1.4,
+                    max_age: 0.34,
+                    start_scale: 0.65 * intensity,
+                    end_scale: 1.55 * intensity,
+                    gravity: -0.9,
                 },
             ));
         }
     }
 
-    // 5. Spawn hand-plant chalk/dust burst when hands touch concrete (Cart-Full / Cartwheel / Vault)
+    // 5. Spawn low flat ground chalk wisps on hand-plant (zero vertical standing blobs!)
     if (telem.hands_grounded
         && !assets.prev_hands_grounded
         && !telem.wall_contact
         && !telem.fall_phase.is_down()) || telem.just_vaulted {
         let mid = (Vec3::from_array(telem.left_hand_pos) + Vec3::from_array(telem.right_hand_pos)) * 0.5;
-        for i in 0..6 {
-            let a = (i as f32 / 6.0) * std::f32::consts::TAU;
+        for i in 0..5 {
+            let a = (i as f32 / 5.0) * std::f32::consts::TAU;
             commands.spawn((
                 Mesh3d(assets.puff_mesh.clone()),
                 MeshMaterial3d(assets.dust_mat.clone()),
-                Transform::from_translation(mid).with_scale(Vec3::splat(0.45)),
+                Transform::from_translation(Vec3::new(mid.x, telem.ground_y + 0.035, mid.z))
+                    .with_rotation(Quat::from_rotation_x(-1.38) * Quat::from_rotation_z(a))
+                    .with_scale(Vec3::splat(0.55)),
                 VfxParticle {
-                    vel: Vec3::new(a.cos() * 1.15, 0.55, a.sin() * 1.15),
+                    vel: Vec3::new(a.cos() * 0.95, 0.18, a.sin() * 0.95),
                     age: 0.0,
-                    max_age: 0.34,
-                    start_scale: 0.45,
-                    end_scale: 1.25,
-                    gravity: -1.0,
+                    max_age: 0.28,
+                    start_scale: 0.55,
+                    end_scale: 1.35,
+                    gravity: -0.6,
                 },
             ));
         }
@@ -1356,8 +1431,8 @@ pub fn update_motion_trails(
                 VfxParticle {
                     vel: wn * 2.8 + spread,
                     age: 0.0,
-                    max_age: 0.32,
-                    start_scale: 0.65,
+                    max_age: 0.30,
+                    start_scale: 0.60,
                     end_scale: 0.08,
                     gravity: -6.5,
                 },
@@ -1365,47 +1440,59 @@ pub fn update_motion_trails(
         }
     }
 
-    // 7. Spawn sleek velocity-aligned aerodynamic speed ribbons (Rooftops & Alleys feel!)
-    //    during high-speed sprints, Speed Vaults, AND mid-trick slow-motion!
+    // 7. Cohesive garment-matched dry-brush motion smears hugging only fast-whipping limbs
+    //    (short 0.13s lifetime + jump guard eliminates detached floating fragments & torso furball!)
     let lh = Vec3::from_array(telem.left_hand_pos);
     let rh = Vec3::from_array(telem.right_hand_pos);
     let lf = Vec3::from_array(telem.left_foot_pos);
     let rf = Vec3::from_array(telem.right_foot_pos);
 
-    let fast_flow = detector.is_mid_trick() || telem.speed_horiz > 4.6 || !telem.feet_grounded;
+    let mid_trick = detector.is_mid_trick();
+    let fast_flow = mid_trick || telem.speed_horiz > 4.8;
     if fast_flow {
         assets.timer += dt;
-        let interval = if detector.is_mid_trick() { 0.014 } else { 0.028 };
+        let interval = if mid_trick { 0.014 } else { 0.032 };
         if assets.timer >= interval {
             assets.timer = 0.0;
-            let (hand_mat, foot_mat, thickness, life) = if detector.is_mid_trick() {
+            let (hand_mat, foot_mat, hand_thick, foot_thick, life) = if mid_trick {
                 let hm = if detector.combo_count >= 2 {
                     assets.cyan_mat.clone()
                 } else {
                     assets.warm_mat.clone()
                 };
-                (hm, assets.coral_mat.clone(), 0.52_f32, 0.28_f32)
+                (hm, assets.coral_mat.clone(), 0.50_f32, 0.84_f32, 0.13_f32)
             } else {
-                // Sleek thin mist wind ribbons trailing wrists & sneakers during sprints & vaults
-                (assets.dust_mat.clone(), assets.dust_mat.clone(), 0.34_f32, 0.16_f32)
+                (assets.dust_mat.clone(), assets.dust_mat.clone(), 0.34_f32, 0.38_f32, 0.11_f32)
             };
             let pairs = [
-                (lh, assets.prev_l_hand, hand_mat.clone(), life),
-                (rh, assets.prev_r_hand, hand_mat, life),
-                (lf, assets.prev_l_foot, foot_mat.clone(), life * 0.90),
-                (rf, assets.prev_r_foot, foot_mat, life * 0.90),
+                (lh, assets.prev_l_hand, hand_mat.clone(), hand_thick, life * 0.80, telem.hands_grounded, 0.034_f32),
+                (rh, assets.prev_r_hand, hand_mat, hand_thick, life * 0.80, telem.hands_grounded, 0.034_f32),
+                (lf, assets.prev_l_foot, foot_mat.clone(), foot_thick, life, telem.feet_grounded, 0.018_f32),
+                (rf, assets.prev_r_foot, foot_mat, foot_thick, life, telem.feet_grounded, 0.018_f32),
             ];
-            for (cur, prev_opt, mat, max_age) in pairs {
-                let delta = prev_opt.map(|p| cur - p).unwrap_or(Vec3::Y * 0.06);
-                let len = delta.length();
-                if !detector.is_mid_trick() && len < 0.06 {
+            for (cur, prev_opt, mat, thickness, max_age, is_planted, min_trick_step) in pairs {
+                if is_planted {
                     continue;
                 }
-                let dir = if len > 0.008 { delta / len } else { Vec3::Y };
+                let Some(prev) = prev_opt else {
+                    continue;
+                };
+                let delta = cur - prev;
+                let len = delta.length();
+                let min_step = if mid_trick { min_trick_step } else { 0.075 };
+                // Guard against large teleport/cut jumps so smears never detach or spike!
+                if len < min_step || len > 0.30 {
+                    continue;
+                }
+                let dir = delta / len;
                 let rot = Quat::from_rotation_arc(Vec3::Y, dir);
-                let stretch = (len * 6.2).clamp(0.85, 3.6);
+                let stretch = if mid_trick {
+                    (len * 8.5).clamp(0.55, 1.35)
+                } else {
+                    (len * 2.8).clamp(0.40, 1.05)
+                };
                 let base_scale = Vec3::new(thickness, stretch, thickness);
-                let mid = prev_opt.map(|p| (p + cur) * 0.5).unwrap_or(cur);
+                let mid = cur - dir * (stretch * 0.14);
                 commands.spawn((
                     Mesh3d(assets.streak_mesh.clone()),
                     MeshMaterial3d(mat),
