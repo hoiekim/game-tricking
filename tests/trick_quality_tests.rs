@@ -27,7 +27,7 @@ fn running_trick(t: f32, throw: LimbInput, air: LimbInput, open: f32) -> LimbInp
 
 fn front_flip(t: f32) -> LimbInput {
     let bend = LimbInput { torso_pitch: 1.0, ..Default::default() };
-    running_trick(t, bend, bend, 1.02)
+    running_trick(t, bend, bend, 1.12)
 }
 
 fn side_flip(t: f32) -> LimbInput {
@@ -44,7 +44,7 @@ fn back_flip(t: f32) -> LimbInput {
     let arch = LimbInput { torso_pitch: -1.0, ..Default::default() };
     match t {
         t if t < 0.14 => LimbInput { arm_raise: 1.0, push_off: true, ..arch },
-        t if t < 0.84 => LimbInput { arm_tuck: true, ..arch },
+        t if t < 0.96 => LimbInput { arm_tuck: true, ..arch },
         _ => LimbInput::default(),
     }
 }
