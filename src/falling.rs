@@ -77,6 +77,8 @@ const TOPPLE_TIME: f32 = 1.1;
 const STILL_STANDS: f32 = 0.50;
 /// A body that leans less than this (rad) and leans no farther is worth fighting for.
 const SAVED_WITHIN: f32 = 0.75;
+/// Somebody who sits down has the hips no higher above the lower foot, and the feet at least this far ahead (m).
+const SEATED: [f32; 2] = [0.50, 0.25];
 /// How far ahead the hands reach after a trip: where the body gets in this time (s).
 const REACHES_AHEAD: f32 = 0.45;
 /// Muscles that carry the falling body's weight: how hard they pull toward the pose (N m/rad), how
@@ -239,6 +241,8 @@ pub struct FallState {
     pub(crate) just_saved: bool,
     /// The feet are down but don't hold the body, which is going over.
     pub toppling: bool,
+    /// It has sat down out of a landing, and tips back from there.
+    pub sits_down: bool,
     /// Height of the floor below the body.
     pub floor: f32,
     /// Joint pose when the current phase began.
@@ -732,7 +736,7 @@ impl ParkourWorld {
                     self.fall.landing_watch = LANDING_WATCH;
                     return input;
                 }
-                if !thrown && !down && self.can_still_be_saved() && !self.collisions.tripped() {
+                if !thrown && !down && !self.fall.sits_down && self.can_still_be_saved() && !self.collisions.tripped() {
                     self.leave_the_feet(Landing::Shaky);
                     self.recovery.second_chance = true;
                     return LimbInput::default();
@@ -1007,6 +1011,7 @@ impl ParkourWorld {
         self.fall.time = 0.0;
         self.fall.get_up_ready = false;
         self.fall.toppling = false;
+        self.fall.sits_down = false;
         self.fall.start_pose = self.current_joint_pose();
     }
 
@@ -1061,9 +1066,11 @@ impl ParkourWorld {
     pub(crate) fn leave_the_feet(&mut self, landing: Landing) {
         self.step_landed_speed = self.step_landed_speed.max(self.fall.impact_speed);
         if landing == Landing::Lost {
+            let sits_down = self.sits_down();
             self.begin_fall_phase(FallPhase::Bracing);
             self.fall.reaction = Reaction::Reach;
             self.fall.toppling = true;
+            self.fall.sits_down = sits_down;
         } else {
             self.begin_fall_phase(FallPhase::Recovering);
             self.begin_recovery();
@@ -1072,7 +1079,9 @@ impl ParkourWorld {
 
     fn hit_the_ground(&mut self) {
         self.step_landed_speed = self.step_landed_speed.max(self.fall.impact_speed);
+        let sits_down = self.fall.sits_down || self.fall.phase != FallPhase::Bracing && self.sits_down();
         self.begin_fall_phase(FallPhase::Limp);
+        self.fall.sits_down = sits_down;
         self.set_limp_contacts(true);
         // The floor has no bounce of its own, and contacts use the average of both.
         // Flesh gives back less of a hard hit, or the whole body jumps up like a ball.
@@ -1288,18 +1297,24 @@ impl ParkourWorld {
             },
         );
         let hands_down = self.hands_on_floor();
-        self.throw_arms(&pose);
+        let sits_down = self.fall.sits_down;
+        // (Whoever sits down only puts the hands to the floor.)
+        if !sits_down {
+            self.throw_arms(&pose);
+        }
         if self.fall.toppling || hands_down {
             // Going over the feet the legs buckle, so the body folds down instead of pivoting like
             // a plank. As long as it still comes upright they hold it.
             if self.fall.toppling {
-                pose.knee = [if self.comes_upright() { KNEES_HOLD } else { KNEES_BUCKLE }; 2];
+                pose.knee = [if self.comes_upright() && !sits_down { KNEES_HOLD } else { KNEES_BUCKLE }; 2];
             }
             // Head down the legs don't carry: they would leave the body standing on its head. The arms
             // always do, once the hands are down.
             let tires = if self.collisions.tripped() { smoothstep((t - HANGS_ON[0]) / 0.6) } else { 0.0 };
             let holds = 1.0 - self.upside_down();
-            self.muscles_carry(&pose, [hands_down.then_some(1.0 - 0.9 * tires), Some(holds)]);
+            let arms = 1.0 - 0.9 * tires;
+            let arms = if sits_down { Some(holds * arms) } else { hands_down.then_some(arms) };
+            self.muscles_carry(&pose, [arms, Some(holds)]);
         }
     }
 
@@ -1346,6 +1361,19 @@ impl ParkourWorld {
             && judge_landing(&t) != Landing::Lost
     }
 
+    /// The legs didn't hold the landing: the body sinks onto its seat behind the feet, with the trunk still up.
+    fn sits_down(&self) -> bool {
+        let hips = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
+        let trunk = self.rigid_body_set[self.part_handle(BodyPart::Torso)].position().rotation * Vector::y();
+        let [left, right] = [self.sole(0), self.sole(1)];
+        let ahead = (hips.rotation * -Vector::z()).xz().try_normalize(1e-3).unwrap_or_default();
+        !self.by_a_hit()
+            && !self.collisions.tripped()
+            && trunk.y > 0.5
+            && hips.translation.y - left.y.min(right.y) < SEATED[0]
+            && ((left + right) * 0.5 - hips.translation.vector).xz().dot(&ahead) > SEATED[1]
+    }
+
     /// The hips are as high above the lower foot as those of somebody who stands.
     fn stands_high(&self) -> bool {
         let hips = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].translation().y;
@@ -1360,7 +1388,7 @@ impl ParkourWorld {
         let down = (vector![v.x * 0.10, -1.0, v.z * 0.10]).normalize();
         // After a trip the hands go farther ahead, where the chest is going to land.
         // So do those of a body that goes over its feet, and they come out to the sides.
-        let topples = self.fall.toppling && !self.collisions.thrown;
+        let topples = self.fall.toppling && !self.collisions.thrown && !self.fall.sits_down;
         let ahead = if self.collisions.tripped() || topples { REACHES_AHEAD } else { 0.10 };
         let wide = if topples { 0.30 + 0.45 * (rot * Vector::y()).y.max(0.0) } else { 0.30 };
         let hands = rot.inverse() * vector![v.x * ahead, -1.0, v.z * ahead].normalize();
@@ -1383,7 +1411,9 @@ impl ParkourWorld {
             a[0] = a[0].clamp(lx[0], lx[1]);
             a[2] = a[2].clamp(lz[0], lz[1]);
             let x = if side < 0.0 { now.l_shoulder[0] } else { now.r_shoulder[0] };
-            a[0] = a[0].min((x + BY_THE_FRONT).max(0.0));
+            if !self.fall.sits_down {
+                a[0] = a[0].min((x + BY_THE_FRONT).max(0.0));
+            }
             a
         };
         // The feet reach for the ground too, as far as the hips go: straight down when it comes
@@ -1485,7 +1515,8 @@ impl ParkourWorld {
             // (One that hangs head down is let go: legs and back that hold on would leave it standing
             // on its head instead of falling over.)
             let holds = 1.0 - self.upside_down();
-            self.muscles_carry(&pose, [Some(fade(ARMS_LET_GO)), Some(fade(LEGS_LET_GO) * holds)]);
+            let arms = fade(ARMS_LET_GO) * if self.fall.sits_down { holds } else { 1.0 };
+            self.muscles_carry(&pose, [Some(arms), Some(fade(LEGS_LET_GO) * holds)]);
             self.back_carries(fade(BACK_LETS_GO) * holds);
         }
         self.push_off_joint_stops();
@@ -1499,7 +1530,7 @@ impl ParkourWorld {
         // Later the limbs come to a full stop instead of trembling on the floor.
         let still = smoothstep((t - 1.1) / 0.9) * (1.0 - topples);
         // (An arm left standing in the air is laid down at once. It must not sink in slow motion later.)
-        let raised = if thrown { [false; 2] } else { self.lay_arms_down(smoothstep((t - 0.3) / 0.4)) };
+        let raised = if thrown || self.fall.sits_down { [false; 2] } else { self.lay_arms_down(smoothstep((t - 0.3) / 0.4)) };
         let arms_of = [[BodyPart::LeftUpperArm, BodyPart::LeftForearm], [BodyPart::RightUpperArm, BodyPart::RightForearm]].map(|arm| arm.map(|p| self.part_handle(p)));
         for &h in &self.rig.bodies {
             let rb = &mut self.rigid_body_set[h];

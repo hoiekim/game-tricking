@@ -4,7 +4,6 @@
 use game_tricking::{
     falling::FallPhase,
     physics::{BodyPart, LimbInput, ParkourWorld},
-    tricks::TrickDetector,
 };
 use rapier3d::prelude::*;
 
@@ -152,37 +151,58 @@ fn an_arm_that_swings_past_straight_up_stops_there() {
     }
 }
 
-/// Hoie's second recording of Dec 30: down out of a cartwheel from standing, the body came upright over its
-/// feet and the legs gave way all the same, because the landing had been judged lost on the way.
+/// Coming down crooked on one foot, but turning up over it. The landing is judged lost at touchdown, and the legs used
+/// to give way although the body was upright by then.
 #[test]
 fn a_body_that_comes_upright_over_its_feet_fights_on() {
-    // Seconds as the player counts them. (A trick plays in slow motion.)
-    let keys = |jitter: &dyn Fn(usize) -> f32, t: f32| {
-        let held = |n: usize, from: f32, to: f32| (from + jitter(2 * n)..to + jitter(2 * n + 1)).contains(&t);
-        LimbInput {
-            torso_pitch: if held(0, 0.0, 0.10) || held(1, 0.13, 2.07) { 1.0 } else { 0.0 },
-            arm_raise: if held(2, 0.13, 0.60) || held(3, 0.63, 2.03) { -1.0 } else { 0.0 },
-            head_turn: if held(4, 2.90, 3.50) { -1.0 } else { 0.0 },
-            push_off: held(5, 3.43, 3.50),
-            ..Default::default()
-        }
-    };
     let mut falls = 0;
     for i in 0..TRIES {
-        let jitter = |n: usize| 0.1 * some(i * 12 + n, 0.618);
         let mut w = standing();
-        w.experience = 100.0;
-        let mut tricks = TrickDetector::new(w.experience);
-        let mut fell = false;
-        for f in 0..220 {
-            let (held, frame) = (keys(&jitter, f as f32 / 30.0), 1.0 / 30.0);
-            let dt = frame * tricks.time_scale;
-            let t = w.step(dt, held);
-            tricks.update(frame, dt, &t, &held);
-            fell |= t.fall_phase == FallPhase::Limp;
-        }
-        falls += fell as usize;
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        w.launch_body(
+            vector![0.0, 1.0, 0.0],
+            Rotation::from_euler_angles(0.0, 0.0, side * (1.2 + 0.2 * some(i, 0.414))),
+            vector![0.0, -1.0, 0.0],
+            vector![0.0, 0.0, -side * (5.0 + 1.0 * some(i, 0.618))],
+        );
+        falls += (0..180).any(|_| w.step(DT, LimbInput::default()).fall_phase == FallPhase::Limp) as usize;
     }
-    println!("[awake] the cartwheel of the second recording ends on the floor in {falls} of {TRIES}");
-    assert!(falls <= TRIES / 2, "it ends on the floor in {falls} of {TRIES}, most of them used to");
+    println!("[awake] turning up over its feet it ends on the floor in {falls} of {TRIES}");
+    assert!(falls <= TRIES / 3, "it ends on the floor in {falls} of {TRIES}");
+}
+
+/// A back flip with the tuck held too long comes down seated. The hands go to the floor beside the body from there, and
+/// don't swing out overhead or behind it.
+#[test]
+fn whoever_sits_down_keeps_the_hands_beside_the_body() {
+    let mut seated = 0;
+    for i in 0..TRIES {
+        let mut w = standing();
+        let mut since = 0.0;
+        let held = 1.25 + 0.6 * some(i, 0.618);
+        for f in 0..150 {
+            let t = f as f32 * DT;
+            let back = if t < held { -1.0 } else { 0.0 };
+            let push = t < 0.14;
+            let keys = LimbInput {
+                push_off: push,
+                torso_pitch: back,
+                arm_raise: if push { 1.0 } else { 0.0 },
+                arm_tuck: !push && t < held,
+                ..Default::default()
+            };
+            w.step(DT, keys);
+            if w.fall.sits_down && since < 0.3 {
+                seated += (since == 0.0) as usize;
+                since += DT;
+                let shoulders = w.part_pose(BodyPart::Torso).translation[1] + 0.2;
+                for arm in [BodyPart::LeftForearm, BodyPart::RightForearm] {
+                    let hand = w.distal_point(arm, vector![0.0, -0.17, 0.0]).y;
+                    assert!(hand < shoulders + 0.1, "{i}: a hand goes up to {:.2} m over the shoulders", hand - shoulders);
+                }
+            }
+        }
+    }
+    println!("[awake] {seated} of {TRIES} sit down");
+    assert!(seated >= TRIES / 3, "only {seated} of {TRIES} sit down");
 }

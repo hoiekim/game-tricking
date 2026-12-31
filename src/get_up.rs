@@ -1155,7 +1155,7 @@ impl ParkourWorld {
                 let p = joints[end];
                 floor.min(self.sample_surface_y(p.x, floor + 0.4, p.z, 6.0) - SKIN_GIVE)
             });
-            if self.fall.phase == FallPhase::Limp && !self.collisions.thrown {
+            if self.fall.phase == FallPhase::Limp && !self.collisions.thrown && !self.fall.sits_down {
                 for _ in 0..2 {
                     pose.rest_on_the_arms([limb_floors[0], limb_floors[1]]);
                 }
