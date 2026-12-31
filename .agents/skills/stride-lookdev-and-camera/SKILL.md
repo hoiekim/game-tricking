@@ -7,14 +7,14 @@ description: Edit and visually verify STRIDE's Bevy 0.15 painterly shaders, ligh
 
 STRIDE renders on **Bevy 0.15** across both **native desktop (Vulkan/Metal/DX12)** and **WebAssembly (`wasm32` WebGL2 via Trunk)**. Every visual or camera change must be verified on real rendered frames—not just compilation.
 
-> For 3D skinned-mesh drybrush smears and 3D doubling ("multiples"), also load **`stride-stylized-vfx-smear`**.
+> For 3D skinned-mesh wax-crayon / oil-pastel smears and 3D doubling ("multiples"), also load **`stride-stylized-vfx-smear`**.
 > For GPU/shadow/draw-call budgets, FPS tuning, and responsive WebGL2/UI button scaling, also load **`stride-perf-and-webgl-ui`**.
 
 ---
 
 ## 1. Key Modules
 
-- **Painterly World Shader & Materials**: `assets/shaders/painterly_toon.wgsl`, `src/shaders.rs` (`PainterlyMaterial`, `character_smear_pbr_mat`, procedural gouache textures)
+- **Painterly World Shader, Far Shadow Map & Materials**: `assets/shaders/painterly_toon.wgsl`, `src/shaders.rs` (`PainterlyMaterial`, `FarShadowUniform` on `@group(2) @binding(101..103)`, `character_smear_pbr_mat`, procedural gouache textures), `src/far_shadow.rs` (baked coarse static far warehouse shadow map preventing shadow distance cutoff on WebGL2 & native)
 - **Full-Screen Anisotropic Kuwahara Post-Process**: `assets/shaders/painterly_post.wgsl`, `src/painterly_post.rs` (21-tap `pow()`/`exp()`-free perceptual Kuwahara)
 - **Character Smear & 3D Doubling Shader**: `assets/shaders/character_smear.wgsl`, `src/character.rs` (`CharacterSmearMaterial`, paired `CharacterSmearDouble`, `ContactShadow`, `VfxParticle`)
 - **9-Zone 10.9× Warehouse Geometry & Colliders**: `src/environment.rs` (visuals, ~225 primary shadow casters, shared `Handle<Mesh>` pools) & `ParkourWorld::build_environment_colliders` in `src/physics.rs` (exact 1:1 collider parity—never move an obstacle mesh without moving its collider!)
@@ -30,7 +30,7 @@ STRIDE renders on **Bevy 0.15** across both **native desktop (Vulkan/Metal/DX12)
 
 1. **No coplanar faces (anti-z-fighting)**: Mobile WebGL2 depth buffers flicker aggressively. Keep recessed bays, mullions, and floor court markings offset by at least `>= 0.01 m` (see `docs/ARCHITECTURE.md` §4).
 2. **Never call `set_scale_factor_override` with `fit_canvas_to_parent: true` on WASM**: In Bevy 0.15 (`bevy_winit/src/system.rs`), setting `scale_factor_override` triggers `winit_window.request_inner_size(...)`, overwriting the canvas's inline `width: 100%; height: 100%` with fixed smaller CSS pixels (shrinking the game to 50–75% of screen on Retina/mobile). Keep `fit_canvas_to_parent: true` untouched and scale HUD/buttons via `UiScale` + `ui_button_scale`.
-3. **WASM WebGL2 parity**: Native enables HDR + Bloom (`2048² × 4` shadow cascades); `wasm32` uses `Msaa::Off`, non-HDR, and `1024² × 3` cascades (`62 m`) for Safari/Chrome performance. Keep `@group(2) @binding(100..101)` uniform layouts WebGL2-safe and verify with:
+3. **WASM WebGL2 parity**: Native enables HDR + Bloom (`2048² × 4` shadow cascades); `wasm32` uses `Msaa::Off`, non-HDR, and `1024² × 3` cascades (`62 m`) blended cleanly into the baked static far shadow map (`src/far_shadow.rs`). Keep `@group(2) @binding(100..103)` uniform/texture layouts WebGL2-safe and verify with:
    ```bash
    cargo check --target wasm32-unknown-unknown
    # or: trunk build --release
@@ -41,7 +41,7 @@ STRIDE renders on **Bevy 0.15** across both **native desktop (Vulkan/Metal/DX12)
    ```bash
    cargo test --release --test obstacle_tests --test camera_room_tests --test environment_budget_tests --test shader_contracts_tests
    ```
-7. **Baked glove palm albedo (for visual critics)**: ~31% of hand vertices in `assets/models/character_rigged.glb` have baked red-orange padded leather palms (`RGB(180, 70, 57)`). Mention this explicitly to any fresh-context visual critic so baked glove textures aren't misflagged as a shader bug.
+7. **Multi-mesh skinned character (`assets/models/character_rigged.glb`)**: The character comprises 3 skinned primitives under `ParkourArmature` (`ParkourBody`, `ParkourJacket`, `ParkourHead`) with clean charcoal fingerless gloves and warm skin hands (prior coral-red cargo-pants bleed on palms/forearms was fixed). Any red/orange tint appearing on hands or forearms now indicates a real shader or texture regression.
 
 ---
 

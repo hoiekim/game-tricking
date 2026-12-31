@@ -73,6 +73,18 @@ fn character_smear_wgsl_preserves_pre_skinning_clip_crown_and_pinhole_guards() {
         src.contains("select(0.50, 0.56, is_body_or_head)"),
         "character_smear.wgsl must keep inner 50..56% core solid to prevent interior pant pinholes"
     );
+    assert!(
+        src.contains("!is_front") && src.contains("is_face_bind") && src.contains("is_front_torso_bind"),
+        "character_smear.wgsl must discard interior back-faces on face & front torso so facing away never reveals the face or front T-shirt"
+    );
+    assert!(
+        src.contains("shadow_honest_pastel") && src.contains("shadow_factor"),
+        "character_smear.wgsl must scale pastel wakes by real PBR shadow_factor so shadowed smears never glow neon"
+    );
+    assert!(
+        src.contains("fn cold_press_paper_tooth") && src.contains("fn smudged_pastel_albedo"),
+        "character_smear.wgsl must preserve ultra-coarse cold-press paper tooth and 3D smudged color mixing"
+    );
 }
 
 #[test]

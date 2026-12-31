@@ -42,7 +42,7 @@ Eight evenly spaced frames miss fast arm swings, hand-plant slides, knee pops, a
 python3 .agents/skills/stride-visual-qa/scripts/extract_sheets.py motion-guard \
     --scene jog --out target/motion-guard/qa --band both --windows 4
 
-# 2) Tight 3D skinned-character zoom ("Now, in the game" half) to catch mesh clipping, hands/feet on floor, sleeve pinch
+# 2) Tight 3D skinned-character zoom ("Now, in the game" — auto-detects centered SAME/NEW vs right-half CHANGED layouts)
 python3 .agents/skills/stride-visual-qa/scripts/extract_sheets.py motion-guard \
     --scene cart-full --out target/motion-guard/qa --band game-now --windows 4 --zoom 0.65
 

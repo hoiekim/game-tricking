@@ -55,7 +55,7 @@ game-tricking/
 ├── assets/
 │   ├── gait/                  # Side-view gait profiles (jog.csv baked from 100STYLE, sprint.csv authored)
 │   ├── mocap/                 # Baked 100STYLE jog cycle/track, CMU get-up clips, and CREDITS.md
-│   ├── models/                # 76k-triangle dual-PBR rigged 21-bone glTF character + raw sculpts
+│   ├── models/                # 3-mesh separated PBR rigged 21-bone glTF character (ParkourBody, ParkourJacket, ParkourHead) + raw sculpts
 │   ├── motion/                # Hand-edited motion offsets (run_edits.csv)
 │   ├── shaders/               # WGSL custom painterly shader
 │   └── tricks/                # Data-driven multi-phase physics tricks (webster, aerial, gainer_flash, kong_vault, scoot .trick)
@@ -71,6 +71,7 @@ game-tricking/
 │   └── baseline/              # Approved baseline tracks and metrics
 ├── scripts/
 │   ├── build_aaa_character.py # Blender 76k dual-PBR composite sculpt + 21-bone skinning generator
+│   ├── improve_character_model.py # Separated jacket/underarms, zero-overlap UV/PBR bake, texture cleanup & 21-bone re-rigging pipeline
 │   ├── rig_character.py       # Earlier character rigging utility
 │   ├── bake_mocap_run.py      # Bakes 100STYLE BVH into assets/mocap/run_neutral_*.csv
 │   ├── bake_mocap_get_up.py   # Bakes CMU BVH get-up clips into assets/mocap/get_up.csv
