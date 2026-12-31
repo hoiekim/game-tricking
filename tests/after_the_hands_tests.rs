@@ -644,3 +644,121 @@ fn a_full_twist_from_standing_lands_also_when_the_tuck_comes_late() {
     }
     assert!(fell.len() * 20 <= tries, "{} of {tries} fall: {fell:?}", fell.len());
 }
+
+/// Exact wall-clock touch timeline from the user's screen recording (XP 78, slow-mo ~0.26x):
+/// standing forward-bend cartwheel, HEAD L held early and continuously, late PUSH after handstand
+/// (`wait_for_the_feet`), then TUCK arriving mid-push on the feet.
+const USER_LATE_TUCK_PLAY: Keys = &[
+    ('b', 0.117, 0.917),
+    ('h', 0.300, 1.283),
+    ('q', 1.233, 8.117),
+    (' ', 2.733, 3.367),
+    ('t', 4.283, 5.600),
+    ('t', 6.400, 7.100),
+];
+
+#[test]
+fn late_tuck_with_held_head_after_wait_for_feet_completes_cart_full() {
+    for rate in [22.0f32, 30.0, 60.0] {
+        let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+        let mut d = TrickDetector::new(78.0);
+        let real = (1.0 / rate).min(1.0 / 30.0);
+        let mut fell = false;
+        let mut peak_h = 0.0f32;
+        for f in -(rate as i32)..(12.0 * rate) as i32 {
+            let t = f as f32 / rate;
+            let on = |k: char| USER_LATE_TUCK_PLAY.iter().any(|x| x.0 == k && (x.1..x.2).contains(&t));
+            let i = LimbInput {
+                torso_pitch: if on('b') { 1.0 } else { 0.0 },
+                arm_raise: if on('h') { -1.0 } else { 0.0 },
+                head_turn: if on('q') { -1.0 } else { 0.0 },
+                push_off: on(' '),
+                arm_tuck: on('t'),
+                ..Default::default()
+            };
+            let sim = d.time_scale * real;
+            let now = w.step(sim, i);
+            d.update(real, sim, &now, &i);
+            fell |= now.fall_phase.is_down();
+            peak_h = peak_h.max(now.pelvis_pos[1]);
+        }
+        let saw_cart_full = d
+            .completed_history
+            .iter()
+            .any(|c| c.trick == RecognizedTrick::CartFull);
+        println!(
+            "user late-tuck play @ {rate} fps: tricks={:?}, fell={fell}, peak={peak_h:.2}m",
+            d.completed_history.iter().map(|c| (&c.trick, c.clean_landing)).collect::<Vec<_>>()
+        );
+        assert!(saw_cart_full, "expected CartFull at {rate} fps (peak={peak_h:.2}m, fell={fell})");
+        assert!(!fell, "should land without falling at {rate} fps");
+    }
+}
+
+/// Physical head yaw relative to the chest (deg, positive = looking left, negative = looking right).
+fn head_yaw_deg(w: &ParkourWorld) -> f32 {
+    let torso = *w.rigid_body_set[w.part_handle(BodyPart::Torso)].position();
+    let head = *w.rigid_body_set[w.part_handle(BodyPart::Head)].position();
+    let fwd = (torso.rotation.inverse() * head.rotation) * -Vector::z();
+    (-fwd.x).atan2(-fwd.z).to_degrees()
+}
+
+#[test]
+fn head_turns_during_push_and_early_twist() {
+    use game_tricking::cart_full::CartFullStage;
+
+    // 1. User's standing cartwheel with held HEAD L -> PUSH -> TUCK (22 fps, XP 78).
+    {
+        let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+        let mut d = TrickDetector::new(78.0);
+        let rate = 22.0f32;
+        let real = (1.0 / rate).min(1.0 / 30.0);
+        let (mut max_on_feet, mut max_early_twist) = (0.0f32, 0.0f32);
+        for f in -(rate as i32)..(10.0 * rate) as i32 {
+            let t = f as f32 / rate;
+            let on = |k: char| USER_LATE_TUCK_PLAY.iter().any(|x| x.0 == k && (x.1..x.2).contains(&t));
+            let i = LimbInput {
+                torso_pitch: if on('b') { 1.0 } else { 0.0 },
+                arm_raise: if on('h') { -1.0 } else { 0.0 },
+                head_turn: if on('q') { -1.0 } else { 0.0 },
+                push_off: on(' '),
+                arm_tuck: on('t'),
+                ..Default::default()
+            };
+            let sim = d.time_scale * real;
+            let now = w.step(sim, i);
+            d.update(real, sim, &now, &i);
+            let yaw = head_yaw_deg(&w).abs();
+            match w.cartwheel.full {
+                CartFullStage::OnFeet(_) => max_on_feet = max_on_feet.max(yaw),
+                CartFullStage::Twist(tt) if tt < 0.15 => max_early_twist = max_early_twist.max(yaw),
+                _ => {}
+            }
+        }
+        println!("standing play head yaw: OnFeet={max_on_feet:.1} deg, Twist(<0.15s)={max_early_twist:.1} deg");
+        assert!(max_on_feet > 25.0, "head should already turn during OnFeet push: {max_on_feet:.1} deg");
+        assert!(max_early_twist > 25.0, "head should stay turned during early Twist: {max_early_twist:.1} deg");
+    }
+
+    // 2. Running Cart-Full to both sides at 60 fps.
+    for side in [-1.0f32, 1.0] {
+        let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+        let held = Held { head: side, tuck: true, from: 0.10, ..NOTHING };
+        let (mut max_on_feet, mut max_early_twist) = (0.0f32, 0.0f32);
+        for f in 0..240 {
+            let t = f as f32 / 60.0;
+            w.step(1.0 / 60.0, keys(t, side, held));
+            let yaw = head_yaw_deg(&w) * -side; // positive in the requested turn direction
+            match w.cartwheel.full {
+                CartFullStage::OnFeet(_) => max_on_feet = max_on_feet.max(yaw),
+                CartFullStage::Twist(tt) if tt < 0.15 => max_early_twist = max_early_twist.max(yaw),
+                _ => {}
+            }
+        }
+        println!("running cart-full side={side}: OnFeet={max_on_feet:.1} deg, Twist(<0.15s)={max_early_twist:.1} deg");
+        assert!(max_on_feet > 25.0, "running head should turn in OnFeet (side={side}): {max_on_feet:.1} deg");
+        assert!(max_early_twist > 25.0, "running head should stay turned in early Twist (side={side}): {max_early_twist:.1} deg");
+    }
+}
+
+

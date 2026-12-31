@@ -956,6 +956,7 @@ impl ParkourWorld {
         self.cartwheel.carry = self.momentum_left() * self.stands_over_the_feet();
         self.cartwheel.punch_timer = PUSH_TIME;
         self.cartwheel.full = CartFullStage::OnFeet(0.0);
+        self.cartwheel.thrown = if self.throws_a_flip() { 1.0 } else { 0.0 };
     }
 
     /// Nothing comes of the push any more: the body stands up out of the cartwheel.
@@ -1179,12 +1180,22 @@ impl ParkourWorld {
                 let half = self.half_turn();
                 if t < PUSH_TIME - DECIDES {
                     let to = if self.throws_a_flip() { 1.0 } else { 0.0 };
-                    let step = dt / THROWS_IN;
-                    self.cartwheel.thrown += (to - self.cartwheel.thrown).clamp(-step, step);
+                    if to > 0.5 && tuck && self.cartwheel.head_for >= THROWS_IN {
+                        // The head was already turning into the jump before the tuck arrived;
+                        // commit immediately so a mid-push tuck before DECIDES isn't aborted.
+                        self.cartwheel.thrown = 1.0;
+                    } else {
+                        let step = dt / THROWS_IN;
+                        self.cartwheel.thrown += (to - self.cartwheel.thrown).clamp(-step, step);
+                    }
                 } else {
                     if self.cartwheel.thrown < AT_LEAST && self.throws_a_flip() {
                         // A turn of the head so late that the feet can't throw a flip any more: it stays a plain jump.
-                        (self.cartwheel.keys.0, self.cartwheel.tap, self.cartwheel.thrown) = (0.0, 0.0, 0.0);
+                        // Never discard a head turn that was already held well before the decision cutoff.
+                        if self.cartwheel.head_for < THROWS_IN * AT_LEAST {
+                            self.cartwheel.keys.0 = 0.0;
+                        }
+                        (self.cartwheel.tap, self.cartwheel.thrown) = (0.0, 0.0);
                     }
                     self.cartwheel.thrown = self.cartwheel.thrown.round();
                 }
@@ -1416,12 +1427,29 @@ impl ParkourWorld {
 
     /// The limbs of a Cart-Full, over what they would do otherwise.
     pub(crate) fn shape_cart_full(&self, pose: &mut CoordinatedPoseTargets) {
+        let head_yaw = |dir: f32, weight: f32| -> f32 {
+            let y = -dir.signum() * 1.12 * weight;
+            y.clamp(self.joint_limits.neck_y[0], self.joint_limits.neck_y[1])
+        };
         match self.cartwheel.full {
             CartFullStage::None if self.cartwheel.landing.is_some() => self.stand_out_of_it(pose),
             CartFullStage::None
                 if !self.cartwheel.running
                     || !self.cartwheel.active
-                    || self.cartwheel.inverted && self.cartwheel_turned() > OVER_THE_HANDS => {}
+                    || self.cartwheel.inverted && self.cartwheel_turned() > OVER_THE_HANDS =>
+            {
+                if self.cartwheel.push_waits > 0.0 && self.cartwheel.keys.0 != 0.0 {
+                    let turned = self.cartwheel_turned();
+                    let w = if turned < 90.0 {
+                        1.0
+                    } else {
+                        ((turned - 240.0) / 70.0).clamp(0.0, 1.0)
+                    };
+                    if w > 0.0 {
+                        pose.neck[1] = head_yaw(self.cartwheel.keys.0, 0.85 * w);
+                    }
+                }
+            }
             CartFullStage::Rolls if !self.cartwheel.running || self.cartwheel_turned() > OVER_THE_HANDS => {}
             CartFullStage::OffOneFoot(t) => self.shape_off_one_foot(t, pose),
             CartFullStage::None | CartFullStage::OnHands | CartFullStage::Rolls => {
@@ -1466,8 +1494,23 @@ impl ParkourWorld {
                 let turned = self.cartwheel_turned();
                 Shape::at(OVER, turned).put(pose, 1.0);
                 self.keep_apart(pose);
+                if self.cartwheel.keys.0 != 0.0 {
+                    let w = if turned < 90.0 {
+                        1.0
+                    } else {
+                        ((turned - 240.0) / 70.0).clamp(0.0, 1.0)
+                    };
+                    if w > 0.0 {
+                        pose.neck[1] = head_yaw(self.cartwheel.keys.0, 0.85 * w);
+                    }
+                }
             }
-            CartFullStage::OnFeet(t) => Shape::at(PUSH, (t + 0.03) / PUSH_TIME).put(pose, 1.0),
+            CartFullStage::OnFeet(t) => {
+                Shape::at(PUSH, (t + 0.03) / PUSH_TIME).put(pose, 1.0);
+                if self.cartwheel.keys.0 != 0.0 {
+                    pose.neck[1] = head_yaw(self.cartwheel.keys.0, 0.94);
+                }
+            }
             CartFullStage::Twist(t) => {
                 let u = t / self.cartwheel.flight.max(0.3);
                 let folds = if self.cartwheel.any_roll { AIR_BENT } else { AIR };
@@ -1519,6 +1562,9 @@ impl ParkourWorld {
                 pose.neck[0] = 0.15 + (LANDING_NECK - 0.15) * open;
                 let on = self.cartwheel.wrap.max(if self.cartwheel.thrown > 0.5 { open } else { 0.0 });
                 *pose = blend(&before, pose, on);
+                if self.cartwheel.keys.0 != 0.0 {
+                    pose.neck[1] = head_yaw(self.cartwheel.keys.0, 1.0 - open);
+                }
             }
         }
     }

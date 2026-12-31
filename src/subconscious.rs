@@ -777,7 +777,10 @@ fn compute_neck_targets(
         )
     };
 
-    let head_yaw_demand = if f.proll > 0.08 || (f.in_cartwheel_plant && f.cart_from_bend) || f.cart_snap > 0.05 {
+    let head_yaw_demand = if f.proll > 0.08
+        || (f.in_cartwheel_plant && f.cart_from_bend)
+        || (f.cart_snap > 0.05 && telem.hands_grounded)
+    {
         0.0
     } else {
         input.head_turn.abs()
