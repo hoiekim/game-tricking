@@ -116,12 +116,18 @@ Plays `ROOM_CASES` in the warehouse with the real physics, steering and camera, 
 3. `test_head_turn_pan_and_inversion_orientation` — Verifies `Q/E` head turn yaw (`±61°`) and inverted `BodyPart::Head` orientation (`head_up.y < -0.55`) during Cart-Full.
 4. `test_natural_limb_driven_walk_and_run_no_chest_pull` — Verifies upright relaxed walking chest (`<10.5°`, measured ~`5.7°`) with strong subconscious hip and arm swing.
 
+### `tests/awake_tests.rs` (4 tests)
+1. `whoever_is_down_keeps_the_head_off_the_floor_and_stays_down`: from drops on the front, the back and both sides, 24 each.
+2. `hands_arrive_before_the_head_when_it_comes_first`: head first drops.
+3. `an_arm_that_swings_past_straight_up_stops_there`, and not behind the back.
+4. `a_body_that_comes_upright_over_its_feet_fights_on`: the keys of a recorded fall out of a cartwheel, a little different each time.
+
 ### `tests/falling_tests.rs` (8 tests)
-1. `bad_landings_brace_then_go_limp_then_wait_for_get_up`: 9 drops (under-rotated flips, a trip, flat, on the side, head first, upright from 6 m) go through brace, limp and get up, ignore every other input, lie still and can run again afterwards.
+1. `bad_landings_brace_then_go_limp_then_wait_for_get_up`: 9 drops (under-rotated flips, a trip, flat, on the side, head first, upright from 6 m) go through brace, limp and get up, ignore every other input, stay down with the trunk still and can run again afterwards.
 2. The instinctive opening of a flip needs no outside help: angular momentum stays the same.
 3. Body parts bounce individually after the impact.
 4. Well-timed tricks never turn into a fall, and walking off the container needs no recovery at all.
-5. Slightly changed starts all end lying still, on the floor and not in it, without parts inside each other.
+5. Slightly changed starts all end with the trunk still, on the floor and not in it, without parts inside each other.
 6. Getting up from 36 ways of lying never jerks, sinks into the floor or slides on the standing foot, and uses different recordings for different ways of lying.
 7. Moving as soon as the character stands ends the get up early.
 8. Beside a wall or a crate the character still finds room to stand up.

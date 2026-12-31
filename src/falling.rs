@@ -6,8 +6,9 @@
 //! 1. **Bracing** - an unavoidable bad landing is close. Conscious input is dropped and instinct
 //!    takes over, with the reactions people really have: opening out of a flip, freezing, then
 //!    throwing the arms at the ground. Only joint motors act, so nothing external saves the body.
-//! 2. **Limp** - from the first impact the muscles let go within a fraction of a second and the
-//!    body parts bounce and settle as physics decides.
+//! 2. **Limp** - from the first impact the muscles that took the blow let go within a fraction of a
+//!    second and the body parts bounce as physics decides. Nobody is knocked out, though: right after
+//!    that the body holds itself on the floor (`awake.rs`).
 //! 3. **Getting up** - one to two seconds after the impact the only input that works is
 //!    `LimbInput::get_up`, which brings the character back to standing.
 
@@ -27,7 +28,7 @@ pub enum FallPhase {
     Bracing,
     /// On the feet after a shaky landing: instinct fights for balance (`balance.rs`).
     Recovering,
-    /// Hit the ground: mostly physics, then lying there until the get up input.
+    /// Hit the ground: mostly physics, then awake on the floor until the get up input.
     Limp,
     /// Standing back up after the get up input.
     GettingUp,
