@@ -11,7 +11,17 @@
 #else
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
-    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+    lighting,
+    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
+    mesh_view_bindings as view_bindings,
+    mesh_view_types,
+    pbr_functions::{
+        apply_pbr_lighting,
+        calculate_diffuse_color,
+        calculate_F0,
+        main_pass_post_lighting_processing,
+    },
+    shadows,
 }
 #endif
 
@@ -25,8 +35,54 @@ struct PainterlyToonUniform {
     params: vec4<f32>,
 };
 
+struct FarShadowUniform {
+    uv_depth_from_world: mat4x4<f32>,
+    /// x: enabled (1.0/0.0), y: 1.0 / map_size, z: normal_bias_world (m), w: depth_bias_world (m)
+    params: vec4<f32>,
+};
+
 @group(2) @binding(100)
 var<uniform> toon: PainterlyToonUniform;
+@group(2) @binding(101)
+var<uniform> far_shadow: FarShadowUniform;
+@group(2) @binding(102)
+var far_shadow_map: texture_2d<f32>;
+@group(2) @binding(103)
+var far_shadow_sampler: sampler;
+
+fn unpack_far_shadow_depth(uv: vec2<f32>) -> f32 {
+    let tex = textureSampleLevel(far_shadow_map, far_shadow_sampler, uv, 0.0);
+    return (tex.r * 255.0 * 256.0 + tex.g * 255.0) / 65535.0;
+}
+
+/// 2x2 bilinear PCF lookup against the baked coarse static warehouse depth map.
+fn sample_far_static_shadow(wp: vec3<f32>, geom_n: vec3<f32>, dir_to_light: vec3<f32>) -> f32 {
+    let biased_wp = wp + geom_n * far_shadow.params.z + dir_to_light * far_shadow.params.w;
+    let p = (far_shadow.uv_depth_from_world * vec4<f32>(biased_wp, 1.0)).xyz;
+    if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z <= 0.0) {
+        return 1.0;
+    }
+    let cmp_z = min(p.z, 0.9999);
+    let texel = far_shadow.params.y;
+    let map_size = 1.0 / max(texel, 1e-6);
+    let tc = p.xy * map_size - vec2<f32>(0.5);
+    let base = floor(tc);
+    let f = fract(tc);
+
+    let uv00 = clamp((base + vec2<f32>(0.5, 0.5)) * texel, vec2<f32>(0.0), vec2<f32>(1.0));
+    let uv10 = clamp((base + vec2<f32>(1.5, 0.5)) * texel, vec2<f32>(0.0), vec2<f32>(1.0));
+    let uv01 = clamp((base + vec2<f32>(0.5, 1.5)) * texel, vec2<f32>(0.0), vec2<f32>(1.0));
+    let uv11 = clamp((base + vec2<f32>(1.5, 1.5)) * texel, vec2<f32>(0.0), vec2<f32>(1.0));
+
+    let s00 = select(0.0, 1.0, cmp_z <= unpack_far_shadow_depth(uv00));
+    let s10 = select(0.0, 1.0, cmp_z <= unpack_far_shadow_depth(uv10));
+    let s01 = select(0.0, 1.0, cmp_z <= unpack_far_shadow_depth(uv01));
+    let s11 = select(0.0, 1.0, cmp_z <= unpack_far_shadow_depth(uv11));
+
+    let sx0 = mix(s00, s10, f.x);
+    let sx1 = mix(s01, s11, f.x);
+    return mix(sx0, sx1, f.y);
+}
 
 fn hash21(p: vec2<f32>) -> f32 {
     let q = fract(p * vec2<f32>(127.1, 311.7));
@@ -147,6 +203,79 @@ fn fragment(
 #else
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr_input);
+
+    // Seamless handoff from Bevy's dynamic directional shadow cascade(s) into the baked
+    // coarse static warehouse shadow map so distant shadows never cut off or pop in as
+    // the character moves (especially critical on WebGL2 where MAX_CASCADES_PER_LIGHT == 1).
+    if (!is_character
+        && far_shadow.params.x > 0.5
+        && view_bindings::lights.n_directional_lights > 0u
+        && (pbr_input.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u) {
+        let light = &view_bindings::lights.directional_lights[0u];
+        if ((*light).skip == 0u
+            && ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u
+            && (*light).num_cascades > 0u) {
+            let view_z = dot(vec4<f32>(
+                view_bindings::view.view_from_world[0].z,
+                view_bindings::view.view_from_world[1].z,
+                view_bindings::view.view_from_world[2].z,
+                view_bindings::view.view_from_world[3].z,
+            ), pbr_input.world_position);
+            let view_dist = -view_z;
+            let far_bound = (*light).cascades[(*light).num_cascades - 1u].far_bound;
+            let blend_start = far_bound * 0.78;
+            if (view_dist > blend_start) {
+                let far_s = sample_far_static_shadow(wp, orig_n, (*light).direction_to_light.xyz);
+                var delta_s: f32;
+                if (view_dist < far_bound) {
+                    let dyn_s = shadows::fetch_directional_shadow(
+                        0u,
+                        pbr_input.world_position,
+                        pbr_input.world_normal,
+                        view_z,
+                    );
+                    let blend_t = smoothstep(blend_start, far_bound, view_dist);
+                    delta_s = blend_t * (far_s - dyn_s);
+                } else {
+                    delta_s = far_s - 1.0;
+                }
+                if (abs(delta_s) > 1e-4) {
+                    let metallic = pbr_input.material.metallic;
+                    let perceptual_roughness = pbr_input.material.perceptual_roughness;
+                    let roughness = lighting::perceptualRoughnessToRoughness(perceptual_roughness);
+                    let NdotV = max(dot(pbr_input.N, pbr_input.V), 0.0001);
+                    let R = reflect(-pbr_input.V, pbr_input.N);
+                    let diffuse_color = calculate_diffuse_color(
+                        pbr_input.material.base_color.rgb,
+                        metallic,
+                        pbr_input.material.specular_transmission,
+                        pbr_input.material.diffuse_transmission,
+                    );
+                    let F0 = calculate_F0(
+                        pbr_input.material.base_color.rgb,
+                        metallic,
+                        pbr_input.material.reflectance,
+                    );
+                    var li: lighting::LightingInput;
+                    li.layers[lighting::LAYER_BASE].NdotV = NdotV;
+                    li.layers[lighting::LAYER_BASE].N = pbr_input.N;
+                    li.layers[lighting::LAYER_BASE].R = R;
+                    li.layers[lighting::LAYER_BASE].perceptual_roughness = perceptual_roughness;
+                    li.layers[lighting::LAYER_BASE].roughness = roughness;
+                    li.P = pbr_input.world_position.xyz;
+                    li.V = pbr_input.V;
+                    li.diffuse_color = diffuse_color;
+                    li.F0_ = F0;
+                    li.F_ab = lighting::F_AB(perceptual_roughness, NdotV);
+                    let sun_direct = view_bindings::view.exposure * lighting::directional_light(0u, &li);
+                    out.color = vec4<f32>(
+                        max(out.color.rgb + sun_direct * delta_s, vec3<f32>(0.0)),
+                        out.color.a,
+                    );
+                }
+            }
+        }
+    }
 
     let V = normalize(pbr_input.V);
     let lit = out.color.rgb;

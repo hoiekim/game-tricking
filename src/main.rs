@@ -21,6 +21,7 @@ use game_tricking::{
     demo_scripts::{DemoSequence, INVERSION_CASES, PushScript, RoomCase, PUSH_CASES, ROOM_CASES},
     environment::{animate_dust_motes_system, spawn_warehouse_environment},
     falling::FallPhase,
+    far_shadow::bake_static_far_shadow_system,
     hud::{
         spawn_hud, update_config_modal_input_system, update_hud, ConfigAction, HudQueries, HudState,
     },
@@ -348,6 +349,7 @@ fn main() {
         .add_systems(
             Update,
             (
+                bake_static_far_shadow_system,
                 update_responsive_ui_scale_system,
                 setup_rigged_character_system,
                 animate_dust_motes_system,

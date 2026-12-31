@@ -24,10 +24,34 @@ pub struct PainterlyToonUniform {
     pub params: Vec4,
 }
 
+#[derive(Clone, Copy, Debug, ShaderType, Reflect)]
+#[allow(dead_code)]
+pub struct FarShadowUniform {
+    /// Maps world coordinates directly into `(u, v, depth)` in `[0, 1]^3` for the baked
+    /// coarse static warehouse shadow map.
+    pub uv_depth_from_world: Mat4,
+    /// x: enabled (1.0/0.0), y: 1.0 / map_size, z: normal_bias_world (m), w: depth_bias_world (m)
+    pub params: Vec4,
+}
+
+impl Default for FarShadowUniform {
+    fn default() -> Self {
+        Self {
+            uv_depth_from_world: Mat4::IDENTITY,
+            params: Vec4::ZERO,
+        }
+    }
+}
+
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct PainterlyToonExtension {
     #[uniform(100)]
     pub uniform: PainterlyToonUniform,
+    #[uniform(101)]
+    pub far_shadow: FarShadowUniform,
+    #[texture(102)]
+    #[sampler(103)]
+    pub far_shadow_map: Option<Handle<Image>>,
 }
 
 impl Default for PainterlyToonExtension {
@@ -38,6 +62,8 @@ impl Default for PainterlyToonExtension {
                 shadow_tint: Vec4::new(0.42, 0.45, 0.58, 0.22),
                 params: Vec4::new(4.0, 2.8, 0.24, 0.22),
             },
+            far_shadow: FarShadowUniform::default(),
+            far_shadow_map: None,
         }
     }
 }
@@ -139,6 +165,7 @@ pub fn painterly_mat_tinted(
                 shadow_tint,
                 params: Vec4::new(4.0, 2.8, brush_strength, terminator_glow),
             },
+            ..default()
         },
     }
 }
@@ -184,6 +211,7 @@ pub fn character_stylized_pbr_mat(mut std_mat: StandardMaterial) -> PainterlyMat
                 // x = 0.0 activates Painterly Gouache Character Mode; z = brush dab; w = rosy terminator scatter
                 params: Vec4::new(0.0, 2.5, 0.30, 0.34),
             },
+            ..default()
         },
     }
 }

@@ -2143,15 +2143,20 @@ pub fn spawn_warehouse_environment(
             ..default()
         },
         CascadeShadowConfigBuilder {
+            // Bevy 0.15 WebGL2 caps directional lights at MAX_CASCADES_PER_LIGHT = 1;
+            // configuring >1 cascades causes Bevy to drop cascades 1..N and cut off all
+            // shadows at first_cascade_far_bound (14m). On WebGL2 use 1 crisp dynamic near
+            // cascade here, seamlessly handed off to the baked coarse static warehouse
+            // shadow map (src/far_shadow.rs) beyond 28m so shadows never pop in while moving.
             #[cfg(target_arch = "wasm32")]
-            num_cascades: 3,
+            num_cascades: 1,
             #[cfg(not(target_arch = "wasm32"))]
             num_cascades: 4,
             minimum_distance: 0.1,
             #[cfg(target_arch = "wasm32")]
-            maximum_distance: 62.0,
+            maximum_distance: 28.0,
             #[cfg(not(target_arch = "wasm32"))]
-            maximum_distance: 92.0,
+            maximum_distance: 150.0,
             first_cascade_far_bound: 14.0,
             overlap_proportion: 0.25,
         }
