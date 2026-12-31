@@ -1,9 +1,9 @@
-// Full-Body 21-Bone Curved-Trajectory Opaque Drybrush Smear Shader (Vertex + Fragment)
+// Full-Body 21-Bone Curved-Trajectory Opaque Wax-Crayon / Oil-Pastel Smear Shader (Vertex + Fragment)
 //
-// Physically smears the character's own 56k-vertex skinned glTF mesh backward along each bone's
-// true 3D quadratic Bezier motion trajectory (P_now -> P_mid -> P_old) with 100% OPAQUE hard-cutout
-// drybrush bristle erosion (zero alpha-blended translucency!). Works across all 21 bones:
-// legs, sneakers, cargo pants, arms, sleeves, gloves, bomber jacket torso, head, and hair.
+// Physically smears the character's own 56k-vertex skinned glTF mesh along each bone's true 3D
+// quadratic Bezier trajectory (past wake + shorter velocity-predicted future lead) into ultra-coarse,
+// shadow-honest, smudged mixed-color wax-crayon strokes with 100% OPAQUE hard-cutout cold-press paper
+// tooth (zero alpha-blended translucency!) plus synchronized Arcane-style 3D doubling ("multiples").
 
 #import bevy_pbr::{
     mesh_bindings::mesh,
