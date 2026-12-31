@@ -120,12 +120,11 @@ pub mod tuning {
     pub const TRAILS: f32 = 0.50;
     /// Stumbling to a side faster than this (m/s), the hips turn this fast (rad/s), with up to this grip (N m).
     pub const TURNS: [f32; 3] = [1.26, 6.3, 40.0];
-    /// Stumbling backward, the trunk bends this far forward (rad) and the feet come up this much of a full step.
-    pub const BENDS_FORWARD: f32 = 0.25;
-    pub const LOW_STEPS_BACK: f32 = 0.9;
     /// A trick may take its first step leaning no more than this from the way it lands (rad), and still has landed
     /// well. So has any other landing with a first step at no more than this speed (m/s).
+    /// With the hips no higher than `DEEP` (m) the legs still take the landing, however it leans.
     pub const STRAIGHT: f32 = 0.4;
+    pub const DEEP: f32 = 0.65;
     pub const SETTLES: f32 = 0.6;
     /// Speed of the arms that wheel for balance (rad/s).
     pub const ARMS_WHEEL: f32 = 6.0;
@@ -278,6 +277,9 @@ const LANDED: Fight = Fight {
     least_push: 0.272,
 };
 
+/// Stumbling backward. A hip lets the leg reach less far that way, so the steps are shorter and quicker.
+const BACKWARD: Fight = Fight { step_lift: [0.13, 0.5], comes_up: 0.47, ..LEGS_TAKE_IT };
+
 /// After running into something.
 const HIT: Fight = Fight { throw_force: 1860.0, least_push: 0.311, ..LANDED };
 
@@ -416,6 +418,8 @@ pub struct Recovery {
     pub(crate) landed: bool,
     /// The first step was taken standing up straight, so it still belongs to the landing.
     tidy: bool,
+    /// It stumbles backward.
+    back: bool,
     /// The landing seemed lost, and then the body came up over its feet after all: no trick's landing any more.
     pub(crate) second_chance: bool,
     /// How long it has been on its feet, and how long it has been plain that this is a fight for balance and no
@@ -487,6 +491,8 @@ impl ParkourWorld {
     fn fight(&self) -> &'static Fight {
         if self.collisions.thrown {
             &THROWN
+        } else if self.recovery.back {
+            &BACKWARD
         } else if self.by_a_hit() && !self.collisions.catches_itself() {
             &HIT
         } else if self.steps_to_its_landing() || self.recovery.steps == 0 && !self.recovery.second_chance {
@@ -823,6 +829,7 @@ impl ParkourWorld {
         let pelvis_y = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].translation().y;
         let lean = self.leans_from_its_landing(m.up);
         let time = self.fall.time;
+        self.recovery.back = self.recovery.steps > 0 && !self.steps_to_its_landing() && self.stumbles_back(&m);
         // Until the feet are down there is nothing to win or lose. The landing counts as it is.
         if !self.recovery.landed {
             if !(0..2).any(|i| self.planted_now(i).is_some()) {
@@ -1025,7 +1032,9 @@ impl ParkourWorld {
             self.butterfly_puts_down(side);
             if self.recovery.steps == 1 {
                 let settles = self.trick_landing > 0.0 || flat(m.vel).norm() < SETTLES;
-                self.recovery.tidy = settles && self.leans_from_its_landing(m.up) < STRAIGHT || self.recovery.put_down > 0;
+                let deep = self.trick_landing > 0.0 && self.hip(side).y + 0.09 - m.floor < DEEP;
+                self.recovery.tidy =
+                    settles && self.leans_from_its_landing(m.up) < STRAIGHT || deep || self.recovery.put_down > 0;
             }
             self.recovery.stepped = side;
             self.recovery.gathering = None;
@@ -1119,14 +1128,6 @@ impl ParkourWorld {
             .or_else(|| self.corkscrew_landing())
             .or_else(|| self.butterfly_landing())
             .unwrap_or((toward, low));
-
-        // Stumbling backward it bends forward, which also lets the legs reach farther back.
-        let toward = if self.recovery.steps > 0 && !self.steps_to_its_landing() && self.stumbles_back(&m) {
-            let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
-            (toward + fwd * BENDS_FORWARD * smooth(-m.vel.dot(&fwd) / 1.5)).normalize()
-        } else {
-            toward
-        };
 
         // Push of the ground through the planted soles.
         let planted =
@@ -1321,7 +1322,7 @@ impl ParkourWorld {
                     let s = smooth(t / self.fight().swing_across);
                     let p = a + (b - a) * s;
                     let [lift, at_least] = self.fight().step_lift;
-                    let height = lift * (at_least + flat(b - a).norm()).min(if self.stumbles_back(&m) && !self.steps_to_its_landing() { LOW_STEPS_BACK } else { 1.2 });
+                    let height = lift * (at_least + flat(b - a).norm()).min(1.2);
                     let lift = height * smooth(t / self.fight().comes_up) * (1.0 - smooth((t - 0.62) / 0.38));
                     let late = self.reaches_down(self.recovery.feet[i].late());
                     p + vector![0.0, lift - 0.02 * s - late, 0.0]
