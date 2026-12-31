@@ -2,11 +2,11 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-30
-commit,b0de696
-note,Hoie on Dec 30, 2026: Both on main. On the video wall-kick-by-your-keys.mp4
-wobble,0.0000,0.0000,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0002,0.0002,0.0003,0.0004,0.0006,0.0007,0.0008,0.0009,0.0009,0.0006,0.0006,0.0009,0.0014,0.0022,0.0023,0.0019,0.0013,0.0012,0.0009,0.0006,0.0006
-path_wobble,0.0033
+date,2026-12-31
+commit,231fba1
+note,A few low stumble steps, awake until it is down, then it lies still (video stumble-and-fall.mp4, sitting down as before)
+wobble,0.0000,0.0000,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0002,0.0002,0.0003,0.0004,0.0006,0.0007,0.0008,0.0009,0.0009,0.0006,0.0006,0.0008,0.0016,0.0021,0.0016,0.0013,0.0013,0.0014,0.0008,0.0008,0.0008
+path_wobble,0.0039
 crouch,22.1576,0.0001
 rise,200.6142,0.0379
 flight,1.0833,0.0000
@@ -15,10 +15,10 @@ braced_going_up,0.0000,0.0000
 landing_tilt,26.6759,0.0290
 fell,0.0000,0.0000
 balance_time,1.0833,0.0000
-righted_from,3.1002,0.0377
+righted_from,3.5339,0.0403
 falls_at,10.5776,0.0015
 off_free_fall,21.2116,0.0010
-end_tilt,2.7050,0.0176
+end_tilt,3.0599,0.0266
 recognised,1.0000,0.0000
 flip,388.9624,0.0424
 twist,84.0690,0.0229

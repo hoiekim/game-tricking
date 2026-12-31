@@ -2,11 +2,11 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-29
-commit,b420db8
-note,Dec 28 recording fixes, on the videos recording-bugs-compared.mp4 and changed-guard-scenes.mp4
-wobble,0.0000,0.0001,0.0001,0.0001,0.0002,0.0003,0.0002,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0001,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000
-path_wobble,0.0015
+date,2026-12-31
+commit,231fba1
+note,A few low stumble steps, awake until it is down, then it lies still (video stumble-and-fall.mp4, sitting down as before)
+wobble,0.0000,0.0001,0.0001,0.0001,0.0002,0.0001,0.0001,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000
+path_wobble,0.0010
 crouch,0.0000,0.0000
 rise,0.0000,0.0000
 flight,0.2333,0.0000
@@ -15,10 +15,10 @@ braced_going_up,0.0000,0.0000
 landing_tilt,28.6586,0.0027
 fell,0.0000,0.0000
 balance_time,0.1500,0.0000
-righted_from,21.0356,0.0053
+righted_from,18.2912,0.0040
 falls_at,14.2831,0.0002
 off_free_fall,0.0736,0.0000
-end_tilt,0.4261,0.0005
-limb_gap,5.0141,0.0458
-into_floor,7.6791,0.0037
-worst_jolt,14.4932,0.0019
+end_tilt,0.4846,0.0000
+limb_gap,4.2937,0.0138
+into_floor,10.6691,0.0023
+worst_jolt,9.5859,0.0012

@@ -2,19 +2,19 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-30
-commit,c5d9f6b
-note,Hoie on Dec 29, 2026: Put the falls on main. On the video falls-before-and-now.mp4
-wobble,0.0000,0.0001,0.0002,0.0002,0.0003,0.0004,0.0004,0.0008,0.0012,0.0011,0.0011,0.0013,0.0014,0.0020,0.0020,0.0020,0.0020,0.0020,0.0020,0.0021,0.0020,0.0020,0.0020,0.0021
-path_wobble,0.0019
+date,2026-12-31
+commit,231fba1
+note,A few low stumble steps, awake until it is down, then it lies still (video stumble-and-fall.mp4, sitting down as before)
+wobble,0.0000,0.0001,0.0002,0.0002,0.0003,0.0004,0.0027,0.0045,0.0072,0.0085,0.0089,0.0092,0.0090,0.0090,0.0093,0.0099,0.0106,0.0114,0.0135,0.0168,0.0183,0.0189,0.0192,0.0196
+path_wobble,0.0134
 fell,1.0000,0.0000
 braced_going_up,0.0000,0.0000
 brace_time,0.3167,0.0000
-impact,6.7625,0.0032
-hand_height,14.8963,0.0019
-face_to_ground,62.4957,0.0420
-rest_speed,0.0354,0.0143
-lying_height,10.0220,0.0136
-limb_gap,5.4330,0.4034
-into_floor,3.9224,0.0392
-worst_jolt,10.3376,0.0244
+impact,6.4802,0.0174
+hand_height,12.2201,0.0870
+face_to_ground,68.5287,0.5380
+rest_speed,0.0266,0.0532
+lying_height,9.9489,0.0138
+limb_gap,8.4259,0.1649
+into_floor,3.0444,0.0253
+worst_jolt,11.8525,0.1906
