@@ -77,14 +77,6 @@ fn fastest_part(w: &ParkourWorld) -> f32 {
     w.rig.bodies.iter().map(|&h| w.rigid_body_set[h].linvel().norm()).fold(0.0, f32::max)
 }
 
-/// The trunk of a body that is down lies still. An arm or a leg may be on its way to a better place, no faster
-/// than this (m/s).
-const SHIFTS: f32 = 2.5;
-
-fn trunk_speed(w: &ParkourWorld) -> f32 {
-    [BodyPart::Pelvis, BodyPart::Torso].iter().map(|&p| w.rigid_body_set[w.part_handle(p)].linvel().norm()).fold(0.0, f32::max)
-}
-
 #[test]
 fn bad_landings_brace_then_go_limp_then_wait_for_get_up() {
     let mut reach = Vec::new();
@@ -140,9 +132,9 @@ fn bad_landings_brace_then_go_limp_then_wait_for_get_up() {
             d.name, t.pelvis_pos[1], t.torso_up_dot, fastest_part(&w), lowest_part(&w)
         );
         assert!(t.can_get_up && t.fall_phase == FallPhase::Limp);
-        // (Awake as it is, it may sit up on its hands.)
-        assert!(t.pelvis_pos[1] < 0.30 && t.torso_up_dot > -0.8, "{}: not down on the floor", d.name);
-        assert!(trunk_speed(&w) < 0.45 && fastest_part(&w) < SHIFTS, "{}: still moving", d.name);
+        // (Now and then one ends up slumped over its own legs, which is as good as lying.)
+        assert!(t.pelvis_pos[1] < 0.30 && t.torso_up_dot.abs() < 0.8, "{}: not lying down", d.name);
+        assert!(fastest_part(&w) < 0.45, "{}: still moving", d.name);
         assert!(lowest_part(&w) > 0.035, "{}: sank into the floor", d.name);
 
         // Get up, then normal control is back.
@@ -191,27 +183,33 @@ fn instinct_opens_out_of_a_flip_without_outside_help() {
 
 #[test]
 fn body_parts_bounce_individually() {
-    let d = &drops()[4];
-    let mut w = start(d);
-    run_until(&mut w, d.held, FallPhase::Limp, 1.0, d.name);
-    let mut rise = [0.0_f32; 11];
-    let mut apart = 0;
-    for _ in 0..60 {
-        w.step(DT, LimbInput::default());
-        let speeds: Vec<f32> =
-            w.rig.bodies.iter().map(|&h| w.rigid_body_set[h].linvel().y).collect();
-        for (r, &v) in rise.iter_mut().zip(&speeds) {
-            *r = r.max(v);
-        }
-        let (low, high) = speeds.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
-        if high > 0.0 && high - low > 0.5 {
-            apart += 1;
+    // Every fall ends differently, so this looks at eight slightly changed starts of each.
+    let (mut parts, mut frames, mut falls) = (0, 0, 0);
+    for d in drops() {
+        for k in 0..8 {
+            let e = k as f32 * 0.03;
+            let n = Drop { rot: [d.rot[0] + e, d.rot[1], d.rot[2] - 0.5 * e], ..d };
+            let mut w = start(&n);
+            run_until(&mut w, n.held, FallPhase::Limp, 2.0, d.name);
+            let mut rise = [0.0_f32; 11];
+            for _ in 0..60 {
+                w.step(DT, LimbInput::default());
+                let speeds: Vec<f32> = w.rig.bodies.iter().map(|&h| w.rigid_body_set[h].linvel().y).collect();
+                for (r, &v) in rise.iter_mut().zip(&speeds) {
+                    *r = r.max(v);
+                }
+                let (low, high) = speeds.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+                frames += (high > 0.0 && high - low > 0.5) as u32;
+            }
+            assert!(rise.iter().all(|&v| v < 5.0), "{} nudge {k}: the bounce must stay slight: {rise:?}", d.name);
+            parts += rise.iter().filter(|&&v| v > 0.25).count();
+            falls += 1;
         }
     }
-    println!("[bounce] peak upward speed {rise:.2?}, {apart} frames with parts moving apart");
-    assert!(rise.iter().filter(|&&v| v > 0.25).count() >= 5, "Parts must bounce: {rise:?}");
-    assert!(rise.iter().all(|&v| v < 5.0), "Bounce must stay slight: {rise:?}");
-    assert!(apart >= 5, "Parts must not bounce as one block ({apart} frames)");
+    let (parts, frames) = (parts as f32 / falls as f32, frames as f32 / falls as f32);
+    println!("[bounce] {parts:.1} parts bounce, for {frames:.0} frames they move apart");
+    assert!(parts >= 5.0, "parts must bounce: only {parts:.1} do");
+    assert!(frames >= 10.0, "parts must not bounce as one block ({frames:.0} frames)");
 }
 
 #[test]
@@ -251,9 +249,7 @@ fn nudged_falls_all_come_to_rest() {
             for _ in 0..210 {
                 w.step(DT, LimbInput::default());
             }
-            let (fast, low) = (trunk_speed(&w), lowest_part(&w));
-            let limb = fastest_part(&w);
-            assert!(limb < SHIFTS, "{} nudge {k}: thrashes about at {limb:.2} m/s", d.name);
+            let (fast, low) = (fastest_part(&w), lowest_part(&w));
             let overlap = w.measure_self_clearances().worst_clearance;
             assert!(fast < 0.45, "{} nudge {k}: still moving at {fast:.2} m/s", d.name);
             assert!(low > 0.035, "{} nudge {k}: a part sank into the floor ({low:.3} m)", d.name);

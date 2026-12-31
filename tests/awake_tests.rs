@@ -1,4 +1,5 @@
-//! Nobody is ever knocked out: a body that falls reaches for the floor and then holds itself (`src/awake.rs`).
+//! Nobody is unconscious before they are down: a body that stumbles steps like a person, and one that falls
+//! reaches for the floor. Once it is down it lies there.
 
 use game_tricking::{
     falling::FallPhase,
@@ -9,7 +10,6 @@ use rapier3d::prelude::*;
 
 const DT: f32 = 1.0 / 60.0;
 const TRIES: usize = 24;
-const HEAD: usize = 4;
 
 /// A number between -0.5 and 0.5 that differs from try to try.
 fn some(i: usize, k: f32) -> f32 {
@@ -51,21 +51,67 @@ fn lie(w: &mut ParkourWorld, seconds: f32) {
 }
 
 #[test]
-fn whoever_is_down_keeps_the_head_off_the_floor_and_stays_down() {
+fn whoever_is_down_lies_still_until_the_get_up() {
+    let mut restless = vec![];
     for (name, pitch, roll) in [("front", -1.5, 0.0), ("back", 1.5, 0.0), ("side", 0.0, 1.5), ("other side", 0.0, -1.5)] {
-        let mut on_the_floor = 0;
         for i in 0..TRIES {
             let mut w = dropped(i, 1.8, pitch, roll);
-            lie(&mut w, 2.0);
-            // (The skin of the head, and the hips: propped up it still lies or sits.)
-            on_the_floor += (w.rendered_bones().skin_heights()[HEAD] < 0.03) as usize;
+            lie(&mut w, 2.5);
+            let before = BodyPart::ALL.map(|p| w.part_pose(p).translation);
+            lie(&mut w, 1.0);
             let t = w.step(DT, LimbInput::default());
             assert!(t.fall_phase == FallPhase::Limp, "{name} {i}: nothing but a get up ends a fall");
-            assert!(t.pelvis_pos[1] < 0.35, "{name} {i}: the hips stay down, not at {:.2} m", t.pelvis_pos[1]);
+            for (p, a) in BodyPart::ALL.into_iter().zip(before) {
+                let b = w.part_pose(p).translation;
+                let moved = (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt();
+                if moved > 0.05 {
+                    restless.push(format!("{name} {i}: {p:?} by {moved:.2} m"));
+                }
+            }
         }
-        println!("[awake] on the {name}: head on the floor in {on_the_floor} of {TRIES}");
-        assert!(on_the_floor <= 1, "on the {name} the head lies on the floor in {on_the_floor} of {TRIES}");
     }
+    println!("[awake] on the floor these still move: {restless:?}");
+    assert!(restless.len() <= 3, "on the floor these still move: {restless:?}");
+}
+
+/// Shoved to a side, it used to march on in place of the shove: seven steps, 27 cm high, a third of the time with both
+/// feet in the air, and down in the end every other time.
+#[test]
+fn a_stumble_takes_a_few_low_steps() {
+    let (mut falls, mut steps, mut off, mut high) = (0, 0, 0.0, 0.0f32);
+    for i in 0..TRIES {
+        let mut w = standing();
+        let speed = 2.6 + 1.6 * some(i, 0.618);
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let way = vector![side * speed, 0.0, speed * 0.6 * some(i, 0.414)];
+        for p in BodyPart::ALL {
+            let h = w.part_handle(p);
+            // The higher a part is, the more of the shove it gets.
+            let share = 0.3 + 0.7 * ((w.rigid_body_set[h].translation().y - w.fall.floor) / 0.95).min(1.5);
+            let mass = w.rigid_body_set[h].mass();
+            w.rigid_body_set[h].apply_impulse(way * share * mass, true);
+        }
+        w.react_to_knock(true);
+        let mut taken = 0;
+        for _ in 0..180 {
+            let t = w.step(DT, LimbInput::default());
+            falls += (t.fall_phase == FallPhase::Limp) as usize;
+            if t.fall_phase != FallPhase::Recovering {
+                break;
+            }
+            taken = t.balance_steps;
+            let soles = [BodyPart::LeftShin, BodyPart::RightShin]
+                .map(|p| w.distal_point(p, vector![0.0, -0.24, 0.0]).y - w.fall.floor);
+            off += if soles[0].min(soles[1]) > 0.06 { DT } else { 0.0 };
+            high = high.max(soles[0].max(soles[1]));
+        }
+        steps += taken;
+    }
+    let n = TRIES as f32;
+    println!("[awake] shoved to a side: {falls} of {TRIES} fall, {:.1} steps, both feet off for {:.2} s, up to {high:.2} m", steps as f32 / n, off / n);
+    assert!(falls <= 2, "{falls} of {TRIES} fall");
+    assert!(steps as f32 / n < 4.0, "{:.1} steps on average", steps as f32 / n);
+    assert!(off / n < 0.15, "both feet off the floor for {:.2} s on average", off / n);
 }
 
 /// The arms used to hang where they were in every fall with the head ahead.

@@ -80,7 +80,7 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Wanted:** The character crouches first, jumps, and lands on both feet with bending knees.
 - **Look for:** Taking off without a crouch, a stiff landing, bracing for a fall on the way up.
 - **Limits:** `crouch >= 10`, `rise 50..110`, `braced_going_up = 0`, `landing_tilt <= 15`, `fell = 0`, `falls_at 13.5..15.5`, `off_free_fall <= 1.5`
-- **Asked:** Dec 23 and 24, 2026. Dec 30, 2026: "The character should be never unconscious."
+- **Asked:** Dec 23 and 24, 2026.
 
 ### jump-running: A jump from a run
 - **Wanted:** The jump keeps the speed of the run, and the character lands running.
@@ -123,22 +123,22 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 ## Falling and getting up
 
 ### fall-short-backflip: A backflip that runs out of height
-- **Wanted:** The character opens out of the flip, looks at the ground and reaches for it with hands and feet. After the impact its parts bounce separately, then it props itself up, head off the floor, and stays down.
-- **Look for:** A face turned away from the ground, arms that stay tucked, a body that bounces as one block, limbs left standing in the air, a body that lies there as if unconscious.
+- **Wanted:** The character opens out of the flip, looks at the ground and reaches for it with hands and feet. After the impact the body goes limp, its parts bounce separately, and it lies still.
+- **Look for:** A face turned away from the ground, arms that stay tucked, a body that bounces as one block, limbs left standing in the air.
 - **Limits:** `fell = 1`, `braced_going_up = 0`, `brace_time >= 0.1`, `rest_speed <= 0.5`, `lying_height <= 30`, `into_floor <= 5`
-- **Asked:** Dec 23 and 24, 2026.
+- **Asked:** Dec 23 and 24, 2026. Dec 30, 2026: awake "until they actually fall. But when they fall they should just lay on the ground."
 
 ### fall-trip: Tripping off a ledge
-- **Wanted:** Falling face first, the character throws hands at the ground and looks at it, takes the impact, and then lifts its chest and head off the floor and stays down.
-- **Look for:** Hands that arrive after the head, a head turned away, a body that stays stiff on the floor or lies there as if unconscious.
+- **Wanted:** Falling face first, the character throws hands at the ground and looks at it, then goes limp on impact.
+- **Look for:** Hands that arrive after the head, a head turned away, a body that stays stiff on the floor.
 - **Limits:** `fell = 1`, `brace_time >= 0.1`, `hand_height <= 45`, `rest_speed <= 0.5`, `lying_height <= 30`, `into_floor <= 5`
-- **Asked:** Dec 23, 24 and 30, 2026, as for the short backflip.
+- **Asked:** Dec 23 and 24, 2026, as for the short backflip.
 
 ### fall-high: A fall from 6 m
-- **Wanted:** Too high to land: the character sees it coming on the way down, reaches for the ground, and collapses on impact instead of landing. Then it props itself up, still down.
+- **Wanted:** Too high to land: the character sees it coming on the way down, reaches for the ground, and collapses on impact instead of landing.
 - **Look for:** A landing that legs could never absorb, no reaction before the impact.
 - **Limits:** `fell = 1`, `brace_time >= 0.2`, `rest_speed <= 0.5`, `lying_height <= 30`, `into_floor <= 5`
-- **Asked:** Dec 24, 2026. Dec 30, 2026, as for the short backflip.
+- **Asked:** Dec 24, 2026.
 
 ### getup-back: Getting up from the back
 - **Wanted:** Getting up the way people do: gathering the limbs, turning, pushing off hands and knees, standing up.

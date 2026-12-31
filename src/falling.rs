@@ -7,8 +7,7 @@
 //!    takes over, with the reactions people really have: opening out of a flip, freezing, then
 //!    throwing the arms at the ground. Only joint motors act, so nothing external saves the body.
 //! 2. **Limp** - from the first impact the muscles that took the blow let go within a fraction of a
-//!    second and the body parts bounce as physics decides. Nobody is knocked out, though: right after
-//!    that the body holds itself on the floor (`awake.rs`).
+//!    second and the body parts bounce and settle as physics decides. Then it lies there.
 //! 3. **Getting up** - one to two seconds after the impact the only input that works is
 //!    `LimbInput::get_up`, which brings the character back to standing.
 
@@ -28,7 +27,7 @@ pub enum FallPhase {
     Bracing,
     /// On the feet after a shaky landing: instinct fights for balance (`balance.rs`).
     Recovering,
-    /// Hit the ground: mostly physics, then awake on the floor until the get up input.
+    /// Hit the ground: mostly physics, then lying there until the get up input.
     Limp,
     /// Standing back up after the get up input.
     GettingUp,
@@ -101,6 +100,10 @@ const CHIN_IN: f32 = -0.7;
 /// The bend of knees that give way, and of elbows that brake a fall (rad).
 const KNEES_BUCKLE: f32 = -0.6;
 const KNEES_HOLD: f32 = -0.3;
+/// An arm of a body on the floor that points up like this (sine of the angle) is laid down, with this much from the
+/// shoulder and from the elbow (N m).
+const STANDS_UP: f32 = 0.25;
+const LAID_DOWN: [f32; 2] = [5.0, 1.2];
 const ELBOWS_GIVE: f32 = 0.4;
 /// Below this height the neck keeps the head away from the floor (m).
 const HEAD_NEAR_FLOOR: f32 = 0.9;
@@ -731,6 +734,7 @@ impl ParkourWorld {
                 }
                 if !thrown && !down && self.can_still_be_saved() && !self.collisions.tripped() {
                     self.leave_the_feet(Landing::Shaky);
+                    self.recovery.second_chance = true;
                     return LimbInput::default();
                 }
                 // Caught on the hands, or over what it tripped on, it slumps.
@@ -1476,13 +1480,6 @@ impl ParkourWorld {
             pose.neck = self.keeps_head_off(pose.neck);
             tone.neck = [mix(60.0, 600.0, fade(0.5)), mix(11.0, 60.0, fade(0.5))];
         }
-        // Then it holds itself, and looks around (`awake.rs`).
-        let awake = self.gathers_itself();
-        let holds_itself = (awake > 0.0).then(|| self.floor_pose());
-        if let Some(floor) = &holds_itself {
-            pose.neck = pose.lerp(floor, awake).neck;
-            tone.neck = [mix(tone.neck[0], 900.0, awake), mix(tone.neck[1], 60.0, awake)];
-        }
         self.drive_joints(&pose, &tone);
         if !thrown {
             // (One that hangs head down is let go: legs and back that hold on would leave it standing
@@ -1491,10 +1488,7 @@ impl ParkourWorld {
             self.muscles_carry(&pose, [Some(fade(ARMS_LET_GO)), Some(fade(LEGS_LET_GO) * holds)]);
             self.back_carries(fade(BACK_LETS_GO) * holds);
         }
-        if let Some(floor) = &holds_itself {
-            self.hold_on_the_floor(floor, awake);
-        }
-        self.push_off_joint_stops(awake);
+        self.push_off_joint_stops();
         self.keep_limbs_bent();
 
         // Bounces die out and the body comes to rest.
@@ -1503,11 +1497,16 @@ impl ParkourWorld {
         let topples = if thrown || t > 1.4 { 0.0 } else { smoothstep((hips - 0.2) / 0.1) };
         let settle = smoothstep((t - 0.50) / 0.6) * (1.0 - topples);
         // Later the limbs come to a full stop instead of trembling on the floor.
-        let still = 0.45 * smoothstep((t - 1.1) / 0.9) * (1.0 - topples);
+        let still = smoothstep((t - 1.1) / 0.9) * (1.0 - topples);
+        // (An arm left standing in the air is laid down at once. It must not sink in slow motion later.)
+        let raised = if thrown { [false; 2] } else { self.lay_arms_down(smoothstep((t - 0.3) / 0.4)) };
+        let arms_of = [[BodyPart::LeftUpperArm, BodyPart::LeftForearm], [BodyPart::RightUpperArm, BodyPart::RightForearm]].map(|arm| arm.map(|p| self.part_handle(p)));
         for &h in &self.rig.bodies {
             let rb = &mut self.rigid_body_set[h];
             let m = rb.mass();
             let (v, w) = (*rb.linvel(), *rb.angvel());
+            let falls = (0..2).any(|i| raised[i] && arms_of[i].contains(&h));
+            let (settle, still) = if falls { (0.0, 0.0) } else { (settle, still) };
             rb.add_force(-v * (m * (3.0 * settle + 12.0 * still)), true);
             rb.set_angvel(w * (1.0 - 0.035 * settle - 0.12 * still), true);
         }
@@ -1516,11 +1515,38 @@ impl ParkourWorld {
         }
     }
 
+    /// Lays down an arm that stands in the air: the shoulder and the elbow tip it over, out to its side or in front
+    /// of the chest. Tells which arms do.
+    fn lay_arms_down(&mut self, strength: f32) -> [bool; 2] {
+        let torso = self.part_handle(BodyPart::Torso);
+        let turned = self.rigid_body_set[torso].position().rotation;
+        let (out, chest) = (turned * Vector::x(), turned * -Vector::z());
+        let arms = [(BodyPart::LeftUpperArm, BodyPart::LeftForearm, -1.0), (BodyPart::RightUpperArm, BodyPart::RightForearm, 1.0)];
+        arms.map(|(upper, fore, side)| {
+            let (upper, fore) = (self.part_handle(upper), self.part_handle(fore));
+            let hand = self.rigid_body_set[fore].position().rotation * -Vector::y();
+            let arm = self.rigid_body_set[upper].position().rotation * -Vector::y();
+            // (Not behind the back, where the shoulder doesn't go.)
+            let to = out * ((0.5 + 2.0 * chest.y.abs()) * side) + chest * 2.0;
+            let way = |d: Vector<Real>| vector![d.x + to.x, 0.0, d.z + to.z].try_normalize(1e-3).unwrap_or(Vector::x());
+            let [on_shoulder, on_elbow] = LAID_DOWN.map(|most| most * strength);
+            let mut raised = false;
+            for (points, parent, child, most) in [(arm, torso, upper, on_shoulder), (hand, upper, fore, on_elbow)] {
+                if points.y > STANDS_UP {
+                    let tips = Vector::y().cross(&way(points)) * most;
+                    self.rigid_body_set[child].add_torque(tips, true);
+                    self.rigid_body_set[parent].add_torque(-tips, true);
+                    raised = true;
+                }
+            }
+            raised
+        })
+    }
+
     /// Joint motors that push back just inside the anatomical limits. They act on parent and child
     /// alike, so a limp limb rolls the body over instead of hanging in the air at its limit. The
     /// hard limits in `physics.rs` move only the child, which makes a lying body creep and tremble.
-    /// (A body that holds itself brings its own arms and legs back from there.)
-    fn push_off_joint_stops(&mut self, awake: f32) {
+    fn push_off_joint_stops(&mut self) {
         const MARGIN: f32 = 0.10;
         let l = self.joint_limits;
         // Relaxed hips fall open and turn out farther than trained ones move by themselves.
@@ -1537,10 +1563,6 @@ impl ParkourWorld {
             (j.r_hip, BodyPart::Pelvis, BodyPart::RightThigh, [l.r_hip_x, turn(l.r_hip_y), loose(l.r_hip_z, 0.45)]),
         ];
         for (joint, parent, child, lim) in joints {
-            let limb = matches!(child, BodyPart::LeftThigh | BodyPart::RightThigh);
-            if awake > if limb { 0.0 } else { 0.4 } {
-                continue;
-            }
             let rp = self.rigid_body_set[self.part_handle(parent)].position().rotation;
             let q_rel =
                 rp.inverse() * self.rigid_body_set[self.part_handle(child)].position().rotation;
@@ -1557,9 +1579,6 @@ impl ParkourWorld {
             }
         }
 
-        if awake > 0.0 {
-            return;
-        }
         // Shoulders: an arm can lie in any direction except far behind the back or across the
         // chest. The Euler box of the trick poses has corners where a limp arm would get stuck.
         let torso_inv =

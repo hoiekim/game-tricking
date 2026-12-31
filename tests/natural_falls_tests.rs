@@ -134,26 +134,32 @@ fn no_keys_lift_a_fallen_body() {
 
 #[test]
 fn whoever_stumbles_after_a_trick_keeps_the_head_up() {
-    // The recording: a cartwheel and a jump off the hands that comes down hard and takes steps to save.
-    let keys = |t: f32| LimbInput {
-        torso_roll: if (0.15..7.4).contains(&t) { 1.0 } else { 0.0 },
-        arm_raise: if (0.28..1.12).contains(&t) { -1.0 } else { 0.0 },
-        push_off: (1.28..6.68).contains(&t),
-        ..Default::default()
-    };
-    let (mut steps, mut fights, mut hangs) = (0, 0.0, 0.0);
-    play(11.0, keys, |w, now, dt| {
-        steps = steps.max(now.balance_steps);
-        if now.fall_phase == FallPhase::Recovering && now.balance_steps > 1 {
-            fights += dt;
-            let head = w.rigid_body_set[w.rig.bodies[BodyPart::Head as usize]].position().rotation;
-            if (head * Vector::y()).y < 0.82 {
-                hangs += dt;
+    // The recording: a cartwheel and a jump off the hands that comes down hard, and may take steps to save. With the
+    // keys a little earlier or later it does so in some tries and not in others.
+    let (mut stumbles, mut fights, mut hangs) = (0, 0.0, 0.0);
+    for i in 0..24 {
+        let shift = |n: usize| 0.24 * ((((i * 4 + n) as f32) * 0.618).fract() - 0.5);
+        let keys = |t: f32| LimbInput {
+            torso_roll: if (0.15..7.4).contains(&t) { 1.0 } else { 0.0 },
+            arm_raise: if (0.28 + shift(0)..1.12 + shift(1)).contains(&t) { -1.0 } else { 0.0 },
+            push_off: (1.28 + shift(2)..6.68).contains(&t),
+            ..Default::default()
+        };
+        let mut steps = 0;
+        play(11.0, keys, |w, now, dt| {
+            steps = steps.max(now.balance_steps);
+            if now.fall_phase == FallPhase::Recovering && now.balance_steps > 1 {
+                fights += dt;
+                let head = w.rigid_body_set[w.rig.bodies[BodyPart::Head as usize]].position().rotation;
+                if (head * Vector::y()).y < 0.82 {
+                    hangs += dt;
+                }
             }
-        }
-    });
-    println!("[head up] {steps} steps, {fights:.2} s, head hangs for {hangs:.2} s");
-    assert!(steps > 1 && fights > 0.3, "it has to be a stumble");
+        });
+        stumbles += (steps > 1) as u32;
+    }
+    println!("[head up] {stumbles} of 24 stumble, {fights:.2} s, head hangs for {hangs:.2} s");
+    assert!(stumbles > 2 && fights > 0.6, "some have to stumble");
     assert!(hangs < 0.15 * fights + 0.1, "the head hangs for {hangs:.2} of {fights:.2} s");
 }
 

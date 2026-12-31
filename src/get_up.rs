@@ -244,7 +244,6 @@ impl BonePose {
     }
 
     /// Height of the lowest point of the skin.
-    pub fn lowest_bone(&self) -> usize { let j = self.joints(); (0..N).min_by(|a, b| self.lowest(&j, &[*a]).0.total_cmp(&self.lowest(&j, &[*b]).0)).unwrap() }
     pub fn lowest_skin(&self) -> f32 {
         self.lowest(&self.joints(), &std::array::from_fn::<usize, N, _>(|i| i)).0
     }
@@ -281,7 +280,8 @@ impl BonePose {
         for ((root, mid, end), floor) in LIMBS[..2].iter().copied().zip(floors) {
             let (low, at) = self.lowest(&joints, &[root, mid, end]);
             let points_down = (joints[root] - at).normalize_or_zero().y;
-            deep = deep.max((floor - low) * smootherstep((points_down - 0.35) / 0.35));
+            // (Soft skin gives a little.)
+            deep = deep.max((floor - low - 0.015) * smootherstep((points_down - 0.35) / 0.35));
         }
         let mut lever = joints[LIMBS[0].0].lerp(joints[LIMBS[1].0], 0.5) - joints[0];
         lever.y = 0.0;
@@ -1155,7 +1155,7 @@ impl ParkourWorld {
                 let p = joints[end];
                 floor.min(self.sample_surface_y(p.x, floor + 0.4, p.z, 6.0) - SKIN_GIVE)
             });
-            if self.fall.phase == FallPhase::Limp {
+            if self.fall.phase == FallPhase::Limp && !self.collisions.thrown {
                 for _ in 0..2 {
                     pose.rest_on_the_arms([limb_floors[0], limb_floors[1]]);
                 }

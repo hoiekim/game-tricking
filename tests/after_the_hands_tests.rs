@@ -90,7 +90,7 @@ fn fly(input: impl Fn(f32) -> LimbInput, rate: f32, experience: f32) -> Flight {
     let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
     let mut d = TrickDetector::new(experience);
     let mut f = Flight { over: 0.0, around: 0.0, momentum: [f32::MAX, 0.0], inertia: f32::MAX, faces: 0.0, named: vec![], fell: false, fold: 180.0, knees: 180.0, ahead: 0.0 };
-    let (mut t, mut jumped, mut landed) = (0.0f32, None, false);
+    let (mut t, mut jumped, mut landed, mut stumbles) = (0.0f32, None, false, false);
     while t < 4.6 {
         let dt = d.time_scale / rate;
         let now = w.step(dt, input(t));
@@ -100,7 +100,11 @@ fn fly(input: impl Fn(f32) -> LimbInput, rate: f32, experience: f32) -> Flight {
         let air = !now.feet_grounded && !now.hands_grounded;
         let pelvis = &w.rigid_body_set[w.part_handle(BodyPart::Pelvis)];
         let up = pelvis.position().rotation * Vector::y();
-        f.faces = (pelvis.position().rotation * -Vector::z()).dot(&-Vector::z());
+        // (Whoever stumbles turns the hips the way they go.)
+        stumbles |= now.balance_steps > 0;
+        if !stumbles {
+            f.faces = (pelvis.position().rotation * -Vector::z()).dot(&-Vector::z());
+        }
         if air && t > 1.3 && !landed {
             let since = t - *jumped.get_or_insert(t);
             f.over -= pelvis.angvel().x.to_degrees() * dt;

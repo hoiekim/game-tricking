@@ -95,40 +95,40 @@ pub mod tuning {
     /// Trunk upright less than this (cosine) after a trip, the hands go for the floor.
     pub const REACHES_BELOW: f32 = 0.90;
     pub const STAND_HEIGHT: f32 = 0.954;
+    /// It counts as upright and calm well below this lean (rad) and rotation (rad/s).
+    pub const UPRIGHT_LEAN: f32 = 0.175;
+    pub const UPRIGHT_SPIN: f32 = 2.1;
     /// How hard the legs brake the speed over ground (1/s).
     pub const BRAKE: f32 = 1.0;
     /// Share of the sideways push that goes into righting the body, the rest brakes it.
     pub const RIGHTING_SHARE: f32 = 1.0;
     /// Share that goes over to braking once the body is upright and calm.
     pub const BRAKE_UPRIGHT: f32 = 0.126;
-    /// It counts as upright and calm well below this lean (rad) and rotation (rad/s).
-    pub const UPRIGHT_LEAN: f32 = 0.175;
-    pub const UPRIGHT_SPIN: f32 = 2.1;
     /// The floor holds a planted sole with this stiffness (N/m) and damping (N s/m), up to friction.
     pub const HOLD: [f32; 2] = [3080.0, 102.0];
-    /// A step keeps the hips within this length of leg from both soles, and this much lower (m).
-    pub const LEG_REACH: f32 = 1.11;
-    pub const STEP_CROUCH: f32 = 0.011;
-    /// Lever (s) with which a rotation moves the stopping point.
-    pub const SPIN_LEVER: f32 = 0.177;
     pub const LEG_STIFFNESS: f32 = 7500.0;
 
-    /// The stopping point this far outside the soles (m) calls for a step, once the legs have
-    /// slowed the drop to `ABSORBED` (m/s).
-    pub const OUT_OF_BALANCE: f32 = 0.135;
+    /// A step waits until the legs have slowed the drop to this (m/s).
     pub const ABSORBED: f32 = -0.309;
-    /// Balance steps: how many, and how far a foot reaches (m).
+    /// How many balance steps.
     pub const MAX_STEPS: u32 = 7;
-    pub const STEP_REACH: f32 = 0.70;
-    /// How much of a step's speed the leg motors are told, and how close to its goal the foot may
-    /// land early (m).
+    /// How much of a step's speed the leg motors are told.
     pub const SWING_LEAD: f32 = 0.971;
-    pub const STEP_ARRIVED: f32 = 0.03;
-    /// The feet stay this far apart sideways (m). Stepping twice with one foot counts as this much
-    /// farther from the goal (m), and a planted leg longer than `LEG_LET_GO` (m) comes off.
-    pub const FEET_APART: f32 = 0.184;
-    pub const SAME_FOOT: f32 = 0.000443;
+    /// A planted leg longer than this comes off (m).
     pub const LEG_LET_GO: f32 = 1.0;
+    /// A foot that has pushed off trails no farther than this from under its hip (m).
+    pub const TRAILS: f32 = 0.50;
+    /// Stumbling to a side faster than this (m/s), the hips turn this fast (rad/s), with up to this grip (N m).
+    pub const TURNS: [f32; 3] = [1.26, 6.3, 40.0];
+    /// Stumbling backward, the trunk bends this far forward (rad) and the feet come up this much of a full step.
+    pub const BENDS_FORWARD: f32 = 0.25;
+    pub const LOW_STEPS_BACK: f32 = 0.9;
+    /// A trick may take its first step leaning no more than this from the way it lands (rad), and still has landed
+    /// well. So has any other landing with a first step at no more than this speed (m/s).
+    pub const STRAIGHT: f32 = 0.4;
+    pub const SETTLES: f32 = 0.6;
+    /// Speed of the arms that wheel for balance (rad/s).
+    pub const ARMS_WHEEL: f32 = 6.0;
 
     /// A lean (rad) that grows faster than this (rad/s) after a landing calls for the fight.
     pub const TIPPING: [f32; 2] = [0.25, 0.3];
@@ -153,8 +153,6 @@ pub mod tuning {
     pub const GIVE_UP_HEIGHT: f32 = 0.40;
     pub const GIVE_UP_TIME: f32 = 2.0;
     pub const UPRIGHT_ENOUGH: f32 = 0.35;
-    /// Part of a step after which the only foot on the floor holds.
-    pub const ONLY_FOOT_HOLDS: f32 = 0.78;
     /// The landing of a trick has become a fight for balance once the trunk tips this far from where it is held
     /// (cosine), or with the second step, or when it takes longer than this (s).
     pub const TRUNK_TIPS: f32 = 0.70;
@@ -169,15 +167,40 @@ pub mod tuning {
 use tuning::*;
 
 /// How the legs save the body.
+#[derive(Clone, Copy)]
 struct Fight {
-    /// How long a step takes (s), and how much longer per meter.
-    step_time: [f32; 2],
+    /// How long a step takes (s), how much longer per meter, and the most.
+    step_time: [f32; 3],
     /// The foot goes this far past the stopping point (m), as reckoned this long after it lands (s).
     step_margin: f32,
     step_delay: f32,
-    /// Lift of a step (m), and the part of it spent moving across.
-    step_lift: f32,
+    /// Lift of a step: `lift * (at_least + length).min(1.2)` (m), and the part of the step in which the foot comes up.
+    step_lift: [f32; 2],
+    comes_up: f32,
+    /// The part of a step spent moving across.
     swing_across: f32,
+    /// A foot reaches this far from under the hips (m), as far as the leg goes from hips that sink to this height (m).
+    step_reach: f32,
+    sinks_for_it: f32,
+    /// The feet stay this far apart sideways (m). Stepping twice with one foot counts as this much
+    /// farther from the goal (m).
+    feet_apart: f32,
+    same_foot: f32,
+    /// How close to its goal the foot may land early (m), and the part of a step after which the only foot on
+    /// the floor holds.
+    arrived: f32,
+    only_foot_holds: f32,
+    /// The stopping point this far outside the soles (m) calls for a step.
+    out_of_balance: f32,
+    /// A step keeps the hips within this length of leg from a sole ahead, which comes down on the heel, and from one
+    /// that trails on its toes, and this much lower (m).
+    leg_reach: [f32; 2],
+    crouch: f32,
+    /// Between steps the hips come up no harder than from this far below (m), with this damping (1/s).
+    rise: f32,
+    rise_damping: f32,
+    /// Lever (s) with which a rotation moves the stopping point.
+    spin_lever: f32,
     /// The legs never drive the body faster over ground than it came down, or than this (m/s).
     catch_up_speed: f32,
     /// How far beyond the stopping point the soles press.
@@ -187,31 +210,76 @@ struct Fight {
     least_push: f32,
 }
 
-/// After running into something, and while the legs take the landing of a trick.
-const HIT: Fight = Fight {
-    step_time: [0.164, 0.0725],
+/// Thrown back by a wall, and while the legs take the landing of a trick.
+const THROWN: Fight = Fight {
+    step_time: [0.164, 0.0725, 0.32],
     step_margin: 0.0488,
     step_delay: 0.0848,
-    step_lift: 0.164,
+    step_lift: [0.164, 0.5],
+    comes_up: 0.3,
     swing_across: 0.815,
+    step_reach: 0.70,
+    sinks_for_it: 2.0,
+    feet_apart: 0.184,
+    same_foot: 0.000443,
+    arrived: 0.03,
+    only_foot_holds: 0.78,
+    out_of_balance: 0.135,
+    leg_reach: [1.11, 1.11],
+    crouch: 0.011,
+    rise: 0.35,
+    rise_damping: STAND_UP[1],
+    spin_lever: 0.177,
     catch_up_speed: 2.19,
     press: 1.26,
     throw_force: 1860.0,
     least_push: 0.311,
 };
 
-/// After a landing. Picked by a search over 2,000 landings for the fewest falls out of small leans.
-const LANDED: Fight = Fight {
-    step_time: [0.16, 0.0532],
+/// While the legs take the landing, up to the step that may belong to that of a trick.
+const LEGS_TAKE_IT: Fight = Fight {
+    step_time: [0.16, 0.0532, 0.32],
     step_margin: 0.0,
     step_delay: 0.12,
-    step_lift: 0.187,
+    step_lift: [0.187, 0.5],
     swing_across: 0.773,
     catch_up_speed: 3.6,
     press: 1.49,
     throw_force: 3500.0,
     least_push: 0.272,
+    ..THROWN
 };
+
+/// After a landing. Picked by a search over thousands of stumbles for few falls and for steps like those of people
+/// who catch themselves: few, low (5 to 15 cm) and long enough to brake, with hips that sink for them and a foot
+/// on the floor nearly all the time.
+const LANDED: Fight = Fight {
+    step_time: [0.17, 0.036, 0.346],
+    step_margin: 0.0,
+    step_delay: 0.09,
+    step_lift: [0.14, 0.2],
+    comes_up: 0.47,
+    swing_across: 0.773,
+    step_reach: 0.50,
+    sinks_for_it: 0.854,
+    feet_apart: 0.239,
+    same_foot: 0.042,
+    arrived: 0.027,
+    only_foot_holds: 0.587,
+    out_of_balance: 0.162,
+    leg_reach: [0.88, 0.926],
+    crouch: 0.018,
+    rise: 0.202,
+    rise_damping: 28.6,
+    spin_lever: 0.155,
+    catch_up_speed: 4.0,
+    press: 1.49,
+    throw_force: 3500.0,
+    least_push: 0.272,
+};
+
+/// After running into something.
+const HIT: Fight = Fight { throw_force: 1860.0, least_push: 0.311, ..LANDED };
 
 /// How a landing ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -346,6 +414,10 @@ pub struct Recovery {
     gathering: Option<usize>,
     /// A foot has touched the floor.
     pub(crate) landed: bool,
+    /// The first step was taken standing up straight, so it still belongs to the landing.
+    tidy: bool,
+    /// The landing seemed lost, and then the body came up over its feet after all: no trick's landing any more.
+    pub(crate) second_chance: bool,
     /// How long it has been on its feet, and how long it has been plain that this is a fight for balance and no
     /// landing any more (s).
     stood: f32,
@@ -413,17 +485,31 @@ fn flat(v: V) -> V {
 impl ParkourWorld {
     /// How it steps.
     fn fight(&self) -> &'static Fight {
-        if self.by_a_hit() && !self.collisions.catches_itself() { &HIT } else { &LANDED }
+        if self.collisions.thrown {
+            &THROWN
+        } else if self.by_a_hit() && !self.collisions.catches_itself() {
+            &HIT
+        } else if self.steps_to_its_landing() || self.recovery.steps == 0 && !self.recovery.second_chance {
+            &LEGS_TAKE_IT
+        } else {
+            &LANDED
+        }
     }
 
     /// How the standing legs push.
     fn legs(&self) -> &'static Fight {
-        if self.by_a_hit() && !self.collisions.catches_itself() || self.lands_a_trick() { &HIT } else { &LANDED }
+        if self.lands_a_trick() { &THROWN } else { self.fight() }
+    }
+
+    /// Until the first step that catches a fall.
+    fn steps_to_its_landing(&self) -> bool {
+        let trick = self.trick_flight || self.trick_landing > 0.0;
+        self.recovery.steps <= self.recovery.tidy as u32 && !self.recovery.second_chance && (trick || self.recovery.tidy)
     }
 
     /// The legs still take the landing of a trick, before any step.
     fn lands_a_trick(&self) -> bool {
-        self.recovery.steps == 0 && (self.trick_flight || self.trick_landing > 0.0)
+        self.recovery.steps == 0 && self.steps_to_its_landing()
     }
 
     /// An obstacle, not a landing, cost the balance.
@@ -451,7 +537,7 @@ impl ParkourWorld {
         let h = (com.y - floor).clamp(0.4, 1.1);
         let catch = com
             + flat(vel) * (h / -self.gravity.y).sqrt()
-            + spin.cross(&Vector::y()) * (h * SPIN_LEVER);
+            + spin.cross(&Vector::y()) * (h * self.legs().spin_lever);
         Motion {
             com,
             vel,
@@ -807,8 +893,8 @@ impl ParkourWorld {
                     // With nothing else under the body, a foot that is down stays down, wherever it is.
                     let alone = (!self.by_a_hit() || self.collisions.catches_itself()) && !matches!(self.recovery.feet[1 - i], Foot::Planted(_));
                     match self.planted_now(i) {
-                        Some(p) if t > 1.0 || (t > 0.5 && flat(p - b).norm() < STEP_ARRIVED) => Foot::Planted(p),
-                        Some(p) if alone && t > ONLY_FOOT_HOLDS => Foot::Planted(p),
+                        Some(p) if t > 1.0 || (t > 0.5 && flat(p - b).norm() < self.fight().arrived) => Foot::Planted(p),
+                        Some(p) if alone && t > self.fight().only_foot_holds => Foot::Planted(p),
                         _ if t > 1.6 => Foot::Loose,
                         _ => Foot::Swinging(a, b, t, d),
                     }
@@ -829,6 +915,7 @@ impl ParkourWorld {
             }
         }
         let out = self.under_soles(stop, None).map_or(0.5, |u| u.1);
+        let out_of_balance = self.fight().out_of_balance;
         let r = &mut self.recovery;
         let k = (dt / 0.10).min(1.0);
         r.trouble += ((out * 4.0 + lean * 1.2 + m.spin.norm() * 0.2).min(1.0) - r.trouble) * k;
@@ -837,7 +924,7 @@ impl ParkourWorld {
 
         // Both legs take the impact before one lifts for a step.
         let absorbing = m.vel.y < ABSORBED && r.steps == 0 && self.collisions.stunned <= 0.0;
-        if !swinging && planted > 0 && out > OUT_OF_BALANCE && !absorbing {
+        if !swinging && planted > 0 && out > out_of_balance && !absorbing {
             if r.steps >= MAX_STEPS {
                 self.recovery.walks_off = upright;
                 return Some(upright && !self.by_a_hit());
@@ -888,7 +975,7 @@ impl ParkourWorld {
             && pelvis_y - m.floor > 0.80;
         // Feet side by side, or standing long enough that the last short steps are ordinary ones.
         let calm = still && out < 0.02 && planted == 2 && !spread && m.spin.norm() < 1.2 && (flat(m.vel) - want_vel).norm() < 0.7;
-        let standing = still && out < OUT_OF_BALANCE && m.spin.norm() < 0.8 && (flat(m.vel) - want_vel).norm() < 0.9;
+        let standing = still && out < out_of_balance && m.spin.norm() < 0.8 && (flat(m.vel) - want_vel).norm() < 0.9;
         let after_hit = self.stands_after_all(time, still, m.spin.norm(), flat(m.vel).norm());
         let standing = standing || after_hit;
         self.recovery.upright = if standing { self.recovery.upright + dt } else { 0.0 };
@@ -936,9 +1023,13 @@ impl ParkourWorld {
         if let Some((side, (to, time, _))) = best {
             self.recovery.steps += 1;
             self.butterfly_puts_down(side);
+            if self.recovery.steps == 1 {
+                let settles = self.trick_landing > 0.0 || flat(m.vel).norm() < SETTLES;
+                self.recovery.tidy = settles && self.leans_from_its_landing(m.up) < STRAIGHT || self.recovery.put_down > 0;
+            }
             self.recovery.stepped = side;
             self.recovery.gathering = None;
-            self.start_swing(side, to, time);
+                self.start_swing(side, to, time);
         }
     }
 
@@ -954,28 +1045,58 @@ impl ParkourWorld {
         let h = (m.com.y - m.floor).clamp(0.5, 1.1);
         let pace = (-self.gravity.y / h).sqrt();
         let out = if side == 0 { -1.0 } else { 1.0 };
-        let mut time = left.unwrap_or(self.fight().step_time[0]);
+        let fight = self.fight();
+        let mut time = left.unwrap_or(fight.step_time[0]);
         let (mut to, mut there) = (sole, stop);
         // A longer step takes longer, and the longer it takes the farther it has to go.
         for _ in 0..3 {
-            there = hold + flat(stop - hold) * ((time + self.fight().step_delay) * pace).exp();
+            there = hold + flat(stop - hold) * ((time + fight.step_delay) * pace).exp();
             let ahead = flat(there - hold);
             let past = if ahead.norm() > 1e-3 { ahead.normalize() } else { fwd };
-            to = there + past * self.step_margin(self.fight().step_margin);
+            to = there + past * self.step_margin(fight.step_margin);
             // Keep the feet from crossing.
             let apart = (to - self.sole(1 - side)).dot(&right) * out;
-            to += right * (out * (FEET_APART - apart).max(0.0));
+            to += right * (out * (fight.feet_apart - apart).max(0.0));
             // No farther than the leg is long.
             let later = hips + flat(m.vel) * time;
-            let reach = (0.84_f32.powi(2) - (hips.y - m.floor).powi(2)).max(0.0).sqrt();
-            to = later + flat(to - later).cap_magnitude(reach.clamp(0.22, STEP_REACH));
-            time = left.unwrap_or((self.fight().step_time[0] + flat(to - sole).norm() * self.fight().step_time[1]).min(0.32));
+            let reach = (0.84_f32.powi(2) - (hips.y - m.floor).min(fight.sinks_for_it).powi(2)).max(0.0).sqrt();
+            to = later + flat(to - later).cap_magnitude(reach.clamp(0.22, fight.step_reach));
+            time = left.unwrap_or((fight.step_time[0] + flat(to - sole).norm() * fight.step_time[1]).min(fight.step_time[2]));
         }
         to.y = self.sample_surface_y(to.x, m.com.y, to.z, 6.0);
         // The foot that has just landed carries the weight, so the other one goes if it can.
         let again = self.recovery.steps > 0 && self.recovery.stepped == side;
-        let miss = flat(to - there).norm() + if again { SAME_FOOT } else { 0.0 };
+        let miss = flat(to - there).norm() + if again { fight.same_foot } else { 0.0 };
         (to, time, miss)
+    }
+
+    /// Nobody runs sideways: stumbling to a side, the hips turn until the next steps go ahead or back.
+    /// Gives how fast (rad/s).
+    fn turns_to_step(&mut self, m: &Motion) -> f32 {
+        let [faster_than, turns, _] = TURNS;
+        let v = flat(m.vel);
+        if self.recovery.steps == 0 || self.steps_to_its_landing() || self.collisions.thrown || v.norm() < faster_than || m.up.y < 0.7 {
+            return 0.0;
+        }
+        let hips = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position().rotation * -Vector::z();
+        let Some(ahead) = flat(hips).try_normalize(0.2) else { return 0.0 };
+        let way = v.normalize() * if ahead.dot(&v) < -0.35 * v.norm() { -1.0 } else { 1.0 };
+        let left = ahead.cross(&way).y.atan2(ahead.dot(&way));
+        if left.abs() < 0.6 {
+            return 0.0;
+        }
+        // (The hips of a body that has just landed a twist may only lag behind the way it faces.)
+        let faces = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
+        if faces.dot(&v).abs() < 0.82 * v.norm() {
+            self.facing_yaw = (-ahead.x).atan2(-ahead.z);
+        }
+        (left * 8.0).clamp(-turns, turns)
+    }
+
+    /// Goes back, and not because something threw it there.
+    fn stumbles_back(&self, m: &Motion) -> bool {
+        let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
+        m.vel.dot(&fwd) < -0.5 && !self.collisions.thrown
     }
 
     /// Legs, arms and trunk while fighting for balance.
@@ -999,6 +1120,14 @@ impl ParkourWorld {
             .or_else(|| self.butterfly_landing())
             .unwrap_or((toward, low));
 
+        // Stumbling backward it bends forward, which also lets the legs reach farther back.
+        let toward = if self.recovery.steps > 0 && !self.steps_to_its_landing() && self.stumbles_back(&m) {
+            let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
+            (toward + fwd * BENDS_FORWARD * smooth(-m.vel.dot(&fwd) / 1.5)).normalize()
+        } else {
+            toward
+        };
+
         // Push of the ground through the planted soles.
         let planted =
             self.recovery.feet.iter().filter(|f| matches!(f, Foot::Planted(_))).count();
@@ -1007,20 +1136,25 @@ impl ParkourWorld {
             let height = hips.y - m.floor;
             // The legs give under the impact, then straighten.
             // No higher than a standing leg reaches, and lower while a foot is off for a step.
-            let far = (0..2)
-                .filter_map(|i| match self.recovery.feet[i] {
-                    Foot::Planted(p) => Some(flat(p - self.hip(i)).norm()),
-                    Foot::Swinging(_, to, t, d) => {
-                        Some(flat(to - self.hip(i) - m.vel * ((1.0 - t).max(0.0) * d)).norm())
-                    }
-                    Foot::Loose => None,
+            // A leg that trails stands on its toes, one that comes down ahead on its heel.
+            let way = flat(m.vel).try_normalize(0.3).unwrap_or_default();
+            let Fight { leg_reach, crouch, .. } = *self.legs();
+            let hips_reach = (0..2)
+                .filter_map(|i| {
+                    let gone = match self.recovery.feet[i] {
+                        Foot::Planted(p) => flat(p - self.hip(i)),
+                        Foot::Swinging(_, to, t, d) => flat(to - self.hip(i) - m.vel * ((1.0 - t).max(0.0) * d)),
+                        Foot::Loose => return None,
+                    };
+                    let long = leg_reach[(gone.dot(&way) <= 0.0 && self.recovery.steps > 0) as usize];
+                    Some((long.powi(2) - gone.norm_squared()).max(0.09).sqrt())
                 })
-                .fold(0.0, f32::max);
+                .fold(9.0, f32::min);
             let stepping = planted < 2;
             // Knocked back, it stays lower.
             let target = (STAND_HEIGHT - low + self.move_hip_height())
                 .clamp(0.45, 1.05)
-                .min(0.09 + (LEG_REACH.powi(2) - far * far).max(0.09).sqrt() - if stepping { STEP_CROUCH } else { 0.0 });
+                .min(0.09 + hips_reach - if stepping { crouch } else { 0.0 });
             let squat_share = 0.55 + 0.45 * ((height - 0.42) / 0.25).clamp(0.0, 1.0);
             // Eccentric braking during a hard upright drop (e.g. tricking off an elevated container):
             // legs keep their full absorbing capacity into the deep squat instead of throttling to 55%
@@ -1039,8 +1173,10 @@ impl ParkourWorld {
                 * (squat_share + (1.0 - squat_share) * eccentric_brake);
             // Right after a trip the legs have little to push with.
             let strength = strength * self.collisions.tense();
-            let rise = (target - height).clamp(-0.1, 0.35);
-            let push = (mass * (g + STAND_UP[0] * rise - STAND_UP[1] * m.vel.y)).clamp(0.0, strength);
+            // (A leg that springs up under a step would lift both feet off the floor.)
+            let Fight { rise, rise_damping, .. } = if self.recovery.steps > 0 { *self.fight() } else { THROWN };
+            let rise = (target - height).clamp(-0.1, rise);
+            let push = (mass * (g + STAND_UP[0] * rise - rise_damping * m.vel.y)).clamp(0.0, strength);
             // Pressing beyond the point to stop at brings the body back.
             let want_vel = self.recovery_velocity(input);
             let stop = m.catch - flat(want_vel) * 0.3;
@@ -1149,10 +1285,12 @@ impl ParkourWorld {
             // Two feet apart hold much more than one.
             let grip = FRICTION * self.ground_assist_force[1] * if planted == 2 { 0.12 } else { 0.05 };
             let turn = self.cart_full_turns_back();
+            let faces = self.turns_to_step(&m);
+            let grip = if faces != 0.0 { grip.max(TURNS[2]) } else { grip };
             for h in [pelvis_h, torso_h] {
                 let rb = &mut self.rigid_body_set[h];
                 let w = rb.angvel().y;
-                rb.add_torque(vector![0.0, (turn - w * 12.0).clamp(-0.5 * grip, 0.5 * grip), 0.0], true);
+                rb.add_torque(vector![0.0, (turn - (w - faces) * 12.0).clamp(-0.5 * grip, 0.5 * grip), 0.0], true);
             }
         }
 
@@ -1182,12 +1320,19 @@ impl ParkourWorld {
                     let t = (t + MOTOR_LAG / d).min(1.0);
                     let s = smooth(t / self.fight().swing_across);
                     let p = a + (b - a) * s;
-                    let height = self.fight().step_lift * (0.5 + flat(b - a).norm()).min(1.2);
-                    let lift = height * smooth(t / 0.3) * (1.0 - smooth((t - 0.62) / 0.38));
+                    let [lift, at_least] = self.fight().step_lift;
+                    let height = lift * (at_least + flat(b - a).norm()).min(if self.stumbles_back(&m) && !self.steps_to_its_landing() { LOW_STEPS_BACK } else { 1.2 });
+                    let lift = height * smooth(t / self.fight().comes_up) * (1.0 - smooth((t - 0.62) / 0.38));
                     let late = self.reaches_down(self.recovery.feet[i].late());
                     p + vector![0.0, lift - 0.02 * s - late, 0.0]
                 }
                 // Not down yet: reach for where the body needs it.
+                // Pushed off behind the body, it trails until its own turn comes.
+                Foot::Loose if !self.collisions.thrown && !self.steps_to_its_landing() && !self.stumbles_back(&m) && self.recovery.steps > 0 && matches!(self.recovery.feet[1 - i], Foot::Swinging(..)) => {
+                    let now = self.sole(i);
+                    let back = self.hip(i) + flat(now - self.hip(i)).cap_magnitude(TRAILS);
+                    vector![back.x, (m.floor + 0.08).max(hips.y - 0.93), back.z]
+                }
                 Foot::Loose => {
                     let out = right * if i == 0 { -0.13 } else { 0.13 };
                     let spot = self.landing_spot(&m) - hips;
@@ -1211,7 +1356,7 @@ impl ParkourWorld {
         let trouble = self.recovery.trouble;
         let t = trouble.clamp(0.0, 1.0);
         // Arms fly out and wheel the way the body tips, like someone on a ledge.
-        let turn = 9.5 * time;
+        let turn = if self.collisions.thrown || self.steps_to_its_landing() { 9.5 } else { ARMS_WHEEL } * time;
         let wheel = if tip_x > 0.0 { 1.0 } else { -1.0 };
         let swing = |phase: f32| (0.35 + 0.65 * (turn + phase).sin() * wheel) * t;
         if self.recovery.landed {
@@ -1219,7 +1364,7 @@ impl ParkourWorld {
             let tips = m.up.dot(&toward) < TRUNK_TIPS && self.flip_landing().is_none() && self.side_flip_landing().is_none();
             // (Nor is it one any more once the hips sink to the heels.)
             let sinks = hips.y - m.floor < SINKS_TO && m.vel.y < -0.5;
-            if self.recovery.steps > 1 || self.recovery.stood > LANDED_BY || tips || sinks {
+            if self.recovery.steps > self.recovery.tidy as u32 || self.recovery.stood > LANDED_BY || tips || sinks {
                 self.recovery.since += dt;
             }
         }
