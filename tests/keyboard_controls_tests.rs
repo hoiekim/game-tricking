@@ -92,6 +92,8 @@ fn hud_and_config_modal_systems_run_without_query_conflicts() {
     app.init_resource::<ButtonInput<KeyCode>>();
     app.init_resource::<ButtonInput<MouseButton>>();
     app.init_resource::<Touches>();
+    // The UI plugin of the game brings this one.
+    app.init_resource::<UiScale>();
 
     #[derive(Resource)]
     struct TestSim {
