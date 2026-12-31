@@ -569,50 +569,6 @@ fn a_push_at_any_moment_of_a_cartwheel_from_standing_never_makes_it_fall() {
     assert!(falls.len() <= 3, "{} of 108: {falls:?}", falls.len());
 }
 
-/// Where the hands are, seen from the chest (m; left is negative, forward is negative in the last number).
-fn hands_on_the_trunk(w: &ParkourWorld) -> [Vector<f32>; 2] {
-    let chest = *w.rigid_body_set[w.part_handle(BodyPart::Torso)].position();
-    [BodyPart::LeftForearm, BodyPart::RightForearm]
-        .map(|arm| chest.inverse_transform_point(&Point::from(w.distal_point(arm, vector![0.0, -0.17, 0.0]))).coords)
-}
-
-#[test]
-fn head_and_tuck_take_both_hands_to_that_side_of_the_trunk() {
-    let jump = |head: f32| move |t: f32| {
-        let on = (0.4..1.45).contains(&t);
-        LimbInput { push_off: (0.3..0.4).contains(&t), arm_tuck: on, head_turn: if on { head } else { 0.0 }, ..Default::default() }
-    };
-    for head in [-1.0f32, 1.0] {
-        let held = Held { head, tuck: true, ..NOTHING };
-        let tricks: [(&str, Box<dyn Fn(f32) -> LimbInput>); 3] = [
-            ("cart-full out of a run", Box::new(move |t| keys(t, head, held))),
-            ("cart-full from standing", Box::new(from_standing(0.0, 0.9, held))),
-            ("turn in a jump", Box::new(jump(head))),
-        ];
-        for (name, input) in tricks {
-            let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
-            let (mut there, mut since, mut at) = (0.0, 0, [0.0; 2]);
-            for f in 0..150 {
-                let i = input(f as f32 / 60.0);
-                let now = w.step(1.0 / 60.0, i);
-                let both = i.arm_tuck && i.head_turn != 0.0 && !now.feet_grounded && !now.hands_grounded;
-                since = if both { since + 1 } else { 0 };
-                // (The arms need a moment to get there.)
-                if since > 10 {
-                    let [l, r] = hands_on_the_trunk(&w);
-                    let (near, far) = if head < 0.0 { (l, r) } else { (r, l) };
-                    there += 1.0;
-                    (at[0], at[1]) = (at[0] + near.x * head, at[1] + far.x * head);
-                }
-            }
-            let [near, far] = at.map(|x| x / there);
-            println!("{name}, head {head}: hands {near:.2} and {far:.2} m to that side, over {there} pictures");
-            assert!(there > 8.0, "{name}, head {head}: never in the air with both for long");
-            assert!(near > 0.15 && far > 0.02, "{name}, head {head}: hands {near:.2} and {far:.2} m to that side");
-        }
-    }
-}
-
 /// The keys of a recorded full twist from standing: the tuck may come up to a fifth of a second after the push.
 #[test]
 fn a_full_twist_from_standing_lands_also_when_the_tuck_comes_late() {

@@ -17,7 +17,7 @@ use rapier3d::prelude::*;
 use crate::falling::{FallPhase, JointPose};
 use crate::physics::{LimbInput, ParkourWorld};
 use crate::push_off::PushPhase;
-use crate::subconscious::{clamp_limit, CoordinatedPoseTargets};
+use crate::subconscious::{arms_to_the_side, clamp_limit, CoordinatedPoseTargets};
 
 type V = Vector<Real>;
 
@@ -94,7 +94,7 @@ const STEPS_AHEAD: f32 = 0.587;
 const FOOT_BACK: f32 = 0.058;
 const STEPS_IN: f32 = 0.084;
 /// The hips are this high when that leg has no length left to push with (m).
-pub(crate) const LEG_STRAIGHT: f32 = 0.9575;
+pub(crate) const LEG_STRAIGHT: f32 = 0.955;
 /// The middle of that push comes about this long after its start (s).
 pub(crate) const HALF_A_PUSH: f32 = 0.03;
 /// How far ahead of the tables the arms, the leg that kicks, and the hips and trunk aim while the body is on the
@@ -112,20 +112,20 @@ const LEGS_KICK: [f32; 2] = [18643.0, 273.1];
 /// How quickly the shoulders turn to where they aim (per s, at most rad/s), and how hard.
 const ARMS_HOLD: (f32, f32, f32) = (43.0, 17.8, 2000.0);
 /// Between these shares the body stops following the table and its legs reach for the floor.
-const LETS_GO: [f32; 2] = [0.818, 1.003];
+const LETS_GO: [f32; 2] = [0.7901, 1.084];
 
 /// Angular momentum the take-off works towards, about the axis to the right (positive tips the body
 /// backwards), the vertical, and the heading (kg m^2/s). The first is the kick's. The other two come from the head.
-const SPIN: [f32; 3] = [80.53, 25.30, -20.80];
+const SPIN: [f32; 3] = [71.87, 25.63, -14.5];
 /// A head turned less than this throws nothing.
 const HEAD_THROWS: f32 = 0.2;
 /// How long the person's flight takes in the game (s).
 const FLIGHT: f32 = 0.5004;
 /// The tuck keeps the posture of this share of the flight for as long as it is held. Let go of, the body opens from
 /// that one on, at this share of the person's pace.
-const HOLDS: f32 = 0.694;
-const OPENS_FROM: f32 = 0.7286;
-const OPENS: f32 = 0.9027;
+const HOLDS: f32 = 0.7194;
+const OPENS_FROM: f32 = 0.6611;
+const OPENS: f32 = 0.946;
 /// Legs that have had less time than this to open (s) are not under the body when the floor comes, and up to this far
 /// from where they could catch it (m).
 const READY: f32 = 0.03;
@@ -142,22 +142,22 @@ pub(crate) const LEVER: f32 = 0.2775;
 /// Stiffness and damping of the hips in the air: the spin pulls the legs outwards.
 const LEGS_HELD: [f32; 2] = [23590.0, 276.5];
 /// The same for the back.
-const BACK_HOLDS: [f32; 2] = [2616.9, 102.3];
+const BACK_HOLDS: [f32; 2] = [4113.0, 128.3];
 
 /// Hip pitch and roll and knee (degrees) of both legs when they reach for the floor, for a twist to the left, and how
 /// far they get there.
 const LANDS_ON: [[f32; 3]; 2] = [[86.4, 27.3, -1.6], [8.3, -32.9, -27.6]];
-const LEGS_READY: f32 = 0.2768;
+const LEGS_READY: f32 = 0.04066;
 /// On the feet: how far the trunk stays folded over them (rad), without any speed over ground and out of a run, and
 /// how long it takes until the legs and the back have pushed it up again (s).
-const BENT: [f32; 2] = [1.017, 1.084];
-const STANDS_IN: f32 = 0.4594;
+const BENT: [f32; 2] = [1.15, 1.01];
+const STANDS_IN: f32 = 0.4651;
 /// Folded up to this share of it counts as balanced.
 pub(crate) const MOST_BENT: f32 = 0.9155;
 /// How much higher the hips stay for it (m), and for how long (s).
-const RISES: f32 = 0.020;
+const RISES: f32 = 0.01427;
 const RISES_FOR: f32 = 0.263;
-const LANDED_SPINE: f32 = -0.1296;
+const LANDED_SPINE: f32 = 0.03638;
 /// How far it is folded after a long drop (rad): off the container.
 const BENT_AFTER_A_DROP: f32 = 0.575;
 /// Falling faster than this (m/s) is a long drop.
@@ -166,9 +166,13 @@ const LONG_DROP: f32 = 6.0;
 /// long (s) from where they were thrown.
 const ARMS_IN_BY: f32 = 0.16;
 const ARMS_IN: f32 = 0.025;
+/// With the head turned they gather at the side it turns to: how long it takes them there, and out again once the body
+/// opens (s).
+const ASIDE_IN: f32 = 0.08693;
+const ASIDE_OUT: f32 = 0.1209;
 /// After the landing the arms are in front of the body, raised, spread and bent this much (rad).
-const ARMS_FORWARD: f32 = 1.099;
-const ARMS_OUT: f32 = 0.301;
+const ARMS_FORWARD: f32 = 1.629;
+const ARMS_OUT: f32 = 0.4995;
 const ELBOWS_BENT: f32 = 0.000;
 
 /// Most that a folded trunk takes away from the push, as a share. Here it is folded on
@@ -244,8 +248,14 @@ impl ParkourWorld {
         let right = vector![self.facing_yaw.cos(), 0.0, -self.facing_yaw.sin()];
         let side = if self.push.turns_right() { -1.0 } else { 1.0 };
         let [over, up, ahead] = SPIN;
-        let twist = if -self.push.throws_the_head() * side > HEAD_THROWS { side } else { 0.0 };
+        let twist = if self.corkscrew_twists() { side } else { 0.0 };
         Some(right * over + (V::y() * up + fwd * ahead) * twist)
+    }
+
+    /// The head turns away from the leg that swings up, which brings the twist.
+    pub(crate) fn corkscrew_twists(&self) -> bool {
+        let side = if self.push.turns_right() { -1.0 } else { 1.0 };
+        -self.push.throws_the_head() * side > HEAD_THROWS
     }
 
     /// Winds up, throws and wraps the way the person does.
@@ -274,6 +284,17 @@ impl ParkourWorld {
             let w = (c.tucked / ARMS_IN).min(1.0);
             for k in 6..14 {
                 v[k] = up[k] + (inward[k] - up[k]) * w;
+            }
+        }
+        if !pushing && self.corkscrew_twists() {
+            // The twist has both arms at the side it goes to, from the tuck on until the body opens.
+            let aside = arms_to_the_side(-1.0).concat();
+            let closed = (c.tucked / ASIDE_IN).min(1.0) * if c.open.is_none() { 1.0 } else { 0.0 };
+            let opened = c.open.map_or(0.0, |t| (1.0 - t / ASIDE_OUT).clamp(0.0, 1.0));
+            let w = closed.max(opened);
+            for k in 6..14 {
+                let up = if c.open.is_none() { posture(OFF)[k] } else { v[k] };
+                v[k] = up + (aside[k - 6].to_degrees() - up) * w;
             }
         }
         if pushing {

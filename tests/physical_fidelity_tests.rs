@@ -342,7 +342,8 @@ fn fidelity_f2_mid_air_tuck_plus_head_turn_never_untucks() {
             "{label}: hips MUST remain tucked while turning head (min L={min_l_hip:.1}, R={min_r_hip:.1})"
         );
         assert!(
-            min_l_el >= 90.0 && min_r_el >= 90.0,
+            // (The arm that comes across the chest is bent less: its hand meets the other one.)
+            min_l_el >= 70.0 && min_r_el >= 70.0 && min_l_el.max(min_r_el) >= 90.0,
             "{label}: arms MUST remain tucked while turning head (min L={min_l_el:.1}, R={min_r_el:.1})"
         );
         assert!(

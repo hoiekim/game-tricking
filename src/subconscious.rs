@@ -526,11 +526,12 @@ impl PoseFactors {
     }
 }
 
-/// Arms for a twist, tucked to the side that the head turns to (negative is left), both hands there: that elbow goes
-/// back along the trunk, and the other arm comes across the belly. Left and right: shoulder and elbow.
+/// Arms for a twist, gathered at the side that the head turns to (negative is left): that elbow goes back along the
+/// flank with its hand at the chest, and the other arm comes across the chest until the hands meet there. Both stay as
+/// close to the trunk as their thickness lets them. Left and right: shoulder and elbow.
 pub(crate) fn arms_to_the_side(head_turn: f32) -> [[f32; 4]; 2] {
-    let near = [-0.38, -0.20, -0.26, 2.16];
-    let far = [1.22, 0.79, 0.95, 1.90];
+    let near = [-0.62, 0.02, -0.11, 2.50];
+    let far = [1.67, 0.81, 1.57, 1.53];
     let mirrored = |[x, y, z, elbow]: [f32; 4]| [x, -y, -z, elbow];
     if head_turn <= 0.0 { [near, far] } else { [mirrored(far), mirrored(near)] }
 }

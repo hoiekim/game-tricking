@@ -2041,6 +2041,11 @@ impl ParkourWorld {
         self.shape_butterfly(&mut raw_pose);
         self.shape_flip(&mut raw_pose, &input, telem);
         self.shape_side_flip(&mut raw_pose, telem.feet_grounded);
+        if self.push.side_flip_by_keys() && self.holds_the_arms_aside(&input) {
+            let [l, r] = crate::subconscious::arms_to_the_side(input.head_turn);
+            (raw_pose.l_shoulder, raw_pose.l_elbow_x) = ([l[0], l[1], l[2]], l[3]);
+            (raw_pose.r_shoulder, raw_pose.r_elbow_x) = ([r[0], r[1], r[2]], r[3]);
+        }
         self.shape_wall_kick(&mut raw_pose);
         self.visual.trick_wrist_pitch = [0.0; 2];
         self.visual.trick_ankle_pitch = [0.0; 2];
@@ -2546,6 +2551,17 @@ impl ParkourWorld {
         pose
     }
 
+    /// Whether both arms are tucked to the side the head turns to.
+    fn holds_the_arms_aside(&self, input: &LimbInput) -> bool {
+        if self.cartwheel.full != CartFullStage::None {
+            return self.wraps_a_full();
+        }
+        if self.corkscrew_stays_wrapped() {
+            return self.push.launched && self.corkscrew_twists();
+        }
+        input.arm_tuck && input.head_turn.abs() > 0.1 && self.butterfly_arms().is_none()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn apply_joint_motors(
         &mut self,
@@ -2721,13 +2737,19 @@ impl ParkourWorld {
             (sh_stiff * g, sh_damp * g.sqrt(), el_stiff * g, el_damp * g.sqrt())
         };
         let torso_rot_inv = self.rigid_body_set[torso_h].rotation().inverse();
-        // An arm across the belly is turned too far for motors that hold each axis by itself: it would circle around.
-        let to_the_side = input.arm_tuck && input.head_turn.abs() > 0.1 && !self.push.is_side_flip() && !self.push.side_flip_by_keys();
-        let firm_arms = self
-            .cart_full_arms()
+        // An arm across the chest is turned too far for motors that hold each axis by itself: it would circle around.
+        let to_the_side = self.holds_the_arms_aside(&input);
+        // Without any spin they come in softly, or they would throw the body round. The faster it spins, the harder they
+        // have to hold on.
+        let spin = (self.rigid_body_set[torso_h].angvel().norm() / HOLDS_ON_AT).min(1.0);
+        let hold = |[still, spun]: [f32; 2]| still + (spun - still) * spin;
+        let [el_stiff, el_damp] = if to_the_side { ELBOWS_ASIDE.map(hold) } else { [el_stiff, el_damp] };
+        let shoulders = SHOULDERS_ASIDE.map(hold);
+        let firm_arms = to_the_side
+            .then_some(shoulders.into())
+            .or_else(|| self.cart_full_arms())
             .or_else(|| self.corkscrew_arms())
-            .or_else(|| self.butterfly_arms())
-            .or_else(|| to_the_side.then_some(ARMS_TO_THE_SIDE));
+            .or_else(|| self.butterfly_arms());
         let apply_shoulder = |joint_h: ImpulseJointHandle,
                               uarm_h: RigidBodyHandle,
                               euler: [f32; 3],
@@ -4234,8 +4256,11 @@ const SOLES_HELD: [Move; 6] =
     [Move::CartFull, Move::FrontFlip, Move::BackFlip, Move::SideFlip, Move::ButterflyTwist, Move::WallKick];
 const SOLE_HOLD_TIME: f32 = 1.2;
 
-/// How the shoulders take both arms to one side: gain, fastest turn (rad/s) and strength.
-const ARMS_TO_THE_SIDE: (f32, f32, f32) = (42.0, 20.0, 2500.0);
+/// How both arms come to one side and stay there, without any spin and from this fast a spin on (rad/s): the gain, the
+/// fastest turn (rad/s) and the strength of the shoulders, and the stiffness and the damping of the elbows.
+const HOLDS_ON_AT: f32 = 12.0;
+const SHOULDERS_ASIDE: [[f32; 2]; 3] = [[12.0, 110.0], [5.0, 50.0], [2500.0, 20000.0]];
+const ELBOWS_ASIDE: [[f32; 2]; 2] = [[6400.0, 25000.0], [120.0, 240.0]];
 /// Most a shoulder's forward/back target may lead the arm's actual angle (rad).
 pub const SHOULDER_LEAD: f32 = 1.4;
 

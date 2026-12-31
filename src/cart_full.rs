@@ -51,7 +51,7 @@ const LEANS_ASIDE: f32 = 0.256;
 const TOES_LEAVE: f32 = 0.01;
 const TOES_REACH: f32 = 0.09;
 /// How much of a turn over and of a twist the feet get out of the floor.
-const TURN_OVER: f32 = 0.143;
+const TURN_OVER: f32 = 0.1403;
 /// The same out of a cartwheel with the back bent, which leaves the floor leaning further, and folds sooner.
 const TURN_OVER_BENT: f32 = 0.151;
 const TURNS_LESS: f32 = 8.0;
@@ -61,10 +61,10 @@ const TURN_ROUND_BENT: f32 = 20.0;
 const TURN_ALONE: f32 = 24.0;
 /// How far the arms and head steer the twist on in the air: 1 is a head turned all the way, and with the arms in at the
 /// side as well there is a little more to it. (Out of a bent start the body leaves the floor turning faster, and needs no more.)
-const STEER: f32 = 1.13;
+const STEER: f32 = 1.285;
 /// How far the hips twist before the floor comes (deg), and how long before that they should be round (s): then the
 /// arms bring the body back in line, and it comes down square to the way it goes.
-const TWISTS: f32 = 372.0;
+const TWISTS: f32 = 366.6;
 const TWISTS_BENT: f32 = 387.0;
 /// After a tap of the head: the arms end the turn once the body faces the way it runs, half way round (deg, and as a
 /// share of the flight).
@@ -113,11 +113,9 @@ const STRAIGHT_UP: f32 = 397.3;
 const UPRIGHT_AGAIN: f32 = 2.40;
 /// The same with the knees up, which turns faster.
 const UPRIGHT_FOLDED: f32 = 0.8;
-/// The shoulders hold the arms at the side against the spin: gain, fastest turn (rad/s) and strength.
-const HOLDS_THE_WRAP: (f32, f32, f32) = (80.0, 26.0, 5000.0);
 /// Arms and legs take this long to wrap up or let go (s).
-const WRAPS_IN: f32 = 0.069;
-const TWISTED_BY: f32 = 0.164;
+const WRAPS_IN: f32 = 0.06655;
+const TWISTED_BY: f32 = 0.1427;
 /// How far the trunk has turned over when the feet leave the floor (deg).
 const TAKEOFF_LEAN: f32 = 344.7;
 /// The hands leave the floor when the trunk has turned over this far (deg)...
@@ -134,10 +132,10 @@ const HAND_PUSH: f32 = 0.3;
 const TOUCHES_AGAIN: f32 = 238.0;
 /// The body stays wrapped until this long before the feet come down, the middle of it this high (s, m), and then takes
 /// this long to open (s). What it turns over with then is held against the inertia of the opened body (kg m2).
-const OPENS_BEFORE: f32 = 0.091;
+const OPENS_BEFORE: f32 = 0.08623;
 const LANDS_AT: f32 = 0.85;
-const OPEN_INERTIA: f32 = 7.46;
-const OPENING_TIME: f32 = 0.19;
+const OPEN_INERTIA: f32 = 7.508;
+const OPENING_TIME: f32 = 0.2127;
 const OPENING_BENT: f32 = 0.124;
 /// Down from a jump without a flip it gets ready this long before (s).
 const READY_BEFORE: f32 = 0.09;
@@ -170,12 +168,12 @@ const CLOSED: [f32; 2] = [0.09, 0.2];
 /// A body that wheels on over its feet turns no faster than this on the hands (deg/s).
 const ROLLS_AT: f32 = 400.0;
 /// Hip and knee that reach for the floor at the end.
-const LANDING_HIP: f32 = 1.49;
+const LANDING_HIP: f32 = 1.497;
 /// The legs reach further ahead by this much for every degree the hips will lean more than this (deg) at touchdown,
 /// so the feet come down under the body.
 const REACHES: f32 = 1.34;
 const REACHES_FROM: f32 = 20.0;
-const LANDING_KNEE: f32 = -0.22;
+const LANDING_KNEE: f32 = -0.2475;
 /// Spine and neck on the way down to the floor: the chest comes over the thighs and the eyes find the spot.
 const LANDING_SPINE: f32 = -0.5;
 const LANDING_NECK: f32 = -0.10;
@@ -823,17 +821,18 @@ impl ParkourWorld {
         (holds && self.cartwheel.thrown > 0.5).then_some([[BACK_HOLDS, BACK_DAMPS], [HEAD_HOLDS, HEAD_DAMPS]])
     }
 
+    /// Both arms are at the side for a full twist.
+    pub(crate) fn wraps_a_full(&self) -> bool {
+        self.cartwheel.wrap > 0.5 && matches!(self.cartwheel.full, CartFullStage::Twist(_))
+    }
+
     /// How the shoulders swing the arms after the hands: gain, fastest turn (rad/s) and strength.
     pub(crate) fn cart_full_arms(&self) -> Option<(f32, f32, f32)> {
         matches!(
             self.cartwheel.full,
             CartFullStage::Down | CartFullStage::OnFeet(_) | CartFullStage::Twist(_)
         )
-        .then_some(if self.cartwheel.wrap > 0.5 && matches!(self.cartwheel.full, CartFullStage::Twist(_)) {
-            HOLDS_THE_WRAP
-        } else {
-            (42.0, 20.0, 2500.0)
-        })
+        .then_some((42.0, 20.0, 2500.0))
     }
 
     /// The keys for the twist may come early. Until the jump they only say which way it will go.
