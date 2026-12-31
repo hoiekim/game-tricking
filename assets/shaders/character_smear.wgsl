@@ -73,8 +73,9 @@ struct SmearVertexOutput {
     @location(8) smear_data: vec4<f32>,
     /// Bind-pose object position (meters) for 100% swim-free gouache regions & hand/face/torso guards
     @location(9) smear_bind: vec3<f32>,
-    /// World-space unit axis strictly perpendicular to BOTH the motion vector AND the camera view ray
-    @location(10) smear_across: vec3<f32>,
+    /// xyz: world-space unit axis strictly perpendicular to BOTH motion AND camera forward;
+    /// w: translation-invariant perpendicular origin coordinate `u_origin` locked along curved Bezier arcs!
+    @location(10) smear_across: vec4<f32>,
 };
 
 fn get_joint_weight(idx: u32) -> f32 {
@@ -140,34 +141,70 @@ fn cold_press_paper_tooth(px: vec2<f32>) -> f32 {
     return smoothstep(0.26, 0.74, n0 * 0.50 + n1 * 0.34 + n2 * 0.16);
 }
 
-/// Smudges adjacent multi-colored garments/patterns (sneaker stripes + socks + ankle; belt +
-/// straps + pockets + red pants; white graphic tee + yellow jacket; cuffs + gloves; neck + hair)
-/// into ONE cohesive, smoothly cross-blended mixed oil-pastel color per 3D body zone!
-fn smudged_pastel_albedo(bind_pos: vec3<f32>, true_albedo: vec3<f32>) -> vec3<f32> {
+/// 4-stop linear-RGB rainbow ramp evaluated strictly from a quantized perpendicular band `t` in [0, 1].
+fn rainbow_ramp4(c0: vec3<f32>, c1: vec3<f32>, c2: vec3<f32>, c3: vec3<f32>, t: f32) -> vec3<f32> {
+    let s = clamp(t, 0.0, 1.0) * 3.0;
+    if (s < 1.0) {
+        return mix(c0, c1, s);
+    }
+    if (s < 2.0) {
+        return mix(c1, c2, s - 1.0);
+    }
+    return mix(c2, c3, s - 2.0);
+}
+
+/// Maps each 3D garment zone + quantized perpendicular rainbow index `rainbow_t` to a pure,
+/// rich linear-RGB wax-crayon stick color (zero UV noise bleed or muddy grey-brown clashes).
+/// Because `rainbow_t` depends ONLY on perpendicular `bar_id`, every streak holds ONE pure
+/// unbroken crayon color along the entire moving direction while stepping like a rainbow across it!
+fn smudged_pastel_albedo(bind_pos: vec3<f32>, rainbow_t: f32) -> vec3<f32> {
     let y = bind_pos.y;
     let ax = abs(bind_pos.x);
 
-    // Unified mixed pigments representing the physical blend of each zone's adjacent colors
-    // (intentionally darker/richer than skin tone so smudged sneakers & gloves never read barefoot!)
-    let shoe_sock_mix = vec3<f32>(0.42, 0.30, 0.30); // crimson/teal/charcoal sneaker + sock -> rich dusty terracotta-slate
-    let pants_mix     = vec3<f32>(0.72, 0.23, 0.15); // vermilion cargo pants + dark straps/belt -> cohesive crimson-terracotta
-    let jacket_mix    = vec3<f32>(0.78, 0.52, 0.20); // golden-ochre bomber + white tee + collar -> warm honey-ochre
-    let sleeve_mix    = vec3<f32>(0.30, 0.23, 0.20); // yellow cuff + charcoal/red glove -> smoky charcoal-umber
-    let hair_mix      = vec3<f32>(0.18, 0.62, 0.66); // teal/cyan hair strands -> unified turquoise-cerulean pastel
+    // Rich true-linear-RGB harmonious crayon rainbows per garment family:
+    // Lower body (pants + socks + sneakers): deep crimson -> scarlet -> vibrant vermilion -> golden tangerine
+    let pants_rainbow = rainbow_ramp4(
+        vec3<f32>(0.50, 0.042, 0.024),
+        vec3<f32>(0.70, 0.095, 0.030),
+        vec3<f32>(0.82, 0.215, 0.036),
+        vec3<f32>(0.88, 0.390, 0.048),
+        rainbow_t,
+    );
+    // Upper torso (bomber jacket + white tee): burnt amber -> golden ochre -> bright marigold -> warm sunlit gold
+    let jacket_rainbow = rainbow_ramp4(
+        vec3<f32>(0.68, 0.220, 0.030),
+        vec3<f32>(0.80, 0.410, 0.042),
+        vec3<f32>(0.88, 0.560, 0.068),
+        vec3<f32>(0.90, 0.690, 0.165),
+        rainbow_t,
+    );
+    // Arms / sleeves / gloves: warm burnt sienna -> ochre amber -> golden tan -> honey gold
+    let sleeve_rainbow = rainbow_ramp4(
+        vec3<f32>(0.48, 0.165, 0.042),
+        vec3<f32>(0.66, 0.295, 0.060),
+        vec3<f32>(0.80, 0.455, 0.095),
+        vec3<f32>(0.86, 0.580, 0.160),
+        rainbow_t,
+    );
+    // Head / cyan hair: deep cerulean -> vivid turquoise -> bright aqua -> luminous seafoam-mint
+    let hair_rainbow = rainbow_ramp4(
+        vec3<f32>(0.024, 0.285, 0.520),
+        vec3<f32>(0.042, 0.520, 0.620),
+        vec3<f32>(0.095, 0.665, 0.640),
+        vec3<f32>(0.210, 0.785, 0.685),
+        rainbow_t,
+    );
 
-    // Smooth vertical pigment mixing across legs -> pants -> waist -> jacket -> collar -> hair
-    var mixed = mix(shoe_sock_mix, pants_mix, smoothstep(0.18, 0.42, y));
-    mixed = mix(mixed, jacket_mix, smoothstep(0.84, 1.12, y));
-    mixed = mix(mixed, hair_mix, smoothstep(1.36, 1.50, y));
+    // Clean, cohesive garment zone transitions (shoes/socks flow directly into pants rainbow!)
+    var mixed = mix(pants_rainbow, jacket_rainbow, smoothstep(0.86, 1.04, y));
+    mixed = mix(mixed, hair_rainbow, smoothstep(1.36, 1.46, y));
 
-    // Smooth lateral mixing along outstretched arms -> cuffs -> gloved hands
-    let arm_zone = smoothstep(0.22, 0.34, ax)
-                 * smoothstep(0.62, 0.82, y)
-                 * (1.0 - smoothstep(1.34, 1.46, y));
-    mixed = mix(mixed, sleeve_mix, arm_zone * 0.85);
-
-    // Retain ~18% subtle local garment hue hint so major regions still feel grounded to the outfit
-    return mix(mixed, true_albedo, 0.18);
+    // Full arm/forearm/hand coverage so sleeves & hand echoes never inherit red pants pigment!
+    let arm_zone = smoothstep(0.18, 0.26, ax)
+                 * smoothstep(0.48, 0.62, y)
+                 * (1.0 - smoothstep(1.36, 1.46, y));
+    mixed = mix(mixed, sleeve_rainbow, arm_zone);
+    return mixed;
 }
 
 fn voronoi_brush_plane(uv: vec2<f32>) -> vec3<f32> {
@@ -256,7 +293,7 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
 #endif
         out.smear_data = vec4<f32>(0.0);
         out.smear_bind = vertex.position;
-        out.smear_across = vec3<f32>(0.0, 1.0, 0.0);
+        out.smear_across = vec4<f32>(0.0, 1.0, 0.0, 0.0);
         return out;
     }
 
@@ -289,6 +326,15 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
     var side_view = 0.0;
     var signed_trail_t = 0.0;
     var across_ws_out = vec3<f32>(0.0, 1.0, 0.0);
+    var u_origin_out = 0.0;
+
+    // Constant per-frame camera optical axis (+Z in view space) for translation-invariant
+    // perpendicular rainbow streak coordinates locked smoothly along curved Bezier arcs.
+    let cam_back = normalize(vec3<f32>(
+        view.view_from_world[0].z,
+        view.view_from_world[1].z,
+        view.view_from_world[2].z,
+    ));
 
 #ifdef SKINNED
     if (global_strength > 0.001) {
@@ -337,8 +383,7 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                 let min_d = smear.smear_params.y;
                 let double_gate = smoothstep(min_d, min_d + 0.11, dist_d) * global_strength * eff_bone_wt;
 
-                let v_dir_ws = normalize(view.world_position - world_pos);
-                let across_raw = cross(dir_world, v_dir_ws);
+                let across_raw = cross(dir_world, cam_back);
                 side_view = clamp(length(across_raw), 0.0, 1.0);
                 let fallback_up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(dir_world.y) > 0.90);
                 across_ws_out = select(
@@ -346,6 +391,7 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                     normalize(across_raw),
                     side_view > 0.08,
                 );
+                u_origin_out = dot(world_pos - view.world_position, across_ws_out);
 
                 // Rotate normal into the offset echo pose and encode trailing-edge mask in signed_trail_t
                 // so the doubled silhouette stays solid/clean on its core & leading contour while
@@ -413,10 +459,9 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                 let vel_gate = smoothstep(min_d, min_d + 0.18, eff_dist);
                 let speed_gate = vel_gate * global_strength * eff_bone_wt;
 
-                // World-space unit axis strictly orthogonal to BOTH motion `dir_world` AND camera ray `V`:
-                // Aligns ray-invariant 1D drybrush bristle channels seamlessly across BOTH past & future sides!
-                let v_dir_ws = normalize(view.world_position - world_pos);
-                let across_raw = cross(dir_world, v_dir_ws);
+                // World-space unit axis strictly orthogonal to BOTH motion `dir_world` AND camera forward:
+                // Locks parallel rainbow crayon bars strictly perpendicular to motion along curved arcs!
+                let across_raw = cross(dir_world, cam_back);
                 side_view = clamp(length(across_raw), 0.0, 1.0);
                 let fallback_up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(dir_world.y) > 0.90);
                 across_ws_out = select(
@@ -424,6 +469,7 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                     normalize(across_raw),
                     side_view > 0.08,
                 );
+                u_origin_out = dot(world_pos - view.world_position, across_ws_out);
 
                 // BIDIRECTIONAL SMEAR SPLIT:
                 // - Trailing hemisphere (`signed_dot < -0.10`): long irregular crown-shaped past wake
@@ -521,7 +567,7 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
 
     out.smear_data = vec4<f32>(smear_s, pull_dist, side_view, signed_trail_t);
     out.smear_bind = vertex.position;
-    out.smear_across = across_ws_out;
+    out.smear_across = vec4<f32>(across_ws_out, u_origin_out);
     return out;
 }
 
@@ -540,24 +586,22 @@ fn fragment(
     let trail_t = abs(signed_trail_t);
     let is_future = signed_trail_t > 0.0;
 
-    // 1. NYQUIST-SAFE 2D MOTION-ALIGNED WAX GRAIN + COLD-PRESS PAPER TOOTH
-    //    Compute `u_screen`, `v_screen`, and their derivatives in uniform control flow to strictly
-    //    prevent sub-pixel aliasing across 480p, 720p, and 1080p (and satisfy WebGL2 Naga validation).
-    let across_n = normalize(in.smear_across);
+    // 1. NYQUIST-SAFE ARC-LOCKED PERPENDICULAR RAINBOW COORDINATES + COLD-PRESS PAPER TOOTH
+    //    `u_screen = in.smear_across.w` is locked to pre-stretch perpendicular camera-plane position,
+    //    so EVERY parallel crayon streak holds ONE pure color from root to tip even along tightly curved
+    //    rotational flips, while stepping cleanly like a rainbow perpendicular to the moving direction!
+    let across_n = normalize(in.smear_across.xyz);
     let v_cam_frag = normalize(view.world_position - in.world_position.xyz);
     let along_raw = cross(v_cam_frag, across_n);
     let along_n = select(vec3<f32>(0.0, 1.0, 0.0), normalize(along_raw), length(along_raw) > 1e-4);
 
-    let u_screen = dot(in.world_position.xyz, across_n);
-    let v_screen = dot(in.world_position.xyz, along_n);
+    let u_screen = in.smear_across.w;
+    let v_screen = dot(in.world_position.xyz - view.world_position, along_n);
     let du = max(fwidth(u_screen), 1e-4);
     let dv = max(fwidth(v_screen), 1e-4);
 
     var wax_groove = 0.5;
-    var paper_tooth = 0.5;
-    var crayon_scratch = 0.5;
-    var bar_tint_seed = 0.5;
-    var wax_edge_ridge = 0.0;
+    var rainbow_t = 0.333;
     var active_smear = 0.0;
 
     // Shared screen-space ultra-coarse cold-press paper tooth (identical across primary & double passes)
@@ -582,41 +626,39 @@ fn fragment(
         discard;
     }
 
+    // Bold, chunky parallel crayon bars (`bar_freq = 12.5` -> ~8cm / ~16px wide each, so every leg
+    // gets 2-3 and every flip gets 7-9 distinct perpendicular rainbow streaks!)
+    let bar_freq = 12.5 * freq;
+    let bar_id = floor(u_screen * bar_freq + 1.7);
+    // Ordered symmetric 4-step rainbow progression strictly perpendicular to the moving direction!
+    rainbow_t = 1.0 - abs(2.0 * fract(bar_id / 6.0) - 1.0);
+
     if (is_double_pass) {
-        // ── 3D DOUBLING ("MULTIPLES" / ECHO) ULTRA-COARSE CRAYON SKETCH PASS ──
+        // ── 3D DOUBLING ("MULTIPLES" / ECHO) COARSE RAINBOW CRAYON PASS ──
         let double_gate = smear_s;
         if (double_gate < 0.24) {
             discard;
         }
 
-        // Chunkier, rougher crayon bars (`bar_freq = 6.8`) with paper-tooth ragged edges!
-        let bar_freq = 6.8 * freq;
-        let bar_warp = (screen_tooth - 0.5) * 0.34;
-        let bar_coord = u_screen * bar_freq + 1.7 + bar_warp;
-        let bar_id = floor(bar_coord);
-        let bar_f = fract(bar_coord);
+        let bar_warp = (screen_tooth - 0.5) * 0.30;
+        let bar_f = fract(u_screen * bar_freq + 1.7 + bar_warp);
         let bar_jitter = hash11(bar_id * 17.3 + 4.1);
-        bar_tint_seed = hash11(bar_id * 31.7 + 9.3);
 
-        // Thick blunt pastel bars (~38% open dry-paper skip channels chewed by coarse paper tooth)
-        let bar_core = smoothstep(0.18, 0.31, bar_f) * (1.0 - smoothstep(0.69, 0.82, bar_f));
-        let f_chip = 18.0 * freq;
+        // Sturdy blunt pastel bars with bold dry-paper skip channels chewed by ~14px paper tooth
+        let bar_core = smoothstep(0.15, 0.27, bar_f) * (1.0 - smoothstep(0.73, 0.85, bar_f));
+        let f_chip = 24.0 * freq;
         let chip_w = 1.0 - smoothstep(0.28, 0.52, f_chip * du);
         let chip = mix(0.5, 1.0 - abs(2.0 * noise1(u_screen * f_chip + 11.3) - 1.0), chip_w);
-        let groove = clamp(bar_core * (0.76 + 0.24 * chip), 0.0, 1.0);
+        let groove = clamp(bar_core * (0.80 + 0.20 * chip), 0.0, 1.0);
 
-        // Very coarse motion-dragged wax streaks + ~14px cold-press paper tooth
         let drag_fade = 1.0 - smoothstep(0.28, 0.52, max(12.0 * du, 3.0 * dv));
         let drag_a = value_noise2(vec2<f32>(u_screen * 12.0 + 3.1, v_screen * 2.8 + 8.4));
-        let drag_b = value_noise2(vec2<f32>(u_screen * 24.0 + 13.7, v_screen * 5.6 + 2.9));
-        let drag_raw = mix(0.5, drag_a * 0.65 + drag_b * 0.35, drag_fade);
-        let tooth = clamp(screen_tooth * 0.72 + drag_raw * 0.28, 0.0, 1.0);
+        let drag_raw = mix(0.5, drag_a, drag_fade);
+        let tooth = clamp(screen_tooth * 0.76 + drag_raw * 0.24, 0.0, 1.0);
 
-        wax_groove = groove;
-        paper_tooth = screen_tooth;
-        crayon_scratch = drag_raw;
+        wax_groove = clamp(0.5 + (chip - 0.5) * 0.65, 0.0, 1.0);
 
-        // Keep leading edge (`trail_t < 0.20`) cohesive while crumbling trailing wake into coarse wax bars
+        // Crumble trailing wake into coarse opaque crayon bars & detached chunks
         let back_fade = smoothstep(0.18, 0.84, trail_t);
         if (back_fade > 0.02) {
             let bar_reach = mix(0.52, 1.00, bar_jitter);
@@ -626,48 +668,40 @@ fn fragment(
             if (pressure < tooth) {
                 discard;
             }
-            wax_edge_ridge = 1.0 - smoothstep(0.0, 0.28, pressure - tooth);
         }
         active_smear = clamp(double_gate, 0.40, 1.0);
     } else {
-        // ── PRIMARY PASS: ULTRA-COARSE SMUDGED WAX-CRAYON STROKES ──
-        active_smear = smoothstep(0.04, 0.20, trail_t) * smoothstep(0.018, 0.06, pull_dist);
+        // ── PRIMARY PASS: RAINBOW-BANDED UNIFORM-ALONG-MOTION ULTRA-COARSE CRAYON ──
+        active_smear = smoothstep(0.035, 0.14, trail_t) * smoothstep(0.014, 0.048, pull_dist);
 
         if (active_smear > 0.001) {
-            // Bold, rough, chunky ~15cm crayon bars whose edges are warped & chewed by coarse paper tooth!
-            let bar_freq = 6.8 * freq;
-            let bar_warp = (screen_tooth - 0.5) * 0.34;
-            let bar_coord = u_screen * bar_freq + 1.7 + bar_warp;
-            let bar_id = floor(bar_coord);
-            let bar_f = fract(bar_coord);
+            let bar_warp = (screen_tooth - 0.5) * 0.32;
+            let bar_f = fract(u_screen * bar_freq + 1.7 + bar_warp);
             let bar_len_rand = hash11(bar_id * 17.3 + 4.1);
-            bar_tint_seed = hash11(bar_id * 31.7 + 9.3);
 
-            // Flat-topped blunt wax bar with wide (~38%) rough dry-paper skip channels between bars
-            let bar_shape = smoothstep(0.19, 0.31, bar_f) * (1.0 - smoothstep(0.69, 0.81, bar_f));
-            let f_chip = 18.0 * freq;
+            // Sturdy blunt wax bar with coarse dry-paper skip channels between perpendicular rainbow bands
+            let bar_shape = smoothstep(0.15, 0.27, bar_f) * (1.0 - smoothstep(0.73, 0.85, bar_f));
+            let f_chip = 24.0 * freq;
             let chip_w = 1.0 - smoothstep(0.28, 0.52, f_chip * du);
             let chip = mix(0.5, 1.0 - abs(2.0 * noise1(u_screen * f_chip + 11.3) - 1.0), chip_w);
-            let groove = clamp(bar_shape * (0.76 + 0.24 * chip), 0.0, 1.0);
+            let groove = clamp(bar_shape * (0.80 + 0.20 * chip), 0.0, 1.0);
 
             // Macro crown variation layered with staggered blunt crayon bar lengths
             let f_crown = 5.0 * freq;
             let r_crown = 1.0 - abs(2.0 * noise1(u_screen * f_crown + 4.3) - 1.0);
             let crown_band = clamp(bar_len_rand * 0.65 + smoothstep(0.18, 0.78, r_crown) * 0.35, 0.0, 1.0);
 
-            // Ultra-coarse ~14px cold-press paper tooth blended with elongated motion-dragged wax grain
+            // Coarse ~14px cold-press paper tooth (used STRICTLY for ragged cutout & detached crumbs!)
             let drag_fade = 1.0 - smoothstep(0.28, 0.52, max(12.0 * du, 3.0 * dv));
             let drag_a = value_noise2(vec2<f32>(u_screen * 12.0 + 3.1, v_screen * 2.8 + 8.4));
-            let drag_b = value_noise2(vec2<f32>(u_screen * 24.0 + 13.7, v_screen * 5.6 + 2.9));
-            let drag_raw = mix(0.5, drag_a * 0.65 + drag_b * 0.35, drag_fade);
-            let tooth = clamp(screen_tooth * 0.72 + drag_raw * 0.28, 0.0, 1.0);
+            let drag_raw = mix(0.5, drag_a, drag_fade);
+            let tooth = clamp(screen_tooth * 0.76 + drag_raw * 0.24, 0.0, 1.0);
 
-            wax_groove = groove;
-            paper_tooth = screen_tooth;
-            crayon_scratch = drag_raw;
+            // Strictly 1D perpendicular micro-rib (`u_screen` only!) so interior color NEVER blotches along motion
+            wax_groove = clamp(0.5 + (chip - 0.5) * 0.65, 0.0, 1.0);
 
             // Pinhole-free inner limb core (`pull_dist < 0.11m` & `trail_t < 0.50/0.56`) stays 100% solid,
-            // and disciplined `side_gate` prevents forward/away-from-camera runs from punching holes in the back!
+            // while outer wake & stretched slabs carve bold coarse crayon bars & detached opaque crumbs!
             let is_hand = abs(in.smear_bind.x) > 0.215 && in.smear_bind.y > 0.70 && in.smear_bind.y < 0.96;
             let is_core_torso = in.smear_bind.y > 0.78 && in.smear_bind.y <= 1.40 && abs(in.smear_bind.x) < 0.17;
             let is_head_region = in.smear_bind.y > 1.40;
@@ -677,9 +711,8 @@ fn fragment(
             let min_cut_t = select(base_cut_t, max(base_cut_t, 0.68), is_future);
             let side_gate = select(0.42, 0.52, is_body_or_head);
 
-            // Only treat genuinely long stretched wakes (`> 11..15cm`) as breakable outer wake
-            let stretch_lo = select(0.11, 0.15, is_body_or_head);
-            let stretch_hi = select(0.26, 0.32, is_body_or_head);
+            let stretch_lo = select(0.10, 0.14, is_body_or_head);
+            let stretch_hi = select(0.24, 0.30, is_body_or_head);
             let wake_reach = smoothstep(stretch_lo, stretch_hi, pull_dist);
             let eff_trail_t = max(trail_t, wake_reach * 0.92);
 
@@ -687,13 +720,12 @@ fn fragment(
             if (!is_hand && is_face_bind < 0.05 && side_view > side_gate && pull_dist > min_cut_dist && eff_trail_t > min_cut_t) {
                 let crumble_t = smoothstep(min_cut_t, band_end, eff_trail_t);
                 let tail_decay = pow(max(1.0 - crumble_t, 0.0), 0.78);
-                let tip_zone = smoothstep(0.32, 0.84, crumble_t);
-                let peak_crumb = smoothstep(0.70, 0.86, screen_tooth) * tip_zone * (1.0 - crumble_t * 0.52) * 0.38;
+                let tip_zone = smoothstep(0.30, 0.84, crumble_t);
+                let peak_crumb = smoothstep(0.68, 0.86, screen_tooth) * tip_zone * (1.0 - crumble_t * 0.52) * 0.42;
                 let wax_pressure = tail_decay * groove * 0.95 + peak_crumb;
                 if (wax_pressure < tooth) {
                     discard;
                 }
-                wax_edge_ridge = 1.0 - smoothstep(0.0, 0.30, wax_pressure - tooth);
             }
         }
     }
@@ -725,27 +757,23 @@ fn fragment(
     var pbr_input = pbr_input_from_standard_material(std_in, is_front);
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
 
-    // 2. SMUDGED MIXED-COLOR OIL-PASTEL ALBEDO (SMUDGES ADJACENT COLORS TOGETHER IN SMEARS!)
-    //    Solid character retains 100% crisp glTF textures; stretched smear wakes smudge multi-color
-    //    patterns (sneaker stripes, socks, belt, pockets, graphic tee, jacket) into ONE mixed color!
+    // 2. PURE PERPENDICULAR RAINBOW STREAK PIGMENT (ZERO CHECKERBOARD OR MUDDY ROOT BLENDING!)
+    //    Solid character stays 100% crisp glTF textures; stretched wakes & doubles snap cleanly
+    //    to 100% unified per-bar rainbow crayon color so EVERY streak holds ONE color along motion!
     let raw_albedo = pbr_input.material.base_color.rgb;
-    let mixed_zone_albedo = smudged_pastel_albedo(in.smear_bind, raw_albedo);
-    let smudge_mix = select(
-        clamp(max(smoothstep(0.06, 0.42, trail_t), smoothstep(0.03, 0.13, pull_dist)) * active_smear, 0.0, 1.0) * 0.88,
-        0.52,
-        is_double_pass,
-    ) * (1.0 - is_face_bind);
+    let mixed_zone_albedo = smudged_pastel_albedo(in.smear_bind, rainbow_t);
+    let smudge_mix = select(active_smear, 1.0, is_double_pass) * (1.0 - is_face_bind);
     let true_albedo = mix(raw_albedo, mixed_zone_albedo, smudge_mix);
-    // Feed smudged albedo directly into PBR lighting so shadowed & sunlit wakes receive uniform,
-    // glitch-free directional shadows and warehouse ambient illumination!
     pbr_input.material.base_color = vec4<f32>(true_albedo, pbr_input.material.base_color.a);
 
     let wp = pbr_input.world_position.xyz;
     let geom_n_base = normalize(in.world_normal) * select(-1.0, 1.0, is_front);
-    // Stabilize stretched wake normals gently skyward so folded wake triangles never flicker dark/bright
-    let wake_stable_n = normalize(mix(geom_n_base, vec3<f32>(0.0, 0.85, 0.25), active_smear * 0.48));
-    let orig_n = normalize(mix(normalize(pbr_input.N), wake_stable_n, active_smear * 0.92));
-    let brush_cell = triplanar_brush_field(wp, orig_n, 2.6);
+    // Lock stretched wake PBR normal to ONE constant sun-aligned sky vector so folded wake triangles
+    // NEVER flicker dark/bright along a streak while still honoring Bevy's real warehouse shadow map!
+    let uniform_wake_n = normalize(vec3<f32>(0.25, 0.90, 0.35));
+    let wake_n_blend = select(smudge_mix, 0.95, is_double_pass);
+    let orig_n = normalize(mix(normalize(pbr_input.N), uniform_wake_n, wake_n_blend));
+    let brush_cell = triplanar_brush_field(wp, geom_n_base, 2.6);
 
     pbr_input.material.perceptual_roughness = max(pbr_input.material.perceptual_roughness, mix(0.88, 0.99, active_smear));
     pbr_input.material.metallic = pbr_input.material.metallic * mix(0.10, 0.0, active_smear);
@@ -754,7 +782,7 @@ fn fragment(
     let is_skin = clamp((a_rgb.r - a_rgb.b) * 2.6, 0.0, 1.0)
                 * clamp((a_rgb.g - a_rgb.b) * 3.5, 0.0, 1.0)
                 * smoothstep(0.28, 0.62, a_rgb.r);
-    let n_strength = mix(mix(0.22, 0.06, is_skin), 0.03, active_smear);
+    let n_strength = mix(mix(0.22, 0.06, is_skin), 0.0, wake_n_blend);
     pbr_input.N = normalize(orig_n + vec3<f32>(brush_cell.x, brush_cell.y, brush_cell.z) * n_strength);
 
     var out: FragmentOutput;
@@ -809,63 +837,32 @@ fn fragment(
     let dark_eye_zone = (1.0 - dark_anchor) * smoothstep(1.38, 1.65, wp.y) * (1.0 - active_smear);
     stylized += vec3<f32>(1.0, 0.97, 0.92) * sky_glint * dark_eye_zone * 0.48;
 
-    // 3. SHADOW-HONEST ULTRA-COARSE OIL-PASTEL / WAX-CRAYON STROKES
-    //    STRICTLY respects Bevy's real shadow map (`stylized` / `shadow_factor`): ZERO neon sunlit
-    //    glow in warehouse shadows! Applies coarse chunky wax-on-paper pressure stepping directly
-    //    on top of the shadow-honest smudged mixed color.
+    // 3. RAINBOW-BANDED UNIFORM-ALONG-MOTION SHADOW-HONEST WAX-CRAYON SHADING
+    //    - ALONG the moving direction: ONE clean, pure, unbroken crayon color (ZERO 2D dark-grey camo blotches!)
+    //    - PERPENDICULAR to the moving direction (`u_screen`): bold ordered rainbow crayon bands!
+    //    - SHADOW-HONEST: gently tracks real PBR `shadow_factor` (sunlit vs warehouse shadow) without self-shadow cliffs!
     let grain_guard = 1.0 - is_face_bind * 0.95;
-    let bar_shift = mix(vec3<f32>(0.93, 0.95, 1.05), vec3<f32>(1.07, 1.02, 0.94), bar_tint_seed);
 
-    // Shadow-honest local irradiance factor derived strictly from real PBR lighting
-    let shadow_factor = clamp(lum / max(albedo_lum, 0.14), 0.18, 1.25);
-    let sun_t = smoothstep(0.26, 0.72, shadow_factor);
+    // Subtle 1D perpendicular wax sheen (0% variation along motion!)
+    let perp_wax_rib = mix(0.92, 1.06, smoothstep(0.22, 0.78, wax_groove));
+
+    // Smooth, shadow-honest irradiance factor derived strictly from real PBR lighting
+    let shadow_factor = clamp(lum / max(albedo_lum, 0.14), 0.22, 1.25);
+    let sun_t = smoothstep(0.20, 0.78, shadow_factor);
     let light_env = mix(
-        vec3<f32>(0.68, 0.72, 0.88) * max(shadow_factor * 1.18, 0.32),
-        vec3<f32>(1.06, 1.01, 0.93) * min(shadow_factor * 1.02, 1.16),
+        vec3<f32>(0.62, 0.65, 0.78),
+        vec3<f32>(1.04, 1.00, 0.94),
         sun_t,
     );
-    let shadow_honest_pastel = true_albedo * light_env * bar_shift;
+    let shadow_honest_pastel = true_albedo * light_env * perp_wax_rib;
 
     if (is_double_pass) {
-        // Cool-tinted shadow-honest pastel echo so the primary silhouette pops cleanly in front
-        let base_echo = mix(stylized, shadow_honest_pastel * vec3<f32>(0.84, 0.88, 1.02), 0.72);
-        let wax_luma = dot(base_echo, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let vivid_wax = mix(vec3<f32>(wax_luma), base_echo, 1.20);
-
-        let tooth_press = paper_tooth * 0.64 + crayon_scratch * 0.36;
-        let crest_step = smoothstep(0.38, 0.52, tooth_press);
-        let bar_step = smoothstep(0.22, 0.48, wax_groove);
-
-        let pit_col = vivid_wax * vec3<f32>(0.42, 0.44, 0.58);
-        let crest_col = vivid_wax * vec3<f32>(1.26, 1.22, 1.16);
-        let pastel_col = mix(pit_col, crest_col, crest_step * (0.32 + 0.68 * bar_step));
-        stylized = mix(stylized, pastel_col, 0.88 * grain_guard);
-        stylized *= 1.0 - wax_edge_ridge * 0.32 * grain_guard;
+        // Harmonious cool-shifted rainbow pastel echo (identical bar_id alignment, zero muddy overlap!)
+        let clean_echo = shadow_honest_pastel * vec3<f32>(0.92, 0.94, 1.03);
+        stylized = mix(stylized, clean_echo, 0.96 * grain_guard);
     } else if (active_smear > 0.001) {
-        // Flatten cylindrical specular smoothly into shadow-honest smudged matte pastel
-        let stretch_flat = max(smoothstep(0.12, 0.40, trail_t), smoothstep(0.05, 0.16, pull_dist));
-        let base_pastel = mix(stylized, shadow_honest_pastel, stretch_flat * 0.82 * grain_guard);
-
-        let wax_luma = dot(base_pastel, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let vivid_pigment = mix(vec3<f32>(wax_luma), base_pastel, 1.26);
-
-        // Bold, ULTRA-COARSE 2-step oil-pastel pressure over ~14px rough cold-press paper tooth!
-        // Strictly proportional to `base_pastel` so shadows stay 100% calm and glitch-free.
-        let tooth_press = paper_tooth * 0.64 + crayon_scratch * 0.36;
-        let crest_step = smoothstep(0.38, 0.50, tooth_press);
-        let bar_step = smoothstep(0.22, 0.46, wax_groove);
-
-        let pit_chalk = mix(vec3<f32>(wax_luma * 0.38), vivid_pigment * vec3<f32>(0.38, 0.37, 0.48), 0.72);
-        let bar_mid   = vivid_pigment * vec3<f32>(0.98, 0.96, 0.92);
-        let crest_wax = vivid_pigment * vec3<f32>(1.28, 1.24, 1.14);
-
-        var crayon_col = mix(pit_chalk, bar_mid, bar_step * 0.66 + crest_step * 0.34);
-        crayon_col = mix(crayon_col, crest_wax, crest_step * bar_step * 0.84);
-
-        let crayon_blend = max(active_smear, stretch_flat * 0.88) * (0.86 + 0.14 * side_view) * grain_guard;
-        stylized = mix(base_pastel, crayon_col, crayon_blend);
-        // Heavy dark wax pileup right along crumbling paper-tooth edges
-        stylized = mix(stylized, pit_chalk * 0.80, wax_edge_ridge * 0.54 * grain_guard);
+        // Clean, direct transition from solid character -> 100% pure uniform-along-motion rainbow crayon streak!
+        stylized = mix(stylized, shadow_honest_pastel, active_smear * 0.98 * grain_guard);
     }
 
     stylized = compress_sunlight(stylized, 0.94);
