@@ -56,7 +56,53 @@ def probe_video(video_path: Path) -> tuple[int, int, float]:
     return w, h, dur
 
 
-def build_crop_filter(band: str, w: int, h: int, zoom: float) -> str:
+def detect_single_game_panel(video_path: Path, w: int, h: int) -> bool:
+    """Return True when motion-guard rendered a single centered 'Now, in the game' panel (x = w/4).
+
+    In examples/motion_guard/video.rs, single-film scenes (SAME/NEW) place the 640x360 game frame
+    at x = W/4 leaving the warm page background in the left margin (x = 16), whereas split scenes
+    (CHANGED/BROKEN) render 'Before' at x = 0 and 'Now' at x = W/2.
+    """
+    if h < MIN_FILMED_H - 4:
+        return False
+    probe_y = HEAD_H + STICKS_H + 20
+    # Sample two 1x1 RGB pixels from frame 0: header background (16, 16) vs game-band left margin (16, probe_y).
+    def sample_rgb(x: int, y: int) -> tuple[float, float, float]:
+        cmd = [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            str(video_path),
+            "-vf",
+            f"format=rgb24,crop=2:2:{x}:{y}",
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ]
+        raw = subprocess.check_output(cmd)
+        if len(raw) != 12:
+            raise ValueError(f"unexpected sample length {len(raw)}")
+        return (
+            sum(raw[0::3]) / 4.0,
+            sum(raw[1::3]) / 4.0,
+            sum(raw[2::3]) / 4.0,
+        )
+
+    try:
+        bg = sample_rgb(16, 16)
+        margin = sample_rgb(16, probe_y)
+        return max(abs(a - b) for a, b in zip(bg, margin)) < 12.0
+    except (subprocess.CalledProcessError, ValueError):
+        pass
+    return False
+
+
+def build_crop_filter(band: str, w: int, h: int, zoom: float, single_game_panel: bool = False) -> str:
     has_game = h >= MIN_FILMED_H - 4
     if band in ("game", "game-now") and not has_game:
         print(
@@ -71,9 +117,10 @@ def build_crop_filter(band: str, w: int, h: int, zoom: float) -> str:
     elif band == "game":
         cx, cy, cw, ch = 0, HEAD_H + STICKS_H, w, GAME_H
     elif band == "game-now":
-        # Right half holds "Now, in the game" when both approved & now exist;
-        # center-zoom focuses cleanly on the character.
-        cx, cy, cw, ch = w // 2, HEAD_H + STICKS_H, w // 2, GAME_H
+        # Centered (w//4) when motion-guard filmed only once (SAME/NEW);
+        # right half (w//2) when both approved & now panels exist (CHANGED/BROKEN).
+        cx = w // 4 if single_game_panel else w // 2
+        cy, cw, ch = HEAD_H + STICKS_H, w // 2, GAME_H
     elif band == "both":
         if has_game:
             cx, cy, cw, ch = 0, 55, w, (HEAD_H - 55) + STICKS_H + GAME_H
@@ -109,7 +156,8 @@ def cmd_motion_guard(args: argparse.Namespace) -> None:
     slow_start = args.slow_start if args.slow_start is not None else max(0.0, total_dur * 0.22)
     slow_dur = max(0.2, total_dur - slow_start)
 
-    crop = build_crop_filter(args.band, w, h, args.zoom)
+    single_game = detect_single_game_panel(video, w, h) if args.band == "game-now" else False
+    crop = build_crop_filter(args.band, w, h, args.zoom, single_game_panel=single_game)
     cols, rows = args.cols, args.rows
     tiles = cols * rows
     # In 4x slow-mo at 60 fps, every 8 video frames = 1/30 s of simulated time.

@@ -101,4 +101,4 @@ Open `/tmp/rig_demo/00_character_front.png`, `00b_character_closeup.png`, `02_ca
    cargo test --test falling_tests -- --nocapture
    WGPU_BACKEND=vulkan cargo motion-guard getup-back getup-front getup-side
    ```
-3. Visually inspect the 3D game panel (`sheets/<scene>.png` directly, or `extract_sheets.py --band game` / `--band full`—avoid `--band game-now` on `SAME` scenes, where the right half is blank) to ensure hands, knees, and feet rest on the floor without sinking or floating.
+3. Visually inspect the 3D game panel (`sheets/<scene>.png` or `extract_sheets.py --band game-now`) to ensure hands, knees, and feet rest on the floor without sinking or floating.

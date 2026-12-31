@@ -41,7 +41,7 @@ STRIDE renders on **Bevy 0.15** across both **native desktop (Vulkan/Metal/DX12)
    ```bash
    cargo test --release --test obstacle_tests --test camera_room_tests --test environment_budget_tests --test shader_contracts_tests
    ```
-7. **Baked glove palm albedo (for visual critics)**: ~31% of hand vertices in `assets/models/character_rigged.glb` have baked red-orange padded leather palms (`RGB(180, 70, 57)`). Mention this explicitly to any fresh-context visual critic so baked glove textures aren't misflagged as a shader bug.
+7. **Multi-mesh skinned character (`assets/models/character_rigged.glb`)**: The character comprises 3 skinned primitives under `ParkourArmature` (`ParkourBody`, `ParkourJacket`, `ParkourHead`) with clean charcoal fingerless gloves and warm skin hands (prior coral-red cargo-pants bleed on palms/forearms was fixed). Any red/orange tint appearing on hands or forearms now indicates a real shader or texture regression.
 
 ---
 
