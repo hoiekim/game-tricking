@@ -22,6 +22,8 @@ pub enum ConfigAction {
     ToggleTelemetry,
     CycleCameraPreset,
     ToggleHelp,
+    UiButtonsDown,
+    UiButtonsUp,
     DemoCorkscrew,
     DemoCartFull,
     ExpDown,
@@ -31,7 +33,7 @@ pub enum ConfigAction {
 }
 
 /// Toggleable UI state for the clean Pilot-Launch HUD.
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct HudState {
     /// Shows the graphic-novel Trickbook & Controls reference drawer (`[H]` or Config -> Trickbook).
     pub show_trickbook: bool,
@@ -47,6 +49,8 @@ pub struct HudState {
     pub camera_preset: usize,
     /// Active touch-pad visibility mirrored for display inside the Config modal.
     pub touch_pad_visible: bool,
+    /// Independent UI button size multiplier (`0.70..=1.50`, default `1.0`), decoupled from screen/HUD `UiScale`.
+    pub ui_button_scale: f32,
     /// Single-frame action queued by clicking a button inside the Config modal.
     pub pending_config_action: Option<ConfigAction>,
     /// True while the Config modal is open or the pointer hovers the cog button (blocks camera drag).
@@ -55,6 +59,25 @@ pub struct HudState {
     pub custom_trick_banner: Option<(String, f32)>,
     /// EMA-smoothed wall-clock frame time (ms) for F3 FPS telemetry readout.
     pub smoothed_frame_ms: f32,
+}
+
+impl Default for HudState {
+    fn default() -> Self {
+        Self {
+            show_trickbook: false,
+            show_debug_telemetry: false,
+            follow_inversion: false,
+            show_config_modal: false,
+            sfx_muted: false,
+            camera_preset: 0,
+            touch_pad_visible: false,
+            ui_button_scale: 1.0,
+            pending_config_action: None,
+            pointer_over_ui: false,
+            custom_trick_banner: None,
+            smoothed_frame_ms: 0.0,
+        }
+    }
 }
 
 #[derive(Component)]
@@ -653,7 +676,7 @@ pub fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                         TextColor(muted),
                     ));
 
-                    let settings_rows: [[(&str, ConfigAction, Color); 2]; 3] = [
+                    let settings_rows: [[(&str, ConfigAction, Color); 2]; 4] = [
                         [
                             ("SFX: ON [M]", ConfigAction::ToggleSfx, ochre),
                             ("INV CAM: OFF [V]", ConfigAction::ToggleInversionCam, cyan),
@@ -665,6 +688,10 @@ pub fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                         [
                             ("CAM: 1/3 [C]", ConfigAction::CycleCameraPreset, ochre),
                             ("TRICKBOOK [H]", ConfigAction::ToggleHelp, cyan),
+                        ],
+                        [
+                            ("BTN SIZE - (100%)", ConfigAction::UiButtonsDown, ochre),
+                            ("BTN SIZE +", ConfigAction::UiButtonsUp, ochre),
                         ],
                     ];
                     spawn_config_button_rows(card, &settings_rows, btn_idle_bg, cream);
@@ -1110,6 +1137,15 @@ pub fn update_hud(
                     **text = format!("CAM: {num}/3 [C]");
                     col.0 = cream;
                 }
+                ConfigAction::UiButtonsDown => {
+                    let pct = (hud_state.ui_button_scale * 100.0).round() as i32;
+                    **text = format!("BTN - ({pct}%)");
+                    col.0 = if hud_state.ui_button_scale <= 0.71 { dim } else { cream };
+                }
+                ConfigAction::UiButtonsUp => {
+                    **text = "BTN +".to_string();
+                    col.0 = if hud_state.ui_button_scale >= 1.49 { dim } else { cream };
+                }
                 _ => {}
             }
         }
@@ -1267,3 +1303,66 @@ pub fn update_hud(
         border.0 = Color::srgba(0.96, 0.76, 0.28, 0.0);
     }
 }
+
+/// Computes separate responsive scaling factors from the window's logical viewport size:
+/// - `hud_scale`: applied to Bevy's `UiScale` so top HUD pills, banners, and modals fit cleanly
+///   on narrow/short screens while staying `1.0` on standard desktop (`>= 960x540`).
+/// - `btn_node_mult`: applied to interactive UI buttons (touch limb pad, joystick, GET UP, cog)
+///   as `eff_btn_css / hud_scale`, decoupling button size from HUD/screen scaling while guaranteeing
+///   left thumbstick + right limb pad never collide on narrow phones.
+pub fn compute_responsive_ui_and_button_scales(
+    logical_w: f32,
+    logical_h: f32,
+    user_btn_scale: f32,
+) -> (f32, f32) {
+    let w = logical_w.max(240.0);
+    let h = logical_h.max(240.0);
+    let hud_scale = (w / 960.0).min(h / 540.0).clamp(0.55, 1.0);
+
+    // Total CSS footprint of bottom touch controls at 1.0x:
+    // left joystick (20 + 116) + safe center gap (20) + right 3x4 limb pad (16 + 4*60 + 3*5) = 427px
+    // right limb pad height (16 + 3*40 + 2*5 = 146px) capped to <= 52% of viewport height
+    let max_safe_btn_css = (w / 427.0).min((h * 0.52) / 146.0).clamp(0.55, 1.50);
+    let eff_btn_css = user_btn_scale.clamp(0.70, 1.50).min(max_safe_btn_css);
+    let btn_node_mult = eff_btn_css / hud_scale;
+    (hud_scale, btn_node_mult)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_responsive_ui_and_button_scales;
+
+    #[test]
+    fn desktop_keeps_hud_at_one_and_scales_buttons_independently() {
+        let (hud_1, btn_1) = compute_responsive_ui_and_button_scales(1280.0, 720.0, 1.0);
+        assert!((hud_1 - 1.0).abs() < 1e-4);
+        assert!((btn_1 - 1.0).abs() < 1e-4);
+
+        let (hud_big, btn_big) = compute_responsive_ui_and_button_scales(1280.0, 720.0, 1.35);
+        assert!((hud_big - 1.0).abs() < 1e-4);
+        assert!((btn_big - 1.35).abs() < 1e-4);
+    }
+
+    #[test]
+    fn mobile_landscape_scales_hud_down_without_shrinking_buttons() {
+        let (hud, btn_mult) = compute_responsive_ui_and_button_scales(844.0, 390.0, 1.0);
+        assert!(hud < 0.75, "HUD should shrink to fit 390px height, got {hud}");
+        let eff_btn_css = hud * btn_mult;
+        assert!(
+            (eff_btn_css - 1.0).abs() < 1e-3,
+            "Buttons should keep full 1.0x CSS touch size on mobile landscape, got {eff_btn_css}"
+        );
+    }
+
+    #[test]
+    fn mobile_portrait_prevents_hud_and_button_overlap() {
+        let (hud, btn_mult) = compute_responsive_ui_and_button_scales(390.0, 844.0, 1.0);
+        assert!(hud <= 0.56, "HUD should compact on 390px portrait width, got {hud}");
+        let eff_btn_css = hud * btn_mult;
+        assert!(
+            eff_btn_css >= 0.85 && eff_btn_css * 427.0 <= 390.5,
+            "Buttons should stay thumb-sized yet never overlap horizontally: eff_btn_css={eff_btn_css}"
+        );
+    }
+}
+

@@ -31,7 +31,8 @@ use game_tricking::{
     shaders::{CharacterSmearMaterial, PainterlyMaterial},
     touch_controls::{
         camera_relative_move_dir, merge_limb_inputs, spawn_touch_controls,
-        update_get_up_button_system, update_touch_controls_system, TouchControlState,
+        update_get_up_button_system, update_responsive_ui_scale_system,
+        update_touch_controls_system, TouchControlState,
     },
     tricks::TrickDetector,
 };
@@ -347,8 +348,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                #[cfg(target_arch = "wasm32")]
-                cap_wasm_scale_factor_system,
+                update_responsive_ui_scale_system,
                 setup_rigged_character_system,
                 animate_dust_motes_system,
                 update_config_modal_input_system,
@@ -362,21 +362,6 @@ fn main() {
                 .chain(),
         )
         .run();
-}
-
-/// Cap browser canvas DPR at 1.5x on WebGL2 so Retina/3x displays don't tank fillrate while 1x stays native.
-#[cfg(target_arch = "wasm32")]
-fn cap_wasm_scale_factor_system(
-    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
-) {
-    let Ok(mut window) = windows.get_single_mut() else {
-        return;
-    };
-    let base_scale = window.resolution.base_scale_factor();
-    let desired = if base_scale > 1.5 { Some(1.5) } else { None };
-    if window.resolution.scale_factor_override() != desired {
-        window.resolution.set_scale_factor_override(desired);
-    }
 }
 
 fn setup_camera(mut commands: Commands) {
@@ -492,6 +477,16 @@ fn simulation_and_input_system(
     }
     if config_action == Some(ConfigAction::ToggleTouchPad) {
         touch.visible = !touch.visible;
+    }
+    if config_action == Some(ConfigAction::UiButtonsDown) {
+        hud_state.ui_button_scale =
+            ((hud_state.ui_button_scale - 0.15) * 100.0).round() / 100.0;
+        hud_state.ui_button_scale = hud_state.ui_button_scale.clamp(0.70, 1.50);
+    }
+    if config_action == Some(ConfigAction::UiButtonsUp) {
+        hud_state.ui_button_scale =
+            ((hud_state.ui_button_scale + 0.15) * 100.0).round() / 100.0;
+        hud_state.ui_button_scale = hud_state.ui_button_scale.clamp(0.70, 1.50);
     }
     if keys.just_pressed(KeyCode::KeyM) || config_action == Some(ConfigAction::ToggleSfx) {
         hud_state.sfx_muted = !hud_state.sfx_muted;

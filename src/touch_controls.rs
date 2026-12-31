@@ -25,18 +25,33 @@ pub struct TouchControlsRoot;
 pub struct TouchPadContainer;
 
 #[derive(Component)]
+pub struct TouchLimbPadGrid;
+
+#[derive(Component)]
+pub struct TouchLimbRow;
+
+#[derive(Component)]
 pub struct TouchJoystickBase;
 
 #[derive(Component)]
 pub struct TouchJoystickKnob;
 
 #[derive(Component)]
+pub struct TouchJoystickLabel;
+
+#[derive(Component)]
 pub struct TouchLimbButton(pub LimbAction);
+
+#[derive(Component)]
+pub struct TouchLimbLabel;
 
 /// Big GET UP button. Shown only while the character is down and can get up, with or without the
 /// touch pad, so it doubles as the prompt for keyboard players.
 #[derive(Component)]
 pub struct GetUpButton;
+
+#[derive(Component)]
+pub struct GetUpButtonLabel;
 
 #[derive(Resource)]
 pub struct TouchControlState {
@@ -222,6 +237,7 @@ pub fn spawn_touch_controls(mut commands: Commands) {
                                 ..default()
                             },
                             TextColor(Color::srgb(0.08, 0.09, 0.11)),
+                            TouchJoystickLabel,
                         ));
                     });
             });
@@ -238,6 +254,7 @@ pub fn spawn_touch_controls(mut commands: Commands) {
                 },
                 pad_vis,
                 TouchPadContainer,
+                TouchLimbPadGrid,
             ))
             .with_children(|pad| {
                 let rows: [[(&str, LimbAction, Color); 4]; 3] = [
@@ -262,11 +279,14 @@ pub fn spawn_touch_controls(mut commands: Commands) {
                 ];
 
                 for row in rows {
-                    pad.spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(5.0),
-                        ..default()
-                    })
+                    pad.spawn((
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(5.0),
+                            ..default()
+                        },
+                        TouchLimbRow,
+                    ))
                     .with_children(|rnode| {
                         for (label, action, bcol) in row {
                             rnode
@@ -292,6 +312,7 @@ pub fn spawn_touch_controls(mut commands: Commands) {
                                             ..default()
                                         },
                                         TextColor(text_light),
+                                        TouchLimbLabel,
                                     ));
                                 });
                         }
@@ -330,12 +351,125 @@ fn spawn_get_up_button(root: &mut ChildBuilder) {
                 ..default()
             },
             TextColor(Color::srgb(0.08, 0.09, 0.11)),
+            GetUpButtonLabel,
         ));
     });
 }
 
 const GET_UP_IDLE: Color = Color::srgba(0.95, 0.68, 0.22, 0.94);
 const GET_UP_HELD: Color = Color::srgba(1.0, 0.86, 0.52, 1.0);
+
+/// Responsively scales HUD `UiScale` to fit the screen cleanly while scaling interactive UI
+/// buttons (touch limb pad, virtual joystick, GET UP button, Config cog) **separately** using
+/// `hud_state.ui_button_scale` so button sizes stay comfortable across every screen size & DPR.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn update_responsive_ui_scale_system(
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    hud_state: Res<crate::hud::HudState>,
+    mut ui_scale: ResMut<UiScale>,
+    mut last_applied: Local<(f32, f32)>,
+    mut layout_nodes: ParamSet<(
+        Query<(&mut Node, &mut BorderRadius), With<TouchJoystickBase>>,
+        Query<(&mut Node, &mut BorderRadius), With<TouchJoystickKnob>>,
+        Query<&mut Node, With<TouchLimbPadGrid>>,
+        Query<&mut Node, With<TouchLimbRow>>,
+        Query<(&mut Node, &mut BorderRadius), With<TouchLimbButton>>,
+        Query<(&mut Node, &mut BorderRadius), With<GetUpButton>>,
+        Query<(&mut Node, &mut BorderRadius), With<crate::hud::ConfigToggleBtn>>,
+        Query<&mut Node, With<crate::hud::ConfigToggleIcon>>,
+    )>,
+    mut label_fonts: ParamSet<(
+        Query<&mut TextFont, With<TouchJoystickLabel>>,
+        Query<&mut TextFont, With<TouchLimbLabel>>,
+        Query<&mut TextFont, With<GetUpButtonLabel>>,
+    )>,
+) {
+    let Ok(window) = windows.get_single() else {
+        return;
+    };
+    let (hud_s, btn_m) = crate::hud::compute_responsive_ui_and_button_scales(
+        window.width(),
+        window.height(),
+        hud_state.ui_button_scale,
+    );
+
+    if (hud_s - last_applied.0).abs() <= 0.003 && (btn_m - last_applied.1).abs() <= 0.003 {
+        return;
+    }
+    *last_applied = (hud_s, btn_m);
+
+    if (ui_scale.0 - hud_s).abs() > 0.003 {
+        ui_scale.0 = hud_s;
+    }
+
+    // 1. Virtual left thumbstick
+    for (mut node, mut rad) in &mut layout_nodes.p0() {
+        let sz = 116.0 * btn_m;
+        node.left = Val::Px(20.0 * btn_m);
+        node.bottom = Val::Px(20.0 * btn_m);
+        node.width = Val::Px(sz);
+        node.height = Val::Px(sz);
+        node.border = UiRect::all(Val::Px(2.0 * btn_m));
+        *rad = BorderRadius::all(Val::Px(sz * 0.5));
+    }
+    for (mut node, mut rad) in &mut layout_nodes.p1() {
+        let sz = 48.0 * btn_m;
+        node.width = Val::Px(sz);
+        node.height = Val::Px(sz);
+        node.border = UiRect::all(Val::Px(2.0 * btn_m));
+        *rad = BorderRadius::all(Val::Px(sz * 0.5));
+    }
+    for mut font in &mut label_fonts.p0() {
+        font.font_size = 10.0 * btn_m;
+    }
+
+    // 2. Right 3x4 touch limb pad
+    for mut node in &mut layout_nodes.p2() {
+        node.right = Val::Px(16.0 * btn_m);
+        node.bottom = Val::Px(16.0 * btn_m);
+        node.row_gap = Val::Px(5.0 * btn_m);
+    }
+    for mut node in &mut layout_nodes.p3() {
+        node.column_gap = Val::Px(5.0 * btn_m);
+    }
+    for (mut node, mut rad) in &mut layout_nodes.p4() {
+        node.width = Val::Px(60.0 * btn_m);
+        node.height = Val::Px(40.0 * btn_m);
+        node.border = UiRect::all(Val::Px(1.5 * btn_m));
+        *rad = BorderRadius::all(Val::Px(7.0 * btn_m));
+    }
+    for mut font in &mut label_fonts.p1() {
+        font.font_size = 11.5 * btn_m;
+    }
+
+    // 3. GET UP prompt button
+    for (mut node, mut rad) in &mut layout_nodes.p5() {
+        let w = 190.0 * btn_m;
+        let h = 58.0 * btn_m;
+        node.width = Val::Px(w);
+        node.height = Val::Px(h);
+        node.margin = UiRect::left(Val::Px(-w * 0.5));
+        node.border = UiRect::all(Val::Px(2.5 * btn_m));
+        *rad = BorderRadius::all(Val::Px(12.0 * btn_m));
+    }
+    for mut font in &mut label_fonts.p2() {
+        font.font_size = 21.0 * btn_m;
+    }
+
+    // 4. Top-left Config cog button
+    for (mut node, mut rad) in &mut layout_nodes.p6() {
+        let sz = 34.0 * btn_m;
+        node.width = Val::Px(sz);
+        node.height = Val::Px(sz);
+        node.border = UiRect::all(Val::Px(1.5 * btn_m));
+        *rad = BorderRadius::all(Val::Px(6.0 * btn_m));
+    }
+    for mut node in &mut layout_nodes.p7() {
+        let icon_sz = 20.0 * btn_m;
+        node.width = Val::Px(icon_sz);
+        node.height = Val::Px(icon_sz);
+    }
+}
 
 /// Shows the GET UP button while it works and reads touches and clicks on it.
 pub fn update_get_up_button_system(
@@ -378,11 +512,13 @@ fn point_in_node(pos: Vec2, gtf: &GlobalTransform, computed: &ComputedNode) -> b
 
 /// Multi-touch + mouse hit-testing system for the virtual movement joystick and limb control buttons.
 /// Supports holding multiple limb buttons + joystick simultaneously on mobile.
+#[allow(clippy::too_many_arguments)]
 pub fn update_touch_controls_system(
     keys: Res<ButtonInput<KeyCode>>,
     touches: Res<Touches>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window>,
+    ui_scale: Res<UiScale>,
     hud_state: Res<crate::hud::HudState>,
     mut state: ResMut<TouchControlState>,
     mut containers: Query<&mut Visibility, (With<TouchPadContainer>, Without<crate::hud::DesktopControlsLegend>)>,
@@ -501,8 +637,9 @@ pub fn update_touch_controls_system(
         state.limb_input.move_dir = move_dir;
 
         if let Ok(mut knob_node) = joystick_knob_q.get_single_mut() {
-            // Convert physical pixel offset back to logical CSS px for UI margin
-            let logical = knob_px / scale_factor.max(0.01);
+            // Convert physical pixel offset back to Bevy UI logical px (accounting for both DPR and UiScale)
+            let ui_px_scale = (scale_factor * ui_scale.0).max(0.01);
+            let logical = knob_px / ui_px_scale;
             knob_node.left = Val::Px(logical.x);
             knob_node.top = Val::Px(logical.y);
         }
