@@ -274,7 +274,7 @@ impl BonePose {
 
     /// Raises the chest over elbows and hands that prop it up and would be in the floor. (The visible back is
     /// rounder than the simulated one, and its shoulders lie lower.)
-    fn rest_on_the_arms(&mut self, floors: [f32; 2]) {
+    fn rest_on_the_arms(&mut self, floors: [f32; 2], share: f32) {
         let joints = self.joints();
         let mut deep = 0.0f32;
         for ((root, mid, end), floor) in LIMBS[..2].iter().copied().zip(floors) {
@@ -285,8 +285,8 @@ impl BonePose {
         }
         let mut lever = joints[LIMBS[0].0].lerp(joints[LIMBS[1].0], 0.5) - joints[0];
         lever.y = 0.0;
-        if deep > 0.0 && lever.length() > 0.12 {
-            let up = Quat::from_axis_angle(lever.normalize().cross(Vec3::Y), (deep / lever.length()).min(0.40));
+        if deep * share > 0.0 && lever.length() > 0.12 {
+            let up = Quat::from_axis_angle(lever.normalize().cross(Vec3::Y), (deep * share / lever.length()).min(0.40));
             for bone in &mut self.rot[1..=2] {
                 *bone = (up * *bone).normalize();
             }
@@ -1155,9 +1155,11 @@ impl ParkourWorld {
                 let p = joints[end];
                 floor.min(self.sample_surface_y(p.x, floor + 0.4, p.z, 6.0) - SKIN_GIVE)
             });
-            if self.fall.phase == FallPhase::Limp && !self.collisions.thrown && !self.fall.sits_down {
+            if self.fall.phase == FallPhase::Limp && !self.collisions.thrown {
+                // (On the back only until they come out from under it, so that it ends up flat.)
+                let props = 1.0 - self.lies_on_the_back() * smootherstep((self.fall.time - 0.3) / 0.6);
                 for _ in 0..2 {
-                    pose.rest_on_the_arms([limb_floors[0], limb_floors[1]]);
+                    pose.rest_on_the_arms([limb_floors[0], limb_floors[1]], props);
                 }
             }
             pose.keep_each_above(floor, limb_floors);

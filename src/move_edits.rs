@@ -1047,7 +1047,8 @@ mod tests {
         let (mut planted, mut moved) = (0, 0.0f32);
         for (a, b) in was.iter().zip(&now) {
             let (Some(a), Some(b)) = (a, b) else { continue };
-            assert!(b.lowest_skin() > -0.06, "{} m into the floor", b.lowest_skin());
+            // (The edit itself takes the hips 4 cm down, off a body that lies on the floor.)
+            assert!(b.lowest_skin() > -0.07, "{} m into the floor", b.lowest_skin());
             let (ja, jb) = (a.joints(), b.joints());
             // (Hands and ankles. The body as a whole may shift a little where the trunk meets the floor.)
             for end in [RigBone::LeftHand, RigBone::RightHand, RigBone::LeftFoot, RigBone::RightFoot].map(|b| b as usize) {

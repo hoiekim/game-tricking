@@ -60,12 +60,13 @@ fn whoever_is_down_lies_still_until_the_get_up() {
             lie(&mut w, 1.0);
             let t = w.step(DT, LimbInput::default());
             assert!(t.fall_phase == FallPhase::Limp, "{name} {i}: nothing but a get up ends a fall");
-            for (p, a) in BodyPart::ALL.into_iter().zip(before) {
+            let moved = BodyPart::ALL.into_iter().zip(before).map(|(p, a)| {
                 let b = w.part_pose(p).translation;
-                let moved = (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt();
-                if moved > 0.05 {
-                    restless.push(format!("{name} {i}: {p:?} by {moved:.2} m"));
-                }
+                (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt()
+            });
+            let most = moved.fold(0.0, f32::max);
+            if most > 0.05 {
+                restless.push(format!("{name} {i} by {most:.2} m"));
             }
         }
     }
@@ -171,41 +172,27 @@ fn a_body_that_comes_upright_over_its_feet_fights_on() {
     assert!(falls <= TRIES / 3, "it ends on the floor in {falls} of {TRIES}");
 }
 
-/// A back flip with the tuck held too long comes down seated. The hands go to the floor beside the body from there, and
-/// don't swing out overhead or behind it.
+/// The back used to end up arched over arms that stayed folded under the shoulders, or the arms lay overhead.
 #[test]
-fn whoever_sits_down_keeps_the_hands_beside_the_body() {
-    let (mut seated, mut up) = (0, 0);
-    for i in 0..TRIES {
-        let mut w = standing();
-        let (mut since, mut highest) = (0.0, f32::MIN);
-        let held = 1.25 + 0.6 * some(i, 0.618);
-        for f in 0..150 {
-            let t = f as f32 * DT;
-            let back = if t < held { -1.0 } else { 0.0 };
-            let push = t < 0.14;
-            let keys = LimbInput {
-                push_off: push,
-                torso_pitch: back,
-                arm_raise: if push { 1.0 } else { 0.0 },
-                arm_tuck: !push && t < held,
-                ..Default::default()
-            };
-            w.step(DT, keys);
-            if w.fall.sits_down && since < 0.3 {
-                seated += (since == 0.0) as usize;
-                since += DT;
-                let shoulders = w.part_pose(BodyPart::Torso).translation[1] + 0.2;
-                for arm in [BodyPart::LeftForearm, BodyPart::RightForearm] {
-                    let hand = w.distal_point(arm, vector![0.0, -0.17, 0.0]).y;
-                    highest = highest.max(hand - shoulders);
-                }
-            }
+fn on_the_back_the_arms_come_to_rest_beside_the_body() {
+    let (mut backs, mut beside, mut flat) = (0, 0, 0);
+    for i in 0..2 * TRIES {
+        let mut w = dropped(i, 1.3, 1.2, 0.0);
+        lie(&mut w, 2.5);
+        let trunk = w.rigid_body_set[w.part_handle(BodyPart::Torso)].position().rotation;
+        let (up, chest) = (trunk * Vector::y(), trunk * -Vector::z());
+        if chest.y < 0.8 {
+            continue;
         }
-        up += (highest > 0.10) as usize;
+        backs += 1;
+        flat += (up.y.abs() < 0.17 && w.measure_joint_angles().spine[0].abs() < 0.26) as usize;
+        let arms = [BodyPart::LeftUpperArm, BodyPart::RightUpperArm];
+        beside += arms.into_iter().all(|p| {
+            let arm = w.rigid_body_set[w.part_handle(p)].position().rotation * -Vector::y();
+            arm.dot(&-up) > 0.7
+        }) as usize;
     }
-    println!("[awake] {seated} of {TRIES} sit down, {up} of them with a hand over the shoulders");
-    // (Builds differ a little in how a single try comes down.)
-    assert!(up <= seated / 4, "{up} of {seated} have a hand over the shoulders");
-    assert!(seated >= TRIES / 3, "only {seated} of {TRIES} sit down");
+    println!("[awake] {backs} end on the back, {beside} with both arms beside the body, {flat} with a flat back");
+    assert!(backs >= TRIES, "only {backs} end on the back");
+    assert!(beside * 5 >= backs * 4 && flat * 5 >= backs * 4, "{beside} and {flat} of {backs}");
 }

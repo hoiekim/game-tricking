@@ -77,8 +77,6 @@ const TOPPLE_TIME: f32 = 1.1;
 const STILL_STANDS: f32 = 0.50;
 /// A body that leans less than this (rad) and leans no farther is worth fighting for.
 const SAVED_WITHIN: f32 = 0.75;
-/// Somebody who sits down has the hips no higher above the lower foot, and the feet at least this far ahead (m).
-const SEATED: [f32; 2] = [0.50, 0.25];
 /// How far ahead the hands reach after a trip: where the body gets in this time (s).
 const REACHES_AHEAD: f32 = 0.45;
 /// Muscles that carry the falling body's weight: how hard they pull toward the pose (N m/rad), how
@@ -106,6 +104,10 @@ const KNEES_HOLD: f32 = -0.3;
 /// shoulder and from the elbow (N m).
 const STANDS_UP: f32 = 0.25;
 const LAID_DOWN: [f32; 2] = [5.0, 1.2];
+/// On the back the arms come to rest this far from the side (rad), at no more than this speed (rad/s) and with this
+/// brake (N m s/rad) and strength (N m).
+const BESIDE: [f32; 4] = [0.35, 3.5, 12.0, 25.0];
+const SLIDES: f32 = 0.1;
 const ELBOWS_GIVE: f32 = 0.4;
 /// Below this height the neck keeps the head away from the floor (m).
 const HEAD_NEAR_FLOOR: f32 = 0.9;
@@ -241,8 +243,6 @@ pub struct FallState {
     pub(crate) just_saved: bool,
     /// The feet are down but don't hold the body, which is going over.
     pub toppling: bool,
-    /// It has sat down out of a landing, and tips back from there.
-    pub sits_down: bool,
     /// Height of the floor below the body.
     pub floor: f32,
     /// Joint pose when the current phase began.
@@ -736,7 +736,7 @@ impl ParkourWorld {
                     self.fall.landing_watch = LANDING_WATCH;
                     return input;
                 }
-                if !thrown && !down && !self.fall.sits_down && self.can_still_be_saved() && !self.collisions.tripped() {
+                if !thrown && !down && self.can_still_be_saved() && !self.collisions.tripped() {
                     self.leave_the_feet(Landing::Shaky);
                     self.recovery.second_chance = true;
                     return LimbInput::default();
@@ -1011,7 +1011,6 @@ impl ParkourWorld {
         self.fall.time = 0.0;
         self.fall.get_up_ready = false;
         self.fall.toppling = false;
-        self.fall.sits_down = false;
         self.fall.start_pose = self.current_joint_pose();
     }
 
@@ -1066,11 +1065,9 @@ impl ParkourWorld {
     pub(crate) fn leave_the_feet(&mut self, landing: Landing) {
         self.step_landed_speed = self.step_landed_speed.max(self.fall.impact_speed);
         if landing == Landing::Lost {
-            let sits_down = self.sits_down();
             self.begin_fall_phase(FallPhase::Bracing);
             self.fall.reaction = Reaction::Reach;
             self.fall.toppling = true;
-            self.fall.sits_down = sits_down;
         } else {
             self.begin_fall_phase(FallPhase::Recovering);
             self.begin_recovery();
@@ -1079,9 +1076,7 @@ impl ParkourWorld {
 
     fn hit_the_ground(&mut self) {
         self.step_landed_speed = self.step_landed_speed.max(self.fall.impact_speed);
-        let sits_down = self.fall.sits_down || self.fall.phase != FallPhase::Bracing && self.sits_down();
         self.begin_fall_phase(FallPhase::Limp);
-        self.fall.sits_down = sits_down;
         self.set_limp_contacts(true);
         // The floor has no bounce of its own, and contacts use the average of both.
         // Flesh gives back less of a hard hit, or the whole body jumps up like a ball.
@@ -1297,24 +1292,18 @@ impl ParkourWorld {
             },
         );
         let hands_down = self.hands_on_floor();
-        let sits_down = self.fall.sits_down;
-        // (Whoever sits down only puts the hands to the floor.)
-        if !sits_down {
-            self.throw_arms(&pose);
-        }
+        self.throw_arms(&pose);
         if self.fall.toppling || hands_down {
             // Going over the feet the legs buckle, so the body folds down instead of pivoting like
             // a plank. As long as it still comes upright they hold it.
             if self.fall.toppling {
-                pose.knee = [if self.comes_upright() && !sits_down { KNEES_HOLD } else { KNEES_BUCKLE }; 2];
+                pose.knee = [if self.comes_upright() { KNEES_HOLD } else { KNEES_BUCKLE }; 2];
             }
             // Head down the legs don't carry: they would leave the body standing on its head. The arms
             // always do, once the hands are down.
             let tires = if self.collisions.tripped() { smoothstep((t - HANGS_ON[0]) / 0.6) } else { 0.0 };
             let holds = 1.0 - self.upside_down();
-            let arms = 1.0 - 0.9 * tires;
-            let arms = if sits_down { Some(holds * arms) } else { hands_down.then_some(arms) };
-            self.muscles_carry(&pose, [arms, Some(holds)]);
+            self.muscles_carry(&pose, [hands_down.then_some(1.0 - 0.9 * tires), Some(holds)]);
         }
     }
 
@@ -1361,19 +1350,6 @@ impl ParkourWorld {
             && judge_landing(&t) != Landing::Lost
     }
 
-    /// The legs didn't hold the landing: the body sinks onto its seat behind the feet, with the trunk still up.
-    fn sits_down(&self) -> bool {
-        let hips = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
-        let trunk = self.rigid_body_set[self.part_handle(BodyPart::Torso)].position().rotation * Vector::y();
-        let [left, right] = [self.sole(0), self.sole(1)];
-        let ahead = (hips.rotation * -Vector::z()).xz().try_normalize(1e-3).unwrap_or_default();
-        !self.by_a_hit()
-            && !self.collisions.tripped()
-            && trunk.y > 0.5
-            && hips.translation.y - left.y.min(right.y) < SEATED[0]
-            && ((left + right) * 0.5 - hips.translation.vector).xz().dot(&ahead) > SEATED[1]
-    }
-
     /// The hips are as high above the lower foot as those of somebody who stands.
     fn stands_high(&self) -> bool {
         let hips = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].translation().y;
@@ -1388,9 +1364,9 @@ impl ParkourWorld {
         let down = (vector![v.x * 0.10, -1.0, v.z * 0.10]).normalize();
         // After a trip the hands go farther ahead, where the chest is going to land.
         // So do those of a body that goes over its feet, and they come out to the sides.
-        let topples = self.fall.toppling && !self.collisions.thrown && !self.fall.sits_down;
+        let topples = self.fall.toppling && !self.collisions.thrown;
         let ahead = if self.collisions.tripped() || topples { REACHES_AHEAD } else { 0.10 };
-        let wide = if topples { 0.30 + 0.45 * (rot * Vector::y()).y.max(0.0) } else { 0.30 };
+        let wide = if topples { 0.30 + 0.45 * (rot * Vector::y()).y.max(0.0) + 0.5 * smoothstep((rot * Vector::z()).dot(&v) / 1.5) } else { 0.30 };
         let hands = rot.inverse() * vector![v.x * ahead, -1.0, v.z * ahead].normalize();
         let local_down = rot.inverse() * down;
         let up = local_down.y; // > 0 when the head points down
@@ -1411,9 +1387,7 @@ impl ParkourWorld {
             a[0] = a[0].clamp(lx[0], lx[1]);
             a[2] = a[2].clamp(lz[0], lz[1]);
             let x = if side < 0.0 { now.l_shoulder[0] } else { now.r_shoulder[0] };
-            if !self.fall.sits_down {
-                a[0] = a[0].min((x + BY_THE_FRONT).max(0.0));
-            }
+            a[0] = a[0].min((x + BY_THE_FRONT).max(0.0));
             a
         };
         // The feet reach for the ground too, as far as the hips go: straight down when it comes
@@ -1515,8 +1489,7 @@ impl ParkourWorld {
             // (One that hangs head down is let go: legs and back that hold on would leave it standing
             // on its head instead of falling over.)
             let holds = 1.0 - self.upside_down();
-            let arms = fade(ARMS_LET_GO) * if self.fall.sits_down { holds } else { 1.0 };
-            self.muscles_carry(&pose, [Some(arms), Some(fade(LEGS_LET_GO) * holds)]);
+            self.muscles_carry(&pose, [Some(fade(ARMS_LET_GO)), Some(fade(LEGS_LET_GO) * holds)]);
             self.back_carries(fade(BACK_LETS_GO) * holds);
         }
         self.push_off_joint_stops();
@@ -1529,8 +1502,13 @@ impl ParkourWorld {
         let settle = smoothstep((t - 0.50) / 0.6) * (1.0 - topples);
         // Later the limbs come to a full stop instead of trembling on the floor.
         let still = smoothstep((t - 1.1) / 0.9) * (1.0 - topples);
+        if settle > 0.5 {
+            self.set_body_surface(0.0, 0.9);
+        }
         // (An arm left standing in the air is laid down at once. It must not sink in slow motion later.)
-        let raised = if thrown || self.fall.sits_down { [false; 2] } else { self.lay_arms_down(smoothstep((t - 0.3) / 0.4)) };
+        let raised = if thrown { [false; 2] } else { self.lay_arms_down(smoothstep((t - 0.3) / 0.4)) };
+        let moved = if thrown { [false; 2] } else { self.lay_arms_beside(smoothstep((t - 0.15) / 0.35) * (1.0 - smoothstep((t - 1.6) / 0.4))) };
+        let raised = [0, 1].map(|i| raised[i] || moved[i]);
         let arms_of = [[BodyPart::LeftUpperArm, BodyPart::LeftForearm], [BodyPart::RightUpperArm, BodyPart::RightForearm]].map(|arm| arm.map(|p| self.part_handle(p)));
         for &h in &self.rig.bodies {
             let rb = &mut self.rigid_body_set[h];
@@ -1540,9 +1518,6 @@ impl ParkourWorld {
             let (settle, still) = if falls { (0.0, 0.0) } else { (settle, still) };
             rb.add_force(-v * (m * (3.0 * settle + 12.0 * still)), true);
             rb.set_angvel(w * (1.0 - 0.035 * settle - 0.12 * still), true);
-        }
-        if settle > 0.5 {
-            self.set_body_surface(0.0, 0.9);
         }
     }
 
@@ -1571,6 +1546,54 @@ impl ParkourWorld {
                 }
             }
             raised
+        })
+    }
+
+    /// How much the trunk lies on its back (0 to 1).
+    pub(crate) fn lies_on_the_back(&self) -> f32 {
+        let turned = self.rigid_body_set[self.part_handle(BodyPart::Torso)].position().rotation;
+        let (chest, up) = ((turned * -Vector::z()).y, (turned * Vector::y()).y);
+        smoothstep((chest - 0.65) / 0.2) * (1.0 - smoothstep((up.abs() - 0.6) / 0.2))
+    }
+
+    /// On the back the arms come down to the sides of the body, out from under it or from overhead, along the floor.
+    /// Tells which arms are still on their way.
+    fn lay_arms_beside(&mut self, strength: f32) -> [bool; 2] {
+        let torso = self.part_handle(BodyPart::Torso);
+        let turned = self.rigid_body_set[torso].position().rotation;
+        let (out, up) = (turned * Vector::x(), turned * Vector::y());
+        let lies = strength * self.lies_on_the_back();
+        if lies <= 0.0 {
+            return [false; 2];
+        }
+        let [beside, fastest, brake, most] = BESIDE;
+        let arms = [(BodyPart::LeftUpperArm, BodyPart::LeftForearm, -1.0), (BodyPart::RightUpperArm, BodyPart::RightForearm, 1.0)];
+        arms.map(|(upper, fore, side)| {
+            let (upper, fore) = (self.part_handle(upper), self.part_handle(fore));
+            // Where the arm points along the floor, from the feet (0) out to the side.
+            let points = self.rigid_body_set[upper].position().rotation * -Vector::y();
+            let mut at = (points.dot(&out) * side).atan2(-points.dot(&up));
+            if at < -2.4 {
+                at += 2.0 * std::f32::consts::PI;
+            }
+            let left = beside - at;
+            let axis = out.cross(&up) * side;
+            let w = (left * 6.0).clamp(-fastest, fastest);
+            let turns = (self.rigid_body_set[upper].angvel() - self.rigid_body_set[torso].angvel()).dot(&axis);
+            let push = ((w - turns) * brake).clamp(-most, most) * lies;
+            self.rigid_body_set[upper].add_torque(axis * push, true);
+            self.rigid_body_set[torso].add_torque(-axis * push, true);
+            // (It slides out from under the body.)
+            let moves = left.abs() > 0.12 && lies > 0.1;
+            for part in [upper, fore] {
+                for &c in self.rigid_body_set[part].colliders() {
+                    if let Some(c) = self.collider_set.get_mut(c).filter(|_| moves) {
+                        c.set_friction(SLIDES);
+                        c.set_friction_combine_rule(CoefficientCombineRule::Min);
+                    }
+                }
+            }
+            moves
         })
     }
 
