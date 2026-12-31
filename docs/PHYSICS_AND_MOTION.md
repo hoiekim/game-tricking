@@ -145,7 +145,7 @@ Once feet and hands leave support:
 - **Strict Conservation of Angular Momentum (`dL/dt = 0`)**: External vestibular head-righting and upright stabilization torques turn off (`0.0`). Turning the head (`Q/E`) in mid-air from a plain jump produces internal neck/hip counter-rotation only—never phantom helicopter spin.
 - **Orthogonal Grounded & Mid-Air Tuck (`Shift`)**:
   - On the ground, holding `Shift` bends both knees (~90°) and hips into a rock-steady athletic crouch (`~0.66 m`) without bouncing.
-  - In mid-air, holding `Shift + Q/E` keeps both arms wrapped and knees tucked while turning the head cleanly (head turn never untucks the body).
+  - In mid-air, holding `Shift + Q/E` takes both arms to the side the head turns to (that elbow back along the trunk, the other arm across the belly), knees tucked, while turning the head cleanly (head turn never untucks the body).
 - **Inertia-Change Spin Acceleration (`L = I * omega`)**: Whole-body angular momentum is measured at toe-off and held after every step (`hold_flight_momentum`), so tucking speeds up the spin only because the limbs really come closer to the axis.
 - **Fröhlich Tilt-Twist Coupling**: When the takeoff gave real angular momentum, turning the head + wrapping tilts the body's long axis away from `L` at a limited rate, which turns part of the flip into twist. The total stays the same.
 - **Opening for the Landing**: The subconscious opens a tuck in time to come down feet first, by posture alone. Letting go of a tuck too early, instinct keeps it a moment longer when the rotation would otherwise stop short (`finish_rotation`). The momentum stays the same; only the shape changes.

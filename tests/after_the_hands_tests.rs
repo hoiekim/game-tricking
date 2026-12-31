@@ -608,3 +608,35 @@ fn head_and_tuck_take_both_hands_to_that_side_of_the_trunk() {
         }
     }
 }
+
+/// The keys of a recorded full twist from standing: the tuck may come up to a fifth of a second after the push.
+#[test]
+fn a_full_twist_from_standing_lands_also_when_the_tuck_comes_late() {
+    let (mut fell, mut tries) = (Vec::new(), 0);
+    for (side, rate) in [(-1.0f32, 30.0f32), (1.0, 30.0), (-1.0, 60.0), (1.0, 60.0)] {
+        for push in [0.80f32, 0.85, 0.90, 0.95] {
+            for later in [0.0f32, 0.1, 0.2] {
+                let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+                let mut falls = false;
+                for f in 0..(4.0 * rate) as usize {
+                    let t = f as f32 / rate - 0.5;
+                    let on = |from: f32, to: f32| (from..to).contains(&t);
+                    let input = LimbInput {
+                        torso_pitch: if on(0.0, 0.615) { 1.0 } else { 0.0 },
+                        arm_raise: if on(0.033, 0.865) { -1.0 } else { 0.0 },
+                        head_turn: if on(push - 0.16, push + 0.74) { side } else { 0.0 },
+                        push_off: on(push, push + 0.05),
+                        arm_tuck: on(push + later, push + 0.74),
+                        ..Default::default()
+                    };
+                    falls |= w.step(1.0 / rate, input).fall_phase.is_down() && t > 0.5;
+                }
+                tries += 1;
+                if falls {
+                    fell.push((side, rate, push, later));
+                }
+            }
+        }
+    }
+    assert!(fell.len() * 20 <= tries, "{} of {tries} fall: {fell:?}", fell.len());
+}

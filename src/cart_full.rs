@@ -53,9 +53,10 @@ const TOES_REACH: f32 = 0.09;
 /// How much of a turn over and of a twist the feet get out of the floor.
 const TURN_OVER: f32 = 0.143;
 /// The same out of a cartwheel with the back bent, which leaves the floor leaning further, and folds sooner.
-const TURN_OVER_BENT: f32 = 0.15;
+const TURN_OVER_BENT: f32 = 0.151;
 const TURNS_LESS: f32 = 8.0;
 const TURN_ROUND: f32 = 19.5;
+const TURN_ROUND_BENT: f32 = 20.0;
 /// The same with the arms out and no flip.
 const TURN_ALONE: f32 = 24.0;
 /// How far the arms and head steer the twist on in the air: 1 is a head turned all the way, and with the arms in at the
@@ -64,6 +65,7 @@ const STEER: f32 = 1.13;
 /// How far the hips twist before the floor comes (deg), and how long before that they should be round (s): then the
 /// arms bring the body back in line, and it comes down square to the way it goes.
 const TWISTS: f32 = 372.0;
+const TWISTS_BENT: f32 = 387.0;
 /// After a tap of the head: the arms end the turn once the body faces the way it runs, half way round (deg, and as a
 /// share of the flight).
 const HALF: f32 = 180.0;
@@ -136,6 +138,7 @@ const OPENS_BEFORE: f32 = 0.091;
 const LANDS_AT: f32 = 0.85;
 const OPEN_INERTIA: f32 = 7.46;
 const OPENING_TIME: f32 = 0.19;
+const OPENING_BENT: f32 = 0.124;
 /// Down from a jump without a flip it gets ready this long before (s).
 const READY_BEFORE: f32 = 0.09;
 /// A cart-front, which sees the floor coming, opens faster.
@@ -881,8 +884,11 @@ impl ParkourWorld {
                 }
                 self.cartwheel.queued_twist = input.head_turn;
                 let by = self.time_to_the_feet() - TWISTED_BY;
-                let most = if input.arm_tuck && !self.cartwheel.any_roll { STEER } else { 1.0 };
-                input.head_turn = input.head_turn.signum() * self.steers_the_twist(TWISTS, by).0.min(most);
+                let (twists, most) = match self.cartwheel.any_roll {
+                    true => (TWISTS_BENT, 1.0),
+                    false => (TWISTS, if input.arm_tuck { STEER } else { 1.0 }),
+                };
+                input.head_turn = input.head_turn.signum() * self.steers_the_twist(twists, by).0.min(most);
             } else if self.cartwheel.thrown > 0.5
                 && self.cartwheel.tap != 0.0
                 && self.cartwheel.twist[1] < FOLDS_FROM.to_radians()
@@ -1261,7 +1267,11 @@ impl ParkourWorld {
                     CartFullStage::None
                 };
                 if self.push.opening {
-                    let step = dt / if self.cartwheel.front { OPENING_FRONT } else { OPENING_TIME };
+                    let step = dt / match (self.cartwheel.front, self.cartwheel.any_roll) {
+                        (true, _) => OPENING_FRONT,
+                        (_, true) => OPENING_BENT,
+                        _ => OPENING_TIME,
+                    };
                     let by = self.opens_by();
                     let c = &mut self.cartwheel;
                     if by < 0.0 && c.kicked > 0.0 {
@@ -1355,7 +1365,7 @@ impl ParkourWorld {
             // As hard as it takes: a body that the cartwheel left further round has less to go.
             -half.signum() * TURN_HALF * (std::f32::consts::PI - self.turned_from_back(half))
         } else if self.cartwheel.keys.0 != 0.0 {
-            -self.cartwheel.keys.0 * (TURN_ALONE + (TURN_ROUND - TURN_ALONE) * thrown)
+            -self.cartwheel.keys.0 * (TURN_ALONE + (if self.cartwheel.any_roll { TURN_ROUND_BENT } else { TURN_ROUND } - TURN_ALONE) * thrown)
         } else {
             0.0
         };
