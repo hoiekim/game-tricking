@@ -177,6 +177,16 @@ impl PushOff {
         self.launched && self.sets_a_flip().is_some()
     }
 
+    /// In the air in a corkscrew. And for that.
+    pub(crate) fn corkscrew_by_keys(&self) -> bool {
+        self.launched && self.is_corkscrew()
+    }
+
+    /// Which way the head was thrown round with the push: -1 left, 1 right, 0 straight ahead.
+    pub(crate) fn throws_the_head(&self) -> f32 {
+        self.throw.turn
+    }
+
     /// In the air in a side flip that another move has thrown, over the right shoulder (+1) or the left (-1).
     pub(crate) fn launch_side_flip(&mut self, dir: f32) {
         let throw = Throw { roll: dir, ..Default::default() };
@@ -399,7 +409,7 @@ impl PushOff {
                 input.kick_right |= t.kick_right;
                 input.arm_raise = input.arm_raise.max(t.arms);
                 // Off the floor, a plain flip folds at once. Other tricks finish their throw first.
-                input.arm_tuck &= self.phase != PushPhase::Extend && (self.flip_by_keys() || self.side_flip_by_keys());
+                input.arm_tuck &= self.phase != PushPhase::Extend && (self.flip_by_keys() || self.side_flip_by_keys() || self.corkscrew_by_keys());
             }
             _ => {}
         }
@@ -690,9 +700,13 @@ impl ParkourWorld {
         self.push.extend_time = (2.0 * stroke * FULL_STROKE / speed.max(1.0)).clamp(0.07, 0.16);
         if kicked {
             // The leg that stands is nearly straight, so its push ends when it has no length left.
-            let room = (corkscrew::LEG_STRAIGHT - telem.height_above_ground).max(0.05);
+            // A foot that stands off to a side of the hip takes some of that length.
+            let foot = usize::from(self.push.turns_right());
+            let aside = (self.sole(foot) - self.hip(foot) - com_vel * corkscrew::HALF_A_PUSH).xz().norm();
+            let reaches = (corkscrew::LEG_STRAIGHT.powi(2) - aside.powi(2)).max(0.0).sqrt();
+            let room = (reaches - telem.height_above_ground).max(0.035);
             let (from, to) = (com_vel.y.max(0.0), self.push.target_vel[1]);
-            self.push.extend_time = (2.0 * room / (from + to).max(1.0)).clamp(0.05, 0.16);
+            self.push.extend_time = (2.0 * room / (from + to).max(1.0)).clamp(0.035, 0.16);
             // The step takes the run's speed. The leg pushes on in the same direction, or it would jump on the spot.
             let short = corkscrew::TRAVELS * self.push.running - com_vel.dot(&fwd);
             if short > 0.0 {
@@ -956,7 +970,7 @@ impl ParkourWorld {
             let short = s.lands_short + s.brakes * vel.xz().norm();
             return reach || left - short.to_radians() <= size / s.reach_inertia * time;
         }
-        let (inertia, lean) = self.corkscrew_lands().or_else(|| self.butterfly_lands()).unwrap_or((OPEN_INERTIA, 0.0));
+        let (inertia, lean) = self.butterfly_lands().unwrap_or((OPEN_INERTIA, 0.0));
         reach || left - lean <= size / inertia * time
     }
 

@@ -539,7 +539,7 @@ pub fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             p.spawn((
                 Text::new(
                     "TRICK RECIPES (Combine timing & momentum):\n\
-                     - CORKSCREW:     Run [W] -> Kick [2] + Arch [K]/[U] + [Space] -> [Shift + Q]\n\
+                     - CORKSCREW:     Run [W] -> Kick [2] + [Space] -> Hold [Shift + Q], let go to land\n\
                      - CART-FULL:     Run [W] -> Plant [O + J/L] -> Push [Space] -> [Shift + Q/E]\n\
                      - CART-FRONT:    The same, but tap [Q/E], let go, then [Shift] (+ [I]: faster)\n\
                      - BACKFLIP:      [K] + [Space] together -> Hold Tuck [Shift], let go to land\n\

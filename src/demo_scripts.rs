@@ -53,8 +53,8 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 3 (0.60..1.40s): Toe-off at about 0.80 s, then airborne slow-mo! Turn head left + tight pencil wrap (arms across chest, legs pinched)
-                else if t < 1.40 {
+                // Phase 3 (0.60..1.18s): Toe-off at about 0.80 s, then airborne slow-mo! Turn head left + tight pencil wrap (arms across chest, legs pinched)
+                else if t < 1.177 {
                     LimbInput {
                         head_turn: -1.0,
                         arm_tuck: true,
@@ -63,7 +63,7 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 4 (1.40..2.10s): Open arms, spot floor, absorb impact in cushioned landing
+                // Phase 4 (1.18..2.10s): Let go of the tuck and the head just before the floor: open arms, spot floor, absorb impact in cushioned landing
                 else {
                     LimbInput {
                         move_dir: [0.0, 0.15],

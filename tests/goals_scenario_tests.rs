@@ -816,7 +816,7 @@ fn test_goal2_and_3_mobile_single_thumb_cork_and_container_drop_trick() {
             keys_to_input(&["A", "2", "U"])
         } else if t < 0.593 {
             keys_to_input(&["Space"])
-        } else if t < 1.163 {
+        } else if t < 1.433 {
             keys_to_input(&["Q", "Shift"])
         } else {
             LimbInput::default()
@@ -870,7 +870,7 @@ fn test_container_drop_corkscrew_survives_start_perturbations() {
                 keys_to_input(&["A", "2", "U"])
             } else if t < 0.593 {
                 keys_to_input(&["Space"])
-            } else if t < 1.163 {
+            } else if t < 1.433 {
                 keys_to_input(&["Q", "Shift"])
             } else {
                 LimbInput::default()

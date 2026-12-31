@@ -2037,7 +2037,7 @@ impl ParkourWorld {
             &pose_ctx,
         );
         self.shape_vault(&mut raw_pose);
-        self.shape_corkscrew(&mut raw_pose, &input, heading_fwd);
+        self.shape_corkscrew(&mut raw_pose, heading_fwd);
         self.shape_butterfly(&mut raw_pose);
         self.shape_flip(&mut raw_pose, &input, telem);
         self.shape_side_flip(&mut raw_pose, telem.feet_grounded);
@@ -2588,7 +2588,8 @@ impl ParkourWorld {
             && (input.wants_hand_plant()
                 || (telem.hands_grounded && telem.torso_up_dot < 0.45 && !input.arm_tuck));
 
-        let wrapped = self.corkscrew_stays_wrapped() || self.butterfly_stays_wrapped();
+        let cork = self.corkscrew_back();
+        let wrapped = cork.is_some() || self.butterfly_stays_wrapped();
         let tight_ball_tuck = input.arm_tuck
             && !telem.feet_grounded
             && !telem.hands_grounded
@@ -2629,7 +2630,9 @@ impl ParkourWorld {
             } else {
                 78.0 * g.sqrt()
             };
-            let (sp_stiff, sp_damp) = if wrapped {
+            let (sp_stiff, sp_damp) = if let Some([k, d]) = cork {
+                (k, d)
+            } else if wrapped {
                 (2534.0, 100.0)
             } else if self.vault.is_airborne() {
                 (

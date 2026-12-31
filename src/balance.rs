@@ -603,7 +603,7 @@ impl ParkourWorld {
         let striding = ((run - 2.0) / 1.5).clamp(0.0, 1.0);
         Touchdown {
             lean: self.leans_from_its_landing(turned),
-            reach: (offset * (1.0 - 0.7 * striding) + excess * (h / -self.gravity.y).sqrt()).norm(),
+            reach: (offset * (1.0 - 0.7 * striding) + excess * (h / -self.gravity.y).sqrt()).norm() + self.corkscrew_misses_the_floor(),
             speed: (-m.vel.y).max(0.0),
             run,
             experience: self.experience,
@@ -651,7 +651,10 @@ impl ParkourWorld {
 
     /// In the air in a flip that nothing folds, opens or finishes but the player's keys.
     pub(crate) fn flip_is_the_players(&self) -> bool {
-        self.push.flip_by_keys() || self.push.side_flip_by_keys() || self.wall_kick.flips_by_keys()
+        self.push.flip_by_keys()
+            || self.push.side_flip_by_keys()
+            || self.push.corkscrew_by_keys()
+            || self.wall_kick.flips_by_keys()
     }
 
     /// Seconds until the lower foot touches the floor, falling as now.

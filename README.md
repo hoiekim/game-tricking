@@ -102,7 +102,10 @@ trunk build --release
 
 A flip starts from a body part that is still moving when the feet push: press the bend, arch, roll, turn or kick **together with** `[Space]` (up to about 0.15 s before it), then tuck. If the bend is already finished and only held, the push gives a small hop with no rotation. Two feet, a run-up and an upright body jump highest; one foot or a folded body jump low, and a lean sends the jump that way.
 
-- **Corkscrew**: Run `[W]` -> Swing Kick `[2]` + Arch `[K]` / Arms Up `[U]` + `[Space]` -> Wrap `[Shift + Q]` -> release `[Shift]` to land.
+- **Corkscrew**: Run `[W]` -> Swing Kick `[2]` + `[Space]` -> hold Wrap `[Shift + Q]` -> let go of both to land. With the left leg `[1]` it is `[Shift + E]`.
+  - The kick takes the body over backward and nothing more. The head brings the twist: it has to turn before the foot leaves the floor, up to about half a second after `[Space]` in the game's time. Without it the jump is a back flip off one leg.
+  - **Timing**: Hold `[Shift]` until just before the floor and let go about 0.94 s after `[Space]` in the game's time (0.90 to 0.98 s), from standing or out of any run. Too early and it stops short, too late and the legs are still folded when the floor comes. Both end in a fall.
+  - Arch `[K]` and Arms Up `[U]` change nothing: the arms and the back swing with the kick.
 - **Out of a Cartwheel**: Run `[W]` -> Plant `[O + J/L]` (triggers Hand-Plant Slow-Mo) -> Push `[Space]`, and then hold the keys for what you want until just before the landing:
   - **Cart-Full**: Head `[Q/E]` + Tuck `[Shift]` held together, a back flip with a full twist.
   - **Cart-Front**: Tap the head `[Q/E]` (up to about a quarter of a second) and let go, then Tuck `[Shift]`. It turns half way round to that side to look ahead, and only then folds into a front flip.
