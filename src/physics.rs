@@ -2718,7 +2718,13 @@ impl ParkourWorld {
             (sh_stiff * g, sh_damp * g.sqrt(), el_stiff * g, el_damp * g.sqrt())
         };
         let torso_rot_inv = self.rigid_body_set[torso_h].rotation().inverse();
-        let cart_full = self.cart_full_arms().or_else(|| self.corkscrew_arms()).or_else(|| self.butterfly_arms());
+        // An arm across the belly is turned too far for motors that hold each axis by itself: it would circle around.
+        let to_the_side = input.arm_tuck && input.head_turn.abs() > 0.1 && !self.push.is_side_flip() && !self.push.side_flip_by_keys();
+        let firm_arms = self
+            .cart_full_arms()
+            .or_else(|| self.corkscrew_arms())
+            .or_else(|| self.butterfly_arms())
+            .or_else(|| to_the_side.then_some(ARMS_TO_THE_SIDE));
         let apply_shoulder = |joint_h: ImpulseJointHandle,
                               uarm_h: RigidBodyHandle,
                               euler: [f32; 3],
@@ -2730,7 +2736,7 @@ impl ParkourWorld {
                 && !self.safety_roll.is_active()
                 && !parkour_roll_prep
                 && input.arm_raise <= 0.1;
-            let overhead_vel_motor = cart_full.is_some() || euler[0] > 1.65
+            let overhead_vel_motor = firm_arms.is_some() || euler[0] > 1.65
                 && !plain_air_attempt
                 && (!input.arm_tuck || self.safety_roll.is_active() || parkour_roll_prep);
             if overhead_vel_motor {
@@ -2738,7 +2744,7 @@ impl ParkourWorld {
                 let q_des_rel = Rotation::from_euler_angles(euler[0], euler[1], euler[2]);
                 let q_err_local = q_des_rel * q_cur_rel.inverse();
                 let err_axis = q_err_local.scaled_axis();
-                let (sh_kp, sh_max_w, sh_factor) = if let Some(m) = cart_full {
+                let (sh_kp, sh_max_w, sh_factor) = if let Some(m) = firm_arms {
                     m
                 } else if in_cartwheel_motor
                     || self.cartwheel.punch_timer > 0.0
@@ -4222,6 +4228,8 @@ const SOLES_HELD: [Move; 6] =
     [Move::CartFull, Move::FrontFlip, Move::BackFlip, Move::SideFlip, Move::ButterflyTwist, Move::WallKick];
 const SOLE_HOLD_TIME: f32 = 1.2;
 
+/// How the shoulders take both arms to one side: gain, fastest turn (rad/s) and strength.
+const ARMS_TO_THE_SIDE: (f32, f32, f32) = (42.0, 20.0, 2500.0);
 /// Most a shoulder's forward/back target may lead the arm's actual angle (rad).
 pub const SHOULDER_LEAD: f32 = 1.4;
 
