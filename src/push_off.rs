@@ -17,7 +17,7 @@
 use rapier3d::prelude::*;
 
 use crate::butterfly_form as butterfly;
-use crate::flip_form::Flip;
+use crate::flip_form::{Flip, SECOND_FOOT};
 use crate::move_edits::Move;
 use crate::physics::{BodyPart, LimbInput, ParkourWorld, PhysicsTelemetry};
 use crate::corkscrew_form as corkscrew;
@@ -170,6 +170,11 @@ impl PushOff {
     /// In the air in a side flip off a run. What happens there is up to the keys and to the turn it left the floor with.
     pub(crate) fn side_flip_by_keys(&self) -> bool {
         self.launched && self.side_flip_dir != 0.0 && !self.folded
+    }
+
+    /// In the air in a plain front or back flip. The same goes for that.
+    pub(crate) fn flip_by_keys(&self) -> bool {
+        self.launched && self.sets_a_flip().is_some()
     }
 
     /// In the air in a side flip that another move has thrown, over the right shoulder (+1) or the left (-1).
@@ -394,7 +399,7 @@ impl PushOff {
                 input.kick_right |= t.kick_right;
                 input.arm_raise = input.arm_raise.max(t.arms);
                 // Off the floor, a plain flip folds at once. Other tricks finish their throw first.
-                input.arm_tuck &= self.phase != PushPhase::Extend && (self.sets_a_flip().is_some() || self.side_flip_by_keys());
+                input.arm_tuck &= self.phase != PushPhase::Extend && (self.flip_by_keys() || self.side_flip_by_keys());
             }
             _ => {}
         }
@@ -574,6 +579,7 @@ impl ParkourWorld {
                     && (!self.push.is_corkscrew() || support.touching[usize::from(self.push.turns_right())])
                     && (!self.push.is_butterfly() || support.touching[usize::from(self.push.butterfly_turns_right())])
                     && telem.pelvis_vel[1] > -0.6
+                    && (self.push.sets_a_flip().is_none() || support.count() == 2 || self.push.time > gather_time + SECOND_FOOT)
                     && (!self.push.vaulting || self.last_foot_stands(&support) || self.push.time > gather_time + 0.12)
                 {
                     self.begin_extension(telem, &support);
@@ -640,7 +646,7 @@ impl ParkourWorld {
         // (Tipping over the planted foot is how a side flip is loaded: the trunk still goes with the push.)
         let folded = if self.push.side_flip_dir != 0.0 { self.side_style.folded } else { folded };
         // A run-up planted on stiff legs turns part of its speed upward.
-        let run = (telem.speed_horiz * 0.18).min(1.0);
+        let run = (telem.speed_horiz * 0.18).min(1.0) * self.run_lifts_a_flip();
         let speed = (FULL_PUSH_SPEED * stroke.sqrt() + run) * legs * (1.0 - 0.52 * folded) * self.push_effort() * self.flip_effort()[0] * if kicked { corkscrew::PUSH_SHARE } else { 1.0 };
 
         // Direction: from the feet through the center of mass, tipped further by the torso's lean.
@@ -801,12 +807,12 @@ impl ParkourWorld {
             pitch /= flat;
             roll /= flat;
         }
-        // Forward bend-tucks ball up far tighter (~25% lower inertia) than open flips, so a real frontflip
-        // sets high with moderated forward takeoff torque and finishes rotation cleanly inside the deep tuck.
-        if t.pitch > 0.0 && t.roll.abs() <= t.pitch.abs() {
-            pitch *= 0.75;
-        }
         pitch *= self.flip_effort()[1];
+        // Nobody throws the body round harder than that, however hard the legs push.
+        if let Some(most) = self.flip_turns_at_most() {
+            let turns = self.compute_angular_momentum_com().dot(&right) * pitch.signum();
+            pitch *= ((most - turns) / 6.0).clamp(0.0, 1.0);
+        }
         (right * pitch - fwd * roll) * MAX_LEVER + Vector::y() * (turn * MAX_TURN_LEVER)
     }
 
@@ -864,7 +870,7 @@ impl ParkourWorld {
         }
         if let Some(l) = self.push.flight_l {
             let l = Vector::from(l);
-            // (A side flip and a flip off a wall open when the tuck is let go of, not by themselves.)
+            // (A flip off the feet or off a wall opens when the tuck is let go of, not by itself.)
             self.push.opening |=
                 !self.flip_is_the_players() && self.cart_full_opens().unwrap_or_else(|| self.should_open(l));
             let pelvis = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position();
@@ -950,8 +956,7 @@ impl ParkourWorld {
             let short = s.lands_short + s.brakes * vel.xz().norm();
             return reach || left - short.to_radians() <= size / s.reach_inertia * time;
         }
-        // A flip lands folded, with the trunk forward.
-        let (inertia, lean) = self.flip_lands().or_else(|| self.corkscrew_lands()).or_else(|| self.butterfly_lands()).unwrap_or((OPEN_INERTIA, 0.0));
+        let (inertia, lean) = self.corkscrew_lands().or_else(|| self.butterfly_lands()).unwrap_or((OPEN_INERTIA, 0.0));
         reach || left - lean <= size / inertia * time
     }
 

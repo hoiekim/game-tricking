@@ -215,7 +215,7 @@ fn pilot_p12_expanded_pure_physics_trick_repertoire() {
                 push_off: true,
                 ..Default::default()
             }
-        } else if t < 0.84 {
+        } else if t < 0.96 {
             LimbInput {
                 torso_pitch: -1.0,
                 arm_tuck: true,
@@ -244,7 +244,7 @@ fn pilot_p12_expanded_pure_physics_trick_repertoire() {
                 push_off: true,
                 ..Default::default()
             }
-        } else if t < 1.02 {
+        } else if t < 1.12 {
             LimbInput {
                 torso_pitch: 1.0,
                 arm_tuck: true,

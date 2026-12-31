@@ -2,14 +2,14 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-28
-commit,46ec780
-note,Hoie approved the new back flip from the videos of Dec 28, not this scene by name. Only the flip differs: the camera's code and limits are the same
-wobble,0.0000,0.0001,0.0003,0.0007,0.0007,0.0012,0.0021,0.0022,0.0028,0.0029,0.0029,0.0034,0.0036,0.0027,0.0023,0.0043,0.0034,0.0021,0.0035,0.0028,0.0012,0.0007,0.0008,0.0007
-path_wobble,0.0084
-camera_rate,401.0724,0.0009
+date,2026-12-31
+commit,51bfbfe
+note,Hoie on Dec 30, 2026: This looks good. On the video flips-by-your-keys.mp4, asked for main and these 3 scenes
+wobble,0.0000,0.0001,0.0003,0.0007,0.0007,0.0011,0.0020,0.0019,0.0023,0.0022,0.0023,0.0030,0.0039,0.0024,0.0018,0.0022,0.0021,0.0019,0.0026,0.0020,0.0013,0.0009,0.0007,0.0008
+path_wobble,0.0064
+camera_rate,401.0715,0.0009
 camera_rolled,359.9999,0.0001
 camera_reversals,0.0000,0.0000
 limb_gap,6.9078,0.0020
-into_floor,1.5005,0.0015
-worst_jolt,7.5520,0.0031
+into_floor,1.5016,0.0076
+worst_jolt,7.2637,0.0048
