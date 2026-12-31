@@ -197,14 +197,14 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Look for:** A tuck that opens too late, a rotation that stops or speeds up by itself, being stood up after a crooked landing, a jump much higher than a person's.
 - **Limits:** `recognised = 1`, `fell = 0`, `flip >= 210`, `braced_going_up = 0`, `peak 1.3..1.8`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
 - **Like a person:** `wind_up_knee 20`, `arms_back 30`, `arms_up 30`, `take_off_lean 15`, `air_time 0.12`, `hips_rise 20`, `tuck_hips 40`, `tuck_knees 25`, `turned_quarter 25`, `turned_half 30`, `turned_three_quarters 35`, `touchdown_lean 45`, `landing_knee 25`, `pose_wind_up 15`, `pose_air 20`, `pose_landing 27`
-- **Asked:** Dec 24, 2026: named for the guard. Dec 28, 2026: the jump was far too high, so about a person's height.
+- **Asked:** Dec 24, 2026: named for the guard. Dec 28, 2026: the jump was far too high, so about a person's height. Dec 30, 2026: driven by the keys and physics, so the script lets go of the tuck when it has to open.
 
 ### back-flip: Back flip
 - **Wanted:** From standing: arms up, an arched take-off, backward over in a tuck, and down on the feet.
 - **Look for:** Feet that sink into the floor on landing, a rotation that stops or speeds up by itself, hips that stay straight after take-off, elbows out to the sides while upside down, a trunk that snaps upright just before touchdown, arms that swing up behind the body after landing, being stood up after a crooked landing.
 - **Limits:** `recognised = 1`, `fell = 0`, `flip >= 210`, `braced_going_up = 0`, `peak 1.6..2.6`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
 - **Like a person:** `wind_up_knee 20`, `arms_back 30`, `arms_up 30`, `take_off_lean 15`, `air_time 0.12`, `hips_rise 20`, `tuck_hips 40`, `tuck_knees 25`, `turned_quarter 25`, `turned_half 30`, `turned_three_quarters 35`, `touchdown_lean 45`, `landing_knee 25`, `early_fold 20`, `elbows_out 25`, `late_unfold 30`, `arms_after 25`, `pose_wind_up 15`, `pose_air 20`, `pose_landing 27`
-- **Asked:** Dec 24, 2026: named for the guard.
+- **Asked:** Dec 24, 2026: named for the guard. Dec 30, 2026: driven by the keys and physics, so the script lets go of the tuck when it has to open.
 
 ### side-flip: Side flip
 - **Wanted:** Out of a run, sideways over in a tuck, and down on the feet.

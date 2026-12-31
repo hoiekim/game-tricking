@@ -2593,7 +2593,7 @@ impl ParkourWorld {
             && !telem.feet_grounded
             && !telem.hands_grounded
             && input.head_turn.abs() <= 0.1
-            && (input.torso_pitch.abs() > 0.1 || input.torso_roll.abs() > 0.2 || self.push.side_flip_by_keys() || self.wall_kick.flips_by_keys());
+            && (input.torso_pitch.abs() > 0.1 || input.torso_roll.abs() > 0.2 || self.flip_is_the_players());
         let opening_flip_motor = !telem.feet_grounded
             && !telem.hands_grounded
             && !input.arm_tuck

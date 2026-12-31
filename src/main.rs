@@ -1370,7 +1370,7 @@ fn fall_scenes() -> Vec<FallScene> {
         // Landings from here on. 7: plain jump, 8 to 10: a backflip opened in time, a corkscrew,
         // and a backflip opened far too early
         play(0.0, |t| LimbInput { push_off: (0.3..0.42).contains(&t), ..Default::default() }),
-        play(0.0, |t| backflip(t, 0.70)),
+        play(0.0, |t| backflip(t, 0.82)),
         play(0.0, |t| DemoSequence::Corkscrew.sample_input(t)),
         play(0.0, |t| backflip(t, 0.30)),
         // 11 and 12: tipping over backward and sideways, but not beyond saving

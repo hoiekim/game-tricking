@@ -524,7 +524,7 @@ pub const SCENARIOS: &[Scenario] = &[
         keys: |m| match m.t {
             t if t < 0.40 => go(0.0, 1.0),
             t if t < 0.54 => LimbInput { torso_pitch: 1.0, push_off: true, ..go(0.0, 1.0) },
-            t if t < 1.02 => LimbInput { torso_pitch: 1.0, arm_tuck: true, ..none() },
+            t if t < 1.12 => LimbInput { torso_pitch: 1.0, arm_tuck: true, ..none() },
             _ => none(),
         },
         kind: Kind::Trick(Name::Frontflip),
@@ -539,7 +539,7 @@ pub const SCENARIOS: &[Scenario] = &[
         seconds: 2.4,
         keys: |m| match m.t {
             t if t < 0.14 => LimbInput { torso_pitch: -1.0, arm_raise: 1.0, push_off: true, ..none() },
-            t if t < 0.84 => LimbInput { torso_pitch: -1.0, arm_tuck: true, ..none() },
+            t if t < 0.96 => LimbInput { torso_pitch: -1.0, arm_tuck: true, ..none() },
             _ => none(),
         },
         kind: Kind::Trick(Name::Backflip),
@@ -758,7 +758,7 @@ pub const SCENARIOS: &[Scenario] = &[
         seconds: 2.4,
         keys: |m| match m.t {
             t if t < 0.14 => LimbInput { torso_pitch: -1.0, arm_raise: 1.0, push_off: true, ..none() },
-            t if t < 0.84 => LimbInput { torso_pitch: -1.0, arm_tuck: true, ..none() },
+            t if t < 0.96 => LimbInput { torso_pitch: -1.0, arm_tuck: true, ..none() },
             _ => none(),
         },
         kind: Kind::Camera { turns_over: true, at: 0.0 },

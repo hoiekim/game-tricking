@@ -530,22 +530,21 @@ impl ParkourWorld {
             self.fall.held_tuck = Some(input);
             return input;
         }
-        // (A side flip and a flip off a wall are the player's to finish.)
+        // (A flip off the feet or off a wall is the player's to finish.)
         let Some(tucked) = self.fall.held_tuck.filter(|_| !self.flip_is_the_players()) else { return input };
         let (com, vel) = self.compute_com_state();
         let g = -self.gravity.y;
         let floor = self.sample_surface_y(com.x, com.y, com.z, 12.0);
         let drop = (com.y - floor - LANDING_HEIGHT).max(0.0);
         let time = (vel.y + (vel.y * vel.y + 2.0 * g * drop).sqrt()) / g;
-        let (inertia, lean) = self.flip_lands().unwrap_or((OPEN_INERTIA, 0.0));
-        let turn = flat(self.compute_angular_momentum_com()).norm() / inertia;
+        let turn = flat(self.compute_angular_momentum_com()).norm() / OPEN_INERTIA;
         let left = if self.fall.tilt_rate > 0.0 {
             2.0 * std::f32::consts::PI - self.fall.tilt
         } else {
             self.fall.tilt
         };
-        let short = left - lean - turn * time;
-        if turn * inertia > 12.0 && short > SHORT_OF_UPRIGHT && short < 1.5 {
+        let short = left - turn * time;
+        if turn * OPEN_INERTIA > 12.0 && short > SHORT_OF_UPRIGHT && short < 1.5 {
             return LimbInput {
                 arm_tuck: true,
                 torso_pitch: tucked.torso_pitch,
@@ -560,7 +559,7 @@ impl ParkourWorld {
 
     /// In the air in a flip that nothing folds, opens or finishes but the player's keys.
     pub(crate) fn flip_is_the_players(&self) -> bool {
-        self.push.side_flip_by_keys() || self.wall_kick.flips_by_keys()
+        self.push.flip_by_keys() || self.push.side_flip_by_keys() || self.wall_kick.flips_by_keys()
     }
 
     /// Seconds until the lower foot touches the floor, falling as now.
