@@ -14,7 +14,7 @@ use crate::{
     physics::{BodyPart, BodyPoseSnapshot, ParkourWorld, PhysicsTelemetry},
     shaders::{
         character_smear_pbr_mat, create_contact_shadow_texture, create_dry_brush_smear_texture,
-        create_dust_flick_texture, CharacterSmearMaterial,
+        create_dust_flick_texture, CharacterSmearMaterial, CharacterSmearUniform,
     },
     tricks::TrickDetector,
 };
@@ -1447,25 +1447,18 @@ fn snapshot_bone_world_mat(snap: &BodyPoseSnapshot, bone: RigBone) -> Mat4 {
     }
 }
 
-/// Uploads per-bone curved quadratic Bezier motion deltas for BOTH the recorded past
-/// (`delta_mid`, `delta_old`) and shorter velocity-predicted future (`delta_fut_mid`, `delta_fut`)
-/// directly to the live skinned character's `CharacterSmearMaterial`, plus offset kinetic echo
-/// matrices to the paired `CharacterSmearDouble` mesh for Arcane-style 3D doubling ("multiples").
-fn update_character_smear_uniforms(
-    rig: &CharacterSkeletonRig,
-    smear_materials: &mut Assets<CharacterSmearMaterial>,
+/// Computes per-bone curved quadratic Bezier motion deltas for BOTH the recorded past
+/// (`delta_mid`, `delta_old`) and shorter velocity-predicted future (`delta_fut_mid`, `delta_fut`),
+/// plus offset kinetic echo uniforms for the paired `CharacterSmearDouble` mesh.
+/// Returns `(primary_uniform, double_uniform, double_active)`.
+pub fn compute_character_smear_uniforms(
+    skin_joint_to_bone: &[Option<RigBone>; 24],
     world: &ParkourWorld,
     detector: &TrickDetector,
     telem: &PhysicsTelemetry,
-) -> bool {
-    if rig.smear_materials.is_empty() {
-        return false;
-    }
-
+) -> Option<(CharacterSmearUniform, CharacterSmearUniform, bool)> {
     let history = &world.visual.smear_history;
-    let Some(now_snap) = history.latest().copied() else {
-        return false;
-    };
+    let now_snap = history.latest().copied()?;
 
     let expressive = detector.is_mid_trick() || !telem.feet_grounded;
     let in_roll = world.safety_roll.is_active();
@@ -1519,7 +1512,7 @@ fn update_character_smear_uniforms(
     let mut max_double_disp = 0.0_f32;
 
     for skin_idx in 0..24 {
-        let Some(bone) = rig.skin_joint_to_bone[skin_idx] else {
+        let Some(bone) = skin_joint_to_bone[skin_idx] else {
             continue;
         };
         let w_now = snapshot_bone_world_mat(&now_snap, bone);
@@ -1668,17 +1661,14 @@ fn update_character_smear_uniforms(
     } else {
         global_strength
     };
-    for handle in &rig.smear_materials {
-        if let Some(mat) = smear_materials.get_mut(handle) {
-            let s = &mut mat.extension.smear;
-            s.delta_mid = delta_mid;
-            s.delta_old = delta_old;
-            s.delta_fut_mid = delta_fut_mid;
-            s.delta_fut = delta_fut;
-            s.smear_params = Vec4::new(eff_global_strength, min_dist, max_dist, bristle_scale);
-            s.joint_weights = joint_weights;
-        }
-    }
+    let primary_uniform = CharacterSmearUniform {
+        delta_mid,
+        delta_old,
+        delta_fut_mid,
+        delta_fut,
+        smear_params: Vec4::new(eff_global_strength, min_dist, max_dist, bristle_scale),
+        joint_weights,
+    };
 
     // Uniform fast-path clip when idle/stationary so idle frames incur zero double-pass raster cost
     let double_strength = if max_double_disp < double_min_d * 0.65 {
@@ -1686,19 +1676,51 @@ fn update_character_smear_uniforms(
     } else {
         double_base_strength
     };
-    for handle in &rig.double_materials {
+    let double_uniform = CharacterSmearUniform {
+        delta_mid: delta_dmid,
+        delta_old: delta_double,
+        delta_fut_mid,
+        delta_fut,
+        // Negative smear_params.w signals Double-Echo mode in character_smear.wgsl
+        smear_params: Vec4::new(double_strength, double_min_d, double_max_d, -1.0),
+        joint_weights: double_joint_weights,
+    };
+
+    Some((primary_uniform, double_uniform, double_strength > 0.001))
+}
+
+/// Uploads per-bone curved quadratic Bezier motion deltas for BOTH the recorded past
+/// (`delta_mid`, `delta_old`) and shorter velocity-predicted future (`delta_fut_mid`, `delta_fut`)
+/// directly to the live skinned character's `CharacterSmearMaterial`, plus offset kinetic echo
+/// matrices to the paired `CharacterSmearDouble` mesh for Arcane-style 3D doubling ("multiples").
+fn update_character_smear_uniforms(
+    rig: &CharacterSkeletonRig,
+    smear_materials: &mut Assets<CharacterSmearMaterial>,
+    world: &ParkourWorld,
+    detector: &TrickDetector,
+    telem: &PhysicsTelemetry,
+) -> bool {
+    if rig.smear_materials.is_empty() {
+        return false;
+    }
+
+    let Some((primary_uniform, double_uniform, double_active)) =
+        compute_character_smear_uniforms(&rig.skin_joint_to_bone, world, detector, telem)
+    else {
+        return false;
+    };
+
+    for handle in &rig.smear_materials {
         if let Some(mat) = smear_materials.get_mut(handle) {
-            let s = &mut mat.extension.smear;
-            s.delta_mid = delta_dmid;
-            s.delta_old = delta_double;
-            s.delta_fut_mid = delta_fut_mid;
-            s.delta_fut = delta_fut;
-            // Negative smear_params.w signals Double-Echo mode in character_smear.wgsl
-            s.smear_params = Vec4::new(double_strength, double_min_d, double_max_d, -1.0);
-            s.joint_weights = double_joint_weights;
+            mat.extension.smear = primary_uniform.clone();
         }
     }
-    double_strength > 0.001
+    for handle in &rig.double_materials {
+        if let Some(mat) = smear_materials.get_mut(handle) {
+            mat.extension.smear = double_uniform.clone();
+        }
+    }
+    double_active
 }
 
 /// Updates dynamic ground contact shadow, full-body 21-bone opaque skinned-mesh drybrush smears,

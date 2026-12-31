@@ -1364,5 +1364,32 @@ mod tests {
             "Buttons should stay thumb-sized yet never overlap horizontally: eff_btn_css={eff_btn_css}"
         );
     }
+
+    #[test]
+    fn extreme_viewports_and_button_scales_stay_finite_and_non_overlapping() {
+        let viewports = [
+            (2560.0_f32, 1080.0_f32), // ultrawide
+            (3840.0, 2160.0),         // 4K
+            (768.0, 1024.0),          // tablet portrait
+            (1024.0, 768.0),          // tablet landscape
+            (320.0, 480.0),           // tiny split-screen / small phone
+            (480.0, 320.0),           // tiny landscape
+        ];
+        for &(w, h) in &viewports {
+            for &user_scale in &[0.50_f32, 0.70, 1.0, 1.30, 1.50, 2.0] {
+                let (hud, btn_mult) = compute_responsive_ui_and_button_scales(w, h, user_scale);
+                assert!(hud.is_finite() && (0.55..=1.0).contains(&hud));
+                assert!(btn_mult.is_finite() && btn_mult > 0.0);
+                let eff_btn_css = hud * btn_mult;
+                // Left joystick + right 3x4 limb pad must never collide horizontally (except at hard floor 0.55)
+                if w >= 427.0 * 0.55 {
+                    assert!(
+                        eff_btn_css * 427.0 <= w + 0.5,
+                        "Buttons overlapped horizontally at {w}x{h} (user={user_scale}): eff_css={eff_btn_css}"
+                    );
+                }
+            }
+        }
+    }
 }
 

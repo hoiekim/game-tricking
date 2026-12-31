@@ -637,9 +637,7 @@ pub fn update_touch_controls_system(
         state.limb_input.move_dir = move_dir;
 
         if let Ok(mut knob_node) = joystick_knob_q.get_single_mut() {
-            // Convert physical pixel offset back to Bevy UI logical px (accounting for both DPR and UiScale)
-            let ui_px_scale = (scale_factor * ui_scale.0).max(0.01);
-            let logical = knob_px / ui_px_scale;
+            let logical = physical_to_ui_logical_offset(knob_px, scale_factor, ui_scale.0);
             knob_node.left = Val::Px(logical.x);
             knob_node.top = Val::Px(logical.y);
         }
@@ -669,6 +667,34 @@ pub fn update_touch_controls_system(
             *bg = BackgroundColor(bg_active);
         } else {
             *bg = BackgroundColor(bg_idle);
+        }
+    }
+}
+
+/// Converts a physical-pixel offset back into Bevy UI `Val::Px` logical units, accounting for
+/// both window DPR (`scale_factor`) and responsive HUD `UiScale` so thumbstick tracking stays 1:1.
+pub fn physical_to_ui_logical_offset(offset_phys: Vec2, scale_factor: f32, ui_scale: f32) -> Vec2 {
+    let ui_px_scale = (scale_factor * ui_scale).max(0.01);
+    offset_phys / ui_px_scale
+}
+
+#[cfg(test)]
+mod tests {
+    use super::physical_to_ui_logical_offset;
+    use bevy::math::Vec2;
+
+    #[test]
+    fn thumbstick_offset_round_trips_across_dpr_and_ui_scale() {
+        let phys = Vec2::new(64.0, -48.0);
+        for &dpr in &[1.0_f32, 1.5, 2.0, 3.0] {
+            for &ui_scale in &[0.55_f32, 0.72, 1.0] {
+                let logical = physical_to_ui_logical_offset(phys, dpr, ui_scale);
+                let rendered_phys = logical * dpr * ui_scale;
+                assert!(
+                    (rendered_phys - phys).length() < 1e-4,
+                    "Mismatch at dpr={dpr}, ui_scale={ui_scale}: {rendered_phys:?} vs {phys:?}"
+                );
+            }
         }
     }
 }
