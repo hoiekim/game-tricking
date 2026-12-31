@@ -60,6 +60,8 @@ pub struct CartwheelState {
     pub(crate) upright: f32,
     /// How much of the cartwheel's speed and turn is left for the jump (0 to 1).
     pub(crate) carry: f32,
+    /// The push came too late for the hands and waits for the feet: how much longer it may (s).
+    pub push_waits: f32,
     /// Queued head-turn twist direction for the two-foot Cart-Full launch.
     pub(crate) queued_twist: f32,
     /// True while airborne from a two-foot Cart-Full punch launch (syncs landed yaw cleanly).
@@ -136,6 +138,7 @@ impl Default for CartwheelState {
             stood: 0.0,
             upright: 0.0,
             carry: 1.0,
+            push_waits: 0.0,
             queued_twist: 0.0,
             full_flight: false,
             recent_hand_plant_timer: 0.0,
@@ -254,6 +257,7 @@ impl CartwheelState {
         self.full = CartFullStage::None;
         (self.snapdown_timer, self.rebound_timer, self.punch_timer) = (0.0, 0.0, 0.0);
         self.rebound_queued = false;
+        self.push_waits = 0.0;
     }
 
     /// Clears entry-phase state and physics palm anchors.
@@ -298,6 +302,7 @@ impl ParkourWorld {
             self.step_cartwheel_hand_push(input, telem, heading_fwd, push_triggered);
         }
         if self.cartwheel.full == CartFullStage::None {
+            self.follow_the_wait(dt);
             self.step_cartwheel_rebound(telem, push_triggered);
         } else {
             self.step_cart_full(dt, telem);
@@ -938,16 +943,21 @@ impl ParkourWorld {
             );
         }
 
-        if push_triggered && has_hand_kick_intent && self.cartwheel.hand_push_cooldown <= 0.0 && self.cartwheel.active {
-            self.begin_cart_full();
+        let waits = self.cartwheel.push_waits > 0.0;
+        if push_triggered && has_hand_kick_intent && !waits && self.cartwheel.hand_push_cooldown <= 0.0 && self.cartwheel.active {
+            if self.hands_are_gone() {
+                self.wait_for_the_feet();
+            } else {
+                self.begin_cart_full();
+            }
         }
     }
 
     /// Phase 3: the feet are down and the push comes only now: what is left of the cartwheel is what there is to jump with.
     fn step_cartwheel_rebound(&mut self, telem: &PhysicsTelemetry, push_triggered: bool) {
         let feet = self.foot_support().clearance;
-        if push_triggered
-            && self.cartwheel.rebound_timer > 0.0
+        let waited = self.cartwheel.push_waits > 0.0;
+        if (waited || push_triggered && self.cartwheel.rebound_timer > 0.0)
             && self.cartwheel.full == CartFullStage::None
             && self.takeoff_drive.remaining <= 0.0
             && telem.feet_grounded

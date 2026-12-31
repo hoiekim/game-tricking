@@ -56,6 +56,8 @@ const ARCH_ANGLE: f32 = 0.45;
 const LEAN_ANGLE: f32 = 0.45;
 /// Sine of the body tilt a full head turn asks for in a flip, and how fast arms can tilt it (rad/s).
 pub(crate) const TWIST_TILT: f32 = 0.42;
+/// A head turned all the way asks for 1 of that. A Cart-Full, which has to come round by the floor, may ask for more.
+const MOST_TILT: f32 = 1.25;
 const TILT_RATE: f32 = 1.3;
 /// Rotational inertia of the stretched-out body about a flip axis (kg m^2).
 const OPEN_INERTIA: f32 = 10.6;
@@ -980,7 +982,7 @@ impl ParkourWorld {
         if self.push.throw.is_butterfly() {
             return;
         }
-        let want = -head_turn.clamp(-1.0, 1.0) * TWIST_TILT;
+        let want = -head_turn.clamp(-MOST_TILT, MOST_TILT) * TWIST_TILT;
         let step = ((want - tilt) * 9.0 * dt).clamp(-TILT_RATE * dt, TILT_RATE * dt);
         let dq = Rotation::new(around.normalize() * step);
         let (com, com_vel) = self.compute_com_state();

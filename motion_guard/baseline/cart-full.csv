@@ -2,28 +2,28 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-30
-commit,cde68cf
-note,Even full twist: jumps to the same height every time, legs fold later
-wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0005,0.0010,0.0013,0.0033,0.0081,0.0117,0.0283,0.0342,0.0552,0.0288,0.0352,0.0324,0.0306,0.0300,0.0263,0.0402,0.0441,0.0509,0.0639,0.0663,0.0490,0.0369,0.0455,0.0458,0.0467,0.0415,0.0249,0.0260,0.0257,0.0250,0.0245
-path_wobble,0.1406
-crouch,18.6362,1.9896
-rise,88.8331,2.0332
-flight,0.5833,0.0000
+date,2026-12-31
+commit,d1c7bd0
+note,Arms to the side the head turns to; a cartwheel pushed before the feet are down completes
+wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0005,0.0010,0.0013,0.0033,0.0081,0.0117,0.0283,0.0342,0.0552,0.0290,0.0341,0.0327,0.0327,0.0291,0.0277,0.0469,0.0548,0.0437,0.0379,0.0383,0.0346,0.0297,0.0263,0.0251,0.0261,0.0246,0.0162,0.0146,0.0188,0.0196,0.0194
+path_wobble,0.0834
+crouch,18.7627,1.9897
+rise,88.4624,1.4326
+flight,0.5667,0.0167
 most_tilt,178.6784,0.1505
 braced_going_up,0.0000,0.0000
-landing_tilt,48.0002,2.4959
+landing_tilt,46.3862,8.9327
 fell,0.0000,0.0000
 balance_time,0.9500,0.0167
-righted_from,4.0233,0.7462
-falls_at,15.9880,0.0188
-off_free_fall,1.3446,0.1222
-end_tilt,2.8667,0.6596
+righted_from,4.2803,0.2031
+falls_at,16.1532,0.0174
+off_free_fall,1.2979,0.0172
+end_tilt,2.7042,0.5629
 recognised,1.0000,0.0000
-flip,467.4342,19.1670
-twist,485.6789,0.7875
-peak,1.7518,0.0203
+flip,468.3293,25.7825
+twist,488.7823,17.5810
+peak,1.7481,0.0143
 lowest_head,31.9955,0.0393
-limb_gap,0.0550,0.0425
-into_floor,4.1897,0.0051
-worst_jolt,15.2628,3.4884
+limb_gap,0.0550,0.3365
+into_floor,6.0182,1.8336
+worst_jolt,15.5239,1.9151
