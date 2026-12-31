@@ -24,7 +24,7 @@ You may sculpt, generate, or rig a character in **any tool** (Blender, Hunyuan3D
    - Upright, **`+Y` up**, **facing `-Z`**, feet flush at **`Y = 0.0`**, pelvis joint near **`~0.92 m`** (matching the Rapier ragdoll dimensions in `src/physics.rs`).
 4. **Bind pose offset (`apose_rest_offset` in `src/character.rs`)**:
    - Currently expects a **~20° A-pose** (`±11°` upper arm, `±4°` forearm). If your new rig is exported in a T-pose or steeper A-pose, update `apose_rest_offset` so idle arms hang naturally without pinching the torso/sleeves.
-5. **Skinned mesh attributes**: Every deformed mesh primitive must carry `JOINTS_0` and `WEIGHTS_0` with normalized weights and zero unweighted vertices.
+5. **Skinned mesh attributes & multi-mesh garments**: Every deformed mesh primitive must carry `JOINTS_0` and `WEIGHTS_0` with normalized weights and zero unweighted vertices. Separating garments into distinct mesh primitives under `ParkourArmature` (e.g., `ParkourBody` + `ParkourJacket` + `ParkourHead`) works out of the box—`src/character.rs` automatically discovers and upgrades all skinned primitives that carry a `base_color_texture` to `CharacterSmearMaterial` + `CharacterSmearDouble`.
 
 ---
 
@@ -32,17 +32,34 @@ You may sculpt, generate, or rig a character in **any tool** (Blender, Hunyuan3D
 
 - [`scripts/build_aaa_character.py`](../../../scripts/build_aaa_character.py): Full headless Blender 4.0+ assembly (body + bust sculpt fusion, multi-view UV projection, Cycles normal/AO/PBR baking, 21-bone rig, preview renders).
 - [`scripts/rig_character.py`](../../../scripts/rig_character.py): Lighter single-mesh headless Blender rigging + outline + preview utility.
+- [`scripts/improve_character_model.py`](../../../scripts/improve_character_model.py): Reproducible garment-separation, zero-overlap UV/PBR bake, texture cleanup, and 21-bone re-rigging pipeline (carves fused underarms, separates `ParkourJacket` with inner lining/rims from `ParkourBody`, removes cross-limb color bleed, and preserves exact `ParkourArmature` rest transforms). Run against an **unseparated** source GLB (do not double-process an already-separated output).
 
 ```bash
-blender -b --python scripts/rig_character.py -- \
-    --input assets/models/character_raw_hq.glb \
+blender -b --python scripts/improve_character_model.py -- \
+    --input /path/to/unseparated_character.glb \
     --output assets/models/character_rigged.glb \
     --preview-dir /tmp/rig_previews
 ```
 
 ---
 
-## 3. Automated Validation Gate (Run Before Putting Any `.glb` Into Bevy)
+## 3. Garment Separation, Weighting & UV Pitfalls (AI-Generated / Fused Meshes)
+
+1. **Do not rely on `ARMATURE_AUTO` for jackets or tight joints:**
+   - Automatic heat weights bridge narrow gaps between sleeves and torso (creating flying-squirrel underarm bat-wings and pulling jacket hems upward) and leak `LeftThigh`/`RightThigh` weights above the hip pivot onto the rear belt/waistband (creating a sharp lower-back spike in deep tucks).
+   - Instead, separate sleeves/garments cleanly with smooth anatomical cutters, assign weights via **strict topological / connected-island partitioning** with localized Laplacian smoothing around the armhole, elbow, and hip, and smoothly attenuate thigh weights to `0` into `Pelvis` above the hip socket (`z ≈ 0.87..0.93 m`).
+2. **Zero-overlap UVs + reference bake:**
+   - Partial manual `ANGLE_BASED` seam cuts easily fold/overlap UVs on modified meshes. Prefer zero-overlap `bpy.ops.uv.smart_project` on welded separated meshes, then bake `BaseColor`, `MR`, `Normal`, and `AO` from the original unmodified reference mesh via Cycles.
+3. **Scope texture repairs by island & measured Z-bounds:**
+   - Measure exact garment seam heights in Blender before cutting or color-correcting (e.g., true sleeve cuff bottom vs. bare wrist, true back waistband hem vs. underside ledge).
+   - Tag disconnected limbs (such as forearm+hand islands tucked inside cuffs) by connected component so color-cleanup masks never overwrite nearby cargo pockets, belts, or bare skin.
+4. **Headless Linux Blender notes:**
+   - Ubuntu's system `blender` uses `/usr/bin/python3` (`python3-numpy`, `python3-scipy`, `python3-pil` via `apt`) and is compiled **without OpenImageDenoiser** (`scene.cycles.use_denoising = False`).
+   - For animated before/after or 360° turnaround review videos, **`BLENDER_EEVEE` under `xvfb-run`** (`taa_render_samples = 8`) produces noise-free renders much faster than low-sample CPU Cycles.
+
+---
+
+## 4. Automated Validation Gate (Run Before Putting Any `.glb` Into Bevy)
 
 ### Step A: Run the zero-dependency GLB contract checker
 ```bash
@@ -56,10 +73,10 @@ This verifies:
 
 ### Step B: Extreme-Pose Deformation Check (in Bevy or Blender)
 Static bind poses hide skinning bugs. Always inspect the deformed mesh across STRIDE's hardest anatomical extremes:
-1. **Overhead arms** (`ARMS UP`, ~150° shoulder lift — check shoulder pinch and armpit tear)
-2. **Tight aerial tuck** (knees ~125°, hips ~110°, arms wrapped — check thigh/jacket and elbow/chest clipping)
+1. **Overhead arms** (`ARMS UP`, ~150° shoulder lift — check shoulder pinch, underarm webbing, back hem, and cuffs)
+2. **Tight aerial tuck** (knees ~125°, hips ~110°, arms wrapped — check rear belt/hip spike, thigh/jacket, and elbow/chest clipping)
 3. **Cart-Full hand-plant / straddle split** (inverted torso, wide leg split, wrists on floor)
-4. **Deep landing squat & sprint heel-kick** (ankle roll, heel lift, knee bend silhouette)
+4. **Deep landing squat & sprint heel-kick** (ankle roll, heel lift, knee bend, and sleeve cuff clearance)
 
 Quickest Bevy verification (renders the actual runtime skin + painterly shader):
 ```bash
@@ -71,9 +88,9 @@ Open `/tmp/rig_demo/00_character_front.png`, `00b_character_closeup.png`, `02_ca
 
 ---
 
-## 4. Refreshing `get_up.csv` When Proportions or Silhouette Change
+## 5. Refreshing `get_up.csv` When Proportions or Silhouette Change
 
-`assets/mocap/get_up.csv` embeds the character's rest bone offsets and floor-contact skin vertices (read by `src/get_up.rs`). If you change limb lengths, foot height, or character silhouette significantly:
+`assets/mocap/get_up.csv` embeds the character's rest bone offsets and floor-contact skin vertices (read by `src/get_up.rs`). If you preserve the exact 21 bone rest transforms of `ParkourArmature`, `get_up.csv` and all 47 `motion-guard` scenes stay unchanged. If you change limb lengths, foot height, or character silhouette significantly:
 
 1. Re-bake get-up mocap against the new `assets/models/character_rigged.glb`:
    ```bash
@@ -84,4 +101,4 @@ Open `/tmp/rig_demo/00_character_front.png`, `00b_character_closeup.png`, `02_ca
    cargo test --test falling_tests -- --nocapture
    WGPU_BACKEND=vulkan cargo motion-guard getup-back getup-front getup-side
    ```
-3. Visually inspect the 3D game panel (`--band game-now`) to ensure hands, knees, and feet rest on the floor without sinking or floating.
+3. Visually inspect the 3D game panel (`sheets/<scene>.png` directly, or `extract_sheets.py --band game` / `--band full`—avoid `--band game-now` on `SAME` scenes, where the right half is blank) to ensure hands, knees, and feet rest on the floor without sinking or floating.
