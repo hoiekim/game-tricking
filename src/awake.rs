@@ -14,9 +14,9 @@ type V = Vector<Real>;
 
 /// The body gathers itself this long after it came down (s), this much later after a hard fall, and takes
 /// this long to do it.
-const FROM: f32 = 0.22;
-const HARDER: f32 = 0.35;
-const OVER: f32 = 0.60;
+const FROM: f32 = 0.12;
+const HARDER: f32 = 0.20;
+const OVER: f32 = 0.45;
 /// How far the trunk comes up from lying (rad above the floor): on the front, on the back, on a side, and at
 /// most when it sits.
 const ON_FRONT: f32 = 0.45;
@@ -59,7 +59,10 @@ impl ParkourWorld {
     /// How far a body that is down holds itself again (0 to 1).
     pub(crate) fn gathers_itself(&self) -> f32 {
         let hard = smooth((self.fall.impact_speed - 5.0) / 5.0);
-        smooth((self.fall.time - FROM - HARDER * hard) / OVER)
+        let later = smooth((self.fall.time - FROM - HARDER * hard) / OVER);
+        // Whoever comes down sitting stays sitting, with the hands going back for the floor at once.
+        let sits = self.lies().sits * smooth(self.fall.time / 0.12);
+        later.max(if self.collisions.thrown { 0.0 } else { sits })
     }
 
     fn turned(&self, part: BodyPart) -> Rotation<Real> {
@@ -165,8 +168,10 @@ impl ParkourWorld {
             let (lies_down, straight) = on(0.84);
             let on_back = lies.back + lies.sits;
             let mix = |front: f32, back: f32, aside: f32| front * lies.front + back * on_back + aside * lies.side;
+            // The hips keep the pelvis of a body that sits from rolling on backward.
+            let rolls_back = lies.sits * (SITS - (hips * Vector::y()).y.clamp(-1.0, 1.0).asin()).clamp(-0.3, 0.7);
             pose.hip[side] = [
-                mix(lies_down[0], stands[0], 0.10 + 1.25 * first),
+                1.2 * rolls_back + mix(lies_down[0], stands[0], 0.10 + 1.25 * first),
                 0.0,
                 mix(lies_down[2], stands[2], out * (0.10 - 0.35 * first)),
             ];

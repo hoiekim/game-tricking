@@ -3356,6 +3356,9 @@ impl ParkourWorld {
 
             let q_rel = p_iso.rotation.inverse() * c_iso.rotation;
             let (rx, ry, rz) = q_rel.euler_angles();
+            // An arm that swings past straight up is stopped there, and not behind the back on the far side.
+            let turn = 2.0 * std::f32::consts::PI;
+            let rx = if rx < lx[0] && rx + turn - lx[1] < lx[0] - rx { rx + turn } else { rx };
 
             let cx = rx.clamp(lx[0], lx[1]);
             let cy = ry.clamp(ly[0], ly[1]);

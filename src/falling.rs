@@ -90,6 +90,10 @@ const BACK: [f32; 3] = [300.0, 30.0, 200.0];
 const ARMS_LET_GO: f32 = 0.10;
 const LEGS_LET_GO: f32 = 0.35;
 const BACK_LETS_GO: f32 = 0.3;
+/// An arm on its way overhead is aimed no farther ahead of where it is than this (rad).
+const BY_THE_FRONT: f32 = 2.2;
+/// How quickly arms go for the floor: stiffness (1/s^2) and damping (1/s).
+const ARMS_REACH: [f32; 2] = [4200.0, 126.0];
 /// The nod that brings the chin to the chest of a body that comes down head first (rad).
 const CHIN_IN: f32 = -0.7;
 /// The bend of knees that give way, and of elbows that brake a fall (rad).
@@ -1274,7 +1278,7 @@ impl ParkourWorld {
             &Tone {
                 trunk: [900.0, 60.0],
                 neck: [700.0, 52.0],
-                arms: [2600.0, 100.0],
+                arms: ARMS_REACH,
                 legs: [700.0, 53.0],
             },
         );
@@ -1322,15 +1326,20 @@ impl ParkourWorld {
         let v = *torso.linvel();
         let down = (vector![v.x * 0.10, -1.0, v.z * 0.10]).normalize();
         // After a trip the hands go farther ahead, where the chest is going to land.
-        let ahead = if self.collisions.tripped() { REACHES_AHEAD } else { 0.10 };
+        // So do those of a body that goes over its feet, and they come out to the sides.
+        let topples = self.fall.toppling && !self.collisions.thrown;
+        let ahead = if self.collisions.tripped() || topples { REACHES_AHEAD } else { 0.10 };
+        let wide = if topples { 0.30 + 0.45 * (rot * Vector::y()).y.max(0.0) } else { 0.30 };
         let hands = rot.inverse() * vector![v.x * ahead, -1.0, v.z * ahead].normalize();
         let local_down = rot.inverse() * down;
         let up = local_down.y; // > 0 when the head points down
         let chest_down = -local_down.z; // > 0 when falling on the front
 
+        // Arms come up overhead by the front, also from behind the back.
+        let now = self.measure_joint_angles();
         let arm = |side: f32| {
             // Hands land a bit wider than the shoulders.
-            let d = (hands + vector![side * 0.30, 0.0, 0.0]).normalize();
+            let d = (hands + vector![side * wide, 0.0, 0.0]).normalize();
             let mut a = aim_arm(d);
             let lim = &self.joint_limits;
             let (lx, lz) = if side < 0.0 {
@@ -1340,6 +1349,8 @@ impl ParkourWorld {
             };
             a[0] = a[0].clamp(lx[0], lx[1]);
             a[2] = a[2].clamp(lz[0], lz[1]);
+            let x = if side < 0.0 { now.l_shoulder[0] } else { now.r_shoulder[0] };
+            a[0] = a[0].min((x + BY_THE_FRONT).max(0.0));
             a
         };
         // The feet reach for the ground too, as far as the hips go: straight down when it comes

@@ -159,6 +159,8 @@ pub mod tuning {
     /// (cosine), or with the second step, or when it takes longer than this (s).
     pub const TRUNK_TIPS: f32 = 0.70;
     pub const LANDED_BY: f32 = 0.8;
+    /// Or with the hips this low (m) and still on the way down.
+    pub const SINKS_TO: f32 = 0.50;
     /// Stiffness of the back (N m/rad). A slack one folds over the legs that try to save the body.
     pub const TRUNK_STIFFNESS: f32 = 5000.0;
     /// And of the neck that keeps the head level.
@@ -1216,7 +1218,9 @@ impl ParkourWorld {
         if self.recovery.landed {
             self.recovery.stood += dt;
             let tips = m.up.dot(&toward) < TRUNK_TIPS && self.flip_landing().is_none() && self.side_flip_landing().is_none();
-            if self.recovery.steps > 1 || self.recovery.stood > LANDED_BY || tips {
+            // (Nor is it one any more once the hips sink to the heels.)
+            let sinks = hips.y - m.floor < SINKS_TO && m.vel.y < -0.5;
+            if self.recovery.steps > 1 || self.recovery.stood > LANDED_BY || tips || sinks {
                 self.recovery.since += dt;
             }
         }
