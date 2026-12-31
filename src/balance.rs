@@ -1310,7 +1310,7 @@ impl ParkourWorld {
 
     /// Neck that keeps the head level and looking ahead while the trunk sways under it, as the eyes
     /// and the inner ear do for anyone who stumbles.
-    fn level_head(&self) -> [f32; 3] {
+    pub(crate) fn level_head(&self) -> [f32; 3] {
         const DOWN: f32 = 0.12;
         let trunk = self.rigid_body_set[self.part_handle(BodyPart::Torso)].position().rotation;
         // Bent over so far that the chest faces the floor, the crown of the head shows the way.
