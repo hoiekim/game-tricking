@@ -542,8 +542,8 @@ pub fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                      - CORKSCREW:     Run [W] -> Kick [2] + Arch [K]/[U] + [Space] -> [Shift + Q]\n\
                      - CART-FULL:     Run [W] -> Plant [O + J/L] -> Push [Space] -> [Shift + Q/E]\n\
                      - CART-FRONT:    The same, but tap [Q/E], let go, then [Shift] (+ [I]: faster)\n\
-                     - BACKFLIP:      [K] + [U] + [Space] together -> Tuck [Shift]\n\
-                     - FRONTFLIP:     Run [W] -> [I] + [Space] together -> Tuck [Shift]\n\
+                     - BACKFLIP:      [K] + [Space] together -> Hold Tuck [Shift], let go to land\n\
+                     - FRONTFLIP:     Run [W] -> [I] + [Space] together -> Hold Tuck [Shift], let go to land\n\
                      - SIDEFLIP:      Run [W] -> [J/L] + [Space] together -> Hold Tuck [Shift], let go to land\n\
                      - B-TWIST:       Run [W] -> Dip [I] + Head [Q/E] + [Space] -> Wrap [Shift + Q/E]\n\
                      - WALL-KICK FLIP:Run, jump early at a wall -> [Space + K] just before it -> hold [Shift], let go to land\n\
