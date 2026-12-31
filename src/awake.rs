@@ -126,7 +126,9 @@ impl ParkourWorld {
             let down = -Vector::y();
             let elbow_side = (ahead + headward * 0.6 + down * 0.3) * lower + (ahead + down * 0.7) * (1.0 - lower);
             let bend_side = (headward + ahead * 0.3) * lower + (down + headward * 0.3) * (1.0 - lower);
-            let behind = -ahead;
+            // Hands of a body that sits stand on the side it leans to.
+            let leans_back = smooth((chest.y + 0.20) / 0.30);
+            let behind = ahead * (1.0 - 2.0 * leans_back);
             // An elbow goes under its shoulder as far as there is room, and pushes.
             let shoulder = self.distal_point(BodyPart::Torso, vector![0.21 * out, 0.16, 0.0]).y - floor;
             let under = ((shoulder - 0.05 + PUSHES) / 0.27).clamp(0.0, 0.98);

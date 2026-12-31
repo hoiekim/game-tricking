@@ -1502,7 +1502,7 @@ impl ParkourWorld {
         let topples = if thrown || t > 1.4 { 0.0 } else { smoothstep((hips - 0.2) / 0.1) };
         let settle = smoothstep((t - 0.50) / 0.6) * (1.0 - topples);
         // Later the limbs come to a full stop instead of trembling on the floor.
-        let still = 0.25 * smoothstep((t - 1.1) / 0.9) * (1.0 - topples);
+        let still = 0.45 * smoothstep((t - 1.1) / 0.9) * (1.0 - topples);
         for &h in &self.rig.bodies {
             let rb = &mut self.rigid_body_set[h];
             let m = rb.mass();
