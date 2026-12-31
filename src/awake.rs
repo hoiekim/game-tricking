@@ -38,11 +38,12 @@ const SHOULDER: [f32; 3] = [650.0, 36.0, 130.0];
 const ELBOW: [f32; 3] = [280.0, 14.0, 80.0];
 const HIP: [f32; 3] = [130.0, 12.0, 110.0];
 const KNEE: [f32; 3] = [70.0, 6.0, 60.0];
-/// Arms that bear the chest: how hard they push (N m/rad), and the most a shoulder and an elbow can do (N m).
-const BEARS: [f32; 3] = [160.0, 60.0, 35.0];
+/// Arms that bear the chest: how hard they push (N m/rad), the most a shoulder and an elbow can do (N m), and the
+/// speed at which they no longer push (rad/s).
+const BEARS: [f32; 4] = [240.0, 90.0, 55.0, 5.0];
 /// What is left of them right after the blow, and how fast they move a limb at most (rad/s).
 const STILL_TENSE: f32 = 0.35;
-const QUICKEST: f32 = 6.0;
+const QUICKEST: f32 = 5.0;
 
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -79,7 +80,9 @@ impl ParkourWorld {
     fn lies(&self) -> Lies {
         let trunk = self.turned(BodyPart::Torso);
         let (up, chest) = ((trunk * Vector::y()).y, (trunk * -Vector::z()).y);
-        let sits = smooth((up - 0.45) / 0.25);
+        // (Up on its hands with the belly on the floor it doesn't sit.)
+        let belly = (self.turned(BodyPart::Pelvis) * -Vector::z()).y;
+        let sits = smooth((up - 0.45) / 0.25) * smooth((belly + 0.65) / 0.35);
         let front = smooth((-chest - 0.15) / 0.45);
         let back = smooth((chest - 0.15) / 0.45);
         Lies { front: front * (1.0 - sits), back: back * (1.0 - sits), side: (1.0 - front - back).max(0.0) * (1.0 - sits), sits }
@@ -152,9 +155,15 @@ impl ParkourWorld {
             // (First it comes up beside the ribs, with the elbow in the air.)
             let along = (hand - root).dot(&headward);
             let draws = smooth((-along - 0.32) / 0.12);
+            // Over something that holds the seat up, the hands go right under the shoulders and lift the chest.
+            let seat = self.hip(side).y - root.y;
+            let hangs = lies.front * smooth((seat - 0.05) / 0.15);
+            let pushes_up = pushes_up.max(hangs);
+            let draws = draws * (1.0 - hangs);
             let raised = root + Vector::y() * (0.12 + 0.70 * (want - above).clamp(0.0, 0.3)) * (1.0 - draws);
             let elbow_up = root + (now * 0.3 + Vector::y() * (0.5 + draws) + aside * (0.2 + 0.4 * draws) - headward * 0.7 * (1.0 - draws)) * UPPER_ARM;
             let spot = hand + (headward * 0.25 + aside * (0.10 - (hand - root).dot(&aside)).max(0.0)) * draws;
+            let spot = spot * (1.0 - hangs) + (root + headward * 0.10 + aside * 0.08) * hangs;
             let spot = vector![spot.x, floor + 0.02 + 0.05 * draws, spot.z];
             let (elbow_to, hand_to) = two_bone_ik(raised.into(), elbow_up.into(), spot.into(), UPPER_ARM, FOREARM);
             let (elbow_to, hand_to): (V, V) = (elbow_to.into(), hand_to.into());
@@ -235,9 +244,17 @@ impl ParkourWorld {
             let (trunk, arm, forearm) = (self.turned(P::Torso), self.turned(upper), self.turned(fore));
             let to = pose.shoulder[side];
             let left = (Rotation::from_euler_angles(to[0], to[1], to[2]) * (trunk.inverse() * arm).inverse()).scaled_axis();
-            let shoulder = trunk * (left * BEARS[0]).cap_magnitude(BEARS[1]) * awake;
+            // (The faster it moves already, the less it pushes: an arm that comes free doesn't lash out.)
+            let spin = |p: P| *self.rigid_body_set[self.part_handle(p)].angvel();
+            let eases = |way: V, turns: V| (1.0 - way.try_normalize(1e-3).map_or(0.0, |w| w.dot(&turns)) / BEARS[3]).clamp(0.0, 1.0);
+            // (Not about the arm's own length: there is next to nothing to turn there.)
+            let along = arm * Vector::y();
+            let shoulder = trunk * left;
+            let shoulder = ((shoulder - along * shoulder.dot(&along)) * BEARS[0]).cap_magnitude(BEARS[1]) * awake;
+            let shoulder = shoulder * eases(shoulder, spin(upper) - spin(P::Torso));
             let bend = (arm.inverse() * forearm).scaled_axis().x;
             let elbow = arm * Vector::x() * ((pose.elbow[side] - bend) * BEARS[0]).clamp(-BEARS[2], BEARS[2]) * awake;
+            let elbow = elbow * eases(elbow, spin(fore) - spin(upper));
             for (part, torque) in [(P::Torso, -shoulder), (upper, shoulder - elbow), (fore, elbow)] {
                 let body = self.part_handle(part);
                 self.rigid_body_set[body].add_torque(torque, true);

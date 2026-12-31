@@ -244,6 +244,7 @@ impl BonePose {
     }
 
     /// Height of the lowest point of the skin.
+    pub fn lowest_bone(&self) -> usize { let j = self.joints(); (0..N).min_by(|a, b| self.lowest(&j, &[*a]).0.total_cmp(&self.lowest(&j, &[*b]).0)).unwrap() }
     pub fn lowest_skin(&self) -> f32 {
         self.lowest(&self.joints(), &std::array::from_fn::<usize, N, _>(|i| i)).0
     }
@@ -268,6 +269,26 @@ impl BonePose {
             if depth > 0.0 {
                 let ahead = joints[mid] + self.rot[0] * Vec3::NEG_Z * 0.05;
                 self.reach(root, mid, end, ahead, joints[end] + Vec3::Y * depth * share);
+            }
+        }
+    }
+
+    /// Raises the chest over elbows and hands that prop it up and would be in the floor. (The visible back is
+    /// rounder than the simulated one, and its shoulders lie lower.)
+    fn rest_on_the_arms(&mut self, floors: [f32; 2]) {
+        let joints = self.joints();
+        let mut deep = 0.0f32;
+        for ((root, mid, end), floor) in LIMBS[..2].iter().copied().zip(floors) {
+            let (low, at) = self.lowest(&joints, &[root, mid, end]);
+            let points_down = (joints[root] - at).normalize_or_zero().y;
+            deep = deep.max((floor - low) * smootherstep((points_down - 0.35) / 0.35));
+        }
+        let mut lever = joints[LIMBS[0].0].lerp(joints[LIMBS[1].0], 0.5) - joints[0];
+        lever.y = 0.0;
+        if deep > 0.0 && lever.length() > 0.12 {
+            let up = Quat::from_axis_angle(lever.normalize().cross(Vec3::Y), (deep / lever.length()).min(0.40));
+            for bone in &mut self.rot[1..=2] {
+                *bone = (up * *bone).normalize();
             }
         }
     }
@@ -1134,6 +1155,11 @@ impl ParkourWorld {
                 let p = joints[end];
                 floor.min(self.sample_surface_y(p.x, floor + 0.4, p.z, 6.0) - SKIN_GIVE)
             });
+            if self.fall.phase == FallPhase::Limp {
+                for _ in 0..2 {
+                    pose.rest_on_the_arms([limb_floors[0], limb_floors[1]]);
+                }
+            }
             pose.keep_each_above(floor, limb_floors);
             if self.fell_off_a_crate() {
                 // An arm right below its shoulder swings aside only a little each time.

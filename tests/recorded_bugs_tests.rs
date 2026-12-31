@@ -211,7 +211,7 @@ fn a_flip_saved_after_bracing_counts_and_a_fallen_one_does_not() {
 fn whoever_lies_face_down_pushes_up_from_the_front() {
     let mut d = Dice(4242);
     let (mut lying, mut rolled) = (0, vec![]);
-    for i in 0..90 {
+    for i in 0..130 {
         let mut r = || d.roll() * 2.0 - 1.0;
         let keys = LimbInput {
             torso_pitch: r(),
