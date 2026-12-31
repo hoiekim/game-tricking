@@ -958,6 +958,15 @@ pub fn spawn_warehouse_environment(
         ));
     }
 
+    // Shared reusable primitive handles (eliminates ~220 duplicate GPU mesh buffers!)
+    let unit_cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+    let rail_meshes = RailMeshes {
+        top_unit: meshes.add(Cylinder::new(0.055, 1.0)),
+        mid_unit: meshes.add(Cuboid::new(1.0, 0.06, 0.06)),
+        leg: meshes.add(Cylinder::new(0.048, 0.92)),
+        foot: meshes.add(Cuboid::new(0.28, 0.05, 0.28)),
+    };
+
     // -------------------------------------------------------------------------
     // 4. Vast 78 m x 82 m Sunlit Concrete Warehouse Floor + Zone Lane Markings
     // -------------------------------------------------------------------------
@@ -966,56 +975,57 @@ pub fn spawn_warehouse_environment(
         Mesh3d(meshes.add(build_world_uv_box_mesh(80.0, 0.40, 84.0, 6.0))),
         MeshMaterial3d(floor_mat),
         Transform::from_xyz(0.0, -0.20, -15.0),
+        NotShadowCaster,
     ));
 
     // Painted warehouse floor markings (raised +0.012m to eliminate WebGL2 z-fighting!)
     // Central Main Hall tricking court lines
     for &lx in &[-8.6_f32, 8.6] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.14, 0.008, 25.0))),
+            Mesh3d(unit_cube.clone()),
             MeshMaterial3d(court_line_mat.clone()),
-            Transform::from_xyz(lx, 0.012, -7.0),
+            Transform::from_xyz(lx, 0.012, -7.0).with_scale(Vec3::new(0.14, 0.008, 25.0)),
             NotShadowCaster,
         ));
     }
     for &lz in &[-19.2_f32, 5.2] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(17.2, 0.008, 0.14))),
+            Mesh3d(unit_cube.clone()),
             MeshMaterial3d(court_line_mat.clone()),
-            Transform::from_xyz(0.0, 0.012, lz),
+            Transform::from_xyz(0.0, 0.012, lz).with_scale(Vec3::new(17.2, 0.008, 0.14)),
             NotShadowCaster,
         ));
     }
     // Safety yellow aisle guidance stripes running out through all 4 cardinal portals into the wings!
     for &ax in &[-5.9_f32, 5.9] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.16, 0.008, 30.0))),
+            Mesh3d(unit_cube.clone()),
             MeshMaterial3d(safety_line_mat.clone()),
-            Transform::from_xyz(ax, 0.012, -37.0),
+            Transform::from_xyz(ax, 0.012, -37.0).with_scale(Vec3::new(0.16, 0.008, 30.0)),
             NotShadowCaster,
         ));
     }
     for &az in &[-12.6_f32, -4.2] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(24.0, 0.008, 0.14))),
+            Mesh3d(unit_cube.clone()),
             MeshMaterial3d(safety_line_mat.clone()),
-            Transform::from_xyz(-23.0, 0.012, az),
+            Transform::from_xyz(-23.0, 0.012, az).with_scale(Vec3::new(24.0, 0.008, 0.14)),
             NotShadowCaster,
         ));
     }
     for &az in &[-16.4_f32, -9.2] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(16.0, 0.008, 0.14))),
+            Mesh3d(unit_cube.clone()),
             MeshMaterial3d(safety_line_mat.clone()),
-            Transform::from_xyz(19.0, 0.012, az),
+            Transform::from_xyz(19.0, 0.012, az).with_scale(Vec3::new(16.0, 0.008, 0.14)),
             NotShadowCaster,
         ));
     }
     for &ax in &[-3.0_f32, 3.0] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.16, 0.008, 17.5))),
+            Mesh3d(unit_cube.clone()),
             MeshMaterial3d(safety_line_mat.clone()),
-            Transform::from_xyz(ax, 0.012, 16.0),
+            Transform::from_xyz(ax, 0.012, 16.0).with_scale(Vec3::new(0.16, 0.008, 17.5)),
             NotShadowCaster,
         ));
     }
@@ -1030,9 +1040,10 @@ pub fn spawn_warehouse_environment(
         Transform::from_xyz(-5.5, 0.55, -2.0),
     ));
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(2.86, 0.08, 1.86))),
+        Mesh3d(unit_cube.clone()),
         MeshMaterial3d(rust_steel.clone()),
-        Transform::from_xyz(-5.5, 1.08, -2.0),
+        Transform::from_xyz(-5.5, 1.08, -2.0).with_scale(Vec3::new(2.86, 0.08, 1.86)),
+        NotShadowCaster,
     ));
 
     // 5b. Angled Launch Kicker Ramp (-5.6, 0.42, -10.45)
@@ -1044,16 +1055,18 @@ pub fn spawn_warehouse_environment(
     ));
     for sx in [-1.42_f32, 1.42] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.09, 0.28, 3.48))),
+            Mesh3d(unit_cube.clone()),
             MeshMaterial3d(rust_steel.clone()),
             Transform::from_xyz(-5.6 + sx, 0.44, -10.45)
-                .with_rotation(Quat::from_rotation_x(ramp_pitch)),
+                .with_rotation(Quat::from_rotation_x(ramp_pitch))
+                .with_scale(Vec3::new(0.09, 0.28, 3.48)),
+            NotShadowCaster,
         ));
     }
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(2.8, 0.92, 0.50))),
+        Mesh3d(unit_cube.clone()),
         MeshMaterial3d(rust_steel.clone()),
-        Transform::from_xyz(-5.6, 0.46, -12.02),
+        Transform::from_xyz(-5.6, 0.46, -12.02).with_scale(Vec3::new(2.8, 0.92, 0.50)),
     ));
 
     // 5c. Right Shipping Container (6.0, 0.75, -3.5)
@@ -1063,9 +1076,10 @@ pub fn spawn_warehouse_environment(
         Transform::from_xyz(6.0, 0.75, -3.5),
     ));
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(4.52, 0.12, 4.52))),
+        Mesh3d(unit_cube.clone()),
         MeshMaterial3d(rust_steel.clone()),
-        Transform::from_xyz(6.0, 1.48, -3.5),
+        Transform::from_xyz(6.0, 1.48, -3.5).with_scale(Vec3::new(4.52, 0.12, 4.52)),
+        NotShadowCaster,
     ));
 
     // 5d. Container Step-Up Concrete Block (6.0, 0.36, -6.25)
@@ -1075,13 +1089,14 @@ pub fn spawn_warehouse_environment(
         Transform::from_xyz(6.0, 0.36, -6.25),
     ));
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(2.26, 0.06, 1.16))),
+        Mesh3d(unit_cube.clone()),
         MeshMaterial3d(rust_steel.clone()),
-        Transform::from_xyz(6.0, 0.71, -6.25),
+        Transform::from_xyz(6.0, 0.71, -6.25).with_scale(Vec3::new(2.26, 0.06, 1.16)),
+        NotShadowCaster,
     ));
 
     // 5e. Low Steel Parkour Speed-Vault Rail (5.4, 0.48, 2.6)
-    spawn_speed_vault_rail(&mut commands, &mut meshes, &rail_gold, &rust_steel, Vec3::new(5.4, 0.0, 2.6), 2.8, false);
+    spawn_speed_vault_rail(&mut commands, &rail_meshes, &rail_gold, &rust_steel, Vec3::new(5.4, 0.0, 2.6), 2.8, false, true);
 
     // 5f. Back Center Balance Ledge (0.0, 0.35, -13.0)
     commands.spawn((
@@ -1091,9 +1106,10 @@ pub fn spawn_warehouse_environment(
     ));
     for px in [-2.2_f32, 0.0, 2.2] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(1.1, 0.06, 0.9))),
+            Mesh3d(unit_cube.clone()),
             MeshMaterial3d(rust_steel.clone()),
-            Transform::from_xyz(px, 0.72, -13.0),
+            Transform::from_xyz(px, 0.72, -13.0).with_scale(Vec3::new(1.1, 0.06, 0.9)),
+            NotShadowCaster,
         ));
     }
 
@@ -1116,6 +1132,7 @@ pub fn spawn_warehouse_environment(
             Mesh3d(pallet_mesh.clone()),
             MeshMaterial3d(pallet_mat.clone()),
             Transform::from_xyz(x, y, z).with_rotation(Quat::from_rotation_y(yaw)),
+            NotShadowCaster,
         ));
     }
 
@@ -1134,6 +1151,7 @@ pub fn spawn_warehouse_environment(
                 Mesh3d(core_col_foot.clone()),
                 MeshMaterial3d(concrete_mat.clone()),
                 Transform::from_xyz(cx, 0.12, z),
+                NotShadowCaster,
             ));
         }
     }
@@ -1174,9 +1192,11 @@ pub fn spawn_warehouse_environment(
         // Concrete coping cap along the top of every 4.6m masonry dado wall
         if vis_h < 5.0 {
             commands.spawn((
-                Mesh3d(meshes.add(Cuboid::new(wall.size[0] + 0.08, 0.16, wall.size[2] + 0.08))),
+                Mesh3d(unit_cube.clone()),
                 MeshMaterial3d(concrete_mat.clone()),
-                Transform::from_xyz(wall.center[0], 4.68, wall.center[2]),
+                Transform::from_xyz(wall.center[0], 4.68, wall.center[2])
+                    .with_scale(Vec3::new(wall.size[0] + 0.08, 0.16, wall.size[2] + 0.08)),
+                NotShadowCaster,
             ));
         }
     }
@@ -1189,24 +1209,28 @@ pub fn spawn_warehouse_environment(
         Mesh3d(mural_x_mesh.clone()),
         MeshMaterial3d(graffiti_left_mat.clone()),
         Transform::from_xyz(-10.17, 2.25, -0.8),
+        NotShadowCaster,
     ));
     // Central Hall East mural (facing -X into the hall)
     commands.spawn((
         Mesh3d(mural_x_mesh.clone()),
         MeshMaterial3d(graffiti_right_mat.clone()),
         Transform::from_xyz(10.17, 2.25, -1.6),
+        NotShadowCaster,
     ));
     // Central Hall North iconic center mural pier (facing +Z toward spawn!)
     commands.spawn((
         Mesh3d(mural_z_mesh.clone()),
         MeshMaterial3d(graffiti_back_mat.clone()),
         Transform::from_xyz(0.0, 2.25, -20.62),
+        NotShadowCaster,
     ));
     // Central Hall South single centered mural behind character (visible in close-up — zero wallpaper repeat!)
     commands.spawn((
         Mesh3d(mural_z_mesh.clone()),
         MeshMaterial3d(graffiti_left_mat.clone()),
         Transform::from_xyz(0.0, 2.25, 6.62),
+        NotShadowCaster,
     ));
 
     // Twin monumental full-height brick pilasters framing the Central North mural bay up to the 11.4m girder!
@@ -1219,6 +1243,7 @@ pub fn spawn_warehouse_environment(
         ));
     }
     // Brick jamb pilasters anchoring the West & East freight portals cleanly up to the 11.4m girder!
+    let jamb_pilaster = meshes.add(build_world_uv_box_mesh(0.86, 11.4, 0.92, 3.2));
     for &(px, pz) in &[
         (-10.5_f32, -14.65_f32),
         (-10.5, -7.35),
@@ -1226,7 +1251,7 @@ pub fn spawn_warehouse_environment(
         (10.5, -8.15),
     ] {
         commands.spawn((
-            Mesh3d(meshes.add(build_world_uv_box_mesh(0.86, 11.4, 0.92, 3.2))),
+            Mesh3d(jamb_pilaster.clone()),
             MeshMaterial3d(brick_warm_mat.clone()),
             Transform::from_xyz(px, 5.7, pz),
         ));
@@ -1246,9 +1271,9 @@ pub fn spawn_warehouse_environment(
     ];
     for &(pos, sz, along_z) in &portal_headers {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(sz[0], sz[1], sz[2]))),
+            Mesh3d(unit_cube.clone()),
             MeshMaterial3d(rust_steel.clone()),
-            Transform::from_xyz(pos[0], pos[1], pos[2]),
+            Transform::from_xyz(pos[0], pos[1], pos[2]).with_scale(Vec3::from_array(sz)),
         ));
         // Yellow safety clearance trim along the underside of the lintel
         let stripe_sz = if along_z {
@@ -1257,19 +1282,23 @@ pub fn spawn_warehouse_environment(
             [sz[0] - 0.12, 0.14, sz[2] + 0.06]
         };
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(stripe_sz[0], stripe_sz[1], stripe_sz[2]))),
+            Mesh3d(unit_cube.clone()),
             MeshMaterial3d(crane_yellow.clone()),
-            Transform::from_xyz(pos[0], pos[1] - 0.32, pos[2]),
+            Transform::from_xyz(pos[0], pos[1] - 0.32, pos[2])
+                .with_scale(Vec3::from_array(stripe_sz)),
+            NotShadowCaster,
         ));
     }
 
     // Continuous industrial steel clerestory mullions connecting y=4.7m dado/lintels cleanly up to y=11.4m girders!
+    let core_side_girder = meshes.add(Cuboid::new(0.68, 0.72, 28.2));
+    let core_end_girder = meshes.add(Cuboid::new(21.6, 0.80, 0.76));
     let transom_v = meshes.add(Cuboid::new(0.14, 6.4, 0.14));
     let transom_h_side = meshes.add(Cuboid::new(0.14, 0.14, 28.0));
     let transom_h_end = meshes.add(Cuboid::new(21.4, 0.14, 0.14));
     for &x in &[-10.5_f32, 10.5] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.68, 0.72, 28.2))),
+            Mesh3d(core_side_girder.clone()),
             MeshMaterial3d(oxide_red_steel.clone()),
             Transform::from_xyz(x, 11.35, -7.0),
         ));
@@ -1278,6 +1307,7 @@ pub fn spawn_warehouse_environment(
                 Mesh3d(transom_h_side.clone()),
                 MeshMaterial3d(rust_steel.clone()),
                 Transform::from_xyz(x, mh, -7.0),
+                NotShadowCaster,
             ));
         }
         for z_idx in 0..10 {
@@ -1286,12 +1316,13 @@ pub fn spawn_warehouse_environment(
                 Mesh3d(transom_v.clone()),
                 MeshMaterial3d(rust_steel.clone()),
                 Transform::from_xyz(x, 8.0, z),
+                NotShadowCaster,
             ));
         }
     }
     for &z in &[-21.0_f32, 7.0] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(21.6, 0.80, 0.76))),
+            Mesh3d(core_end_girder.clone()),
             MeshMaterial3d(oxide_red_steel.clone()),
             Transform::from_xyz(0.0, 11.35, z),
         ));
@@ -1300,6 +1331,7 @@ pub fn spawn_warehouse_environment(
                 Mesh3d(transom_h_end.clone()),
                 MeshMaterial3d(rust_steel.clone()),
                 Transform::from_xyz(0.0, mh, z),
+                NotShadowCaster,
             ));
         }
         for gx in -4..=4 {
@@ -1307,6 +1339,7 @@ pub fn spawn_warehouse_environment(
                 Mesh3d(transom_v.clone()),
                 MeshMaterial3d(rust_steel.clone()),
                 Transform::from_xyz(gx as f32 * 2.1, 8.0, z),
+                NotShadowCaster,
             ));
         }
     }
@@ -1324,25 +1357,36 @@ pub fn spawn_warehouse_environment(
     let win_mullion_h_side = meshes.add(Cuboid::new(0.12, 0.12, 7.8));
 
     for &wx in &[WORLD_MIN_X, WORLD_MAX_X] {
+        // Sun shines along (-30, -34, -28): West outer wall (wx < 0) casts shadows off-world!
+        let down_sun = wx < 0.0;
         // Continuous weathered brick dado wall (0..4.4m) + upper cornice band (10.4..11.8m)
-        commands.spawn((
+        let mut e_low = commands.spawn((
             Mesh3d(outer_lower_side.clone()),
             MeshMaterial3d(brick_wall_mat.clone()),
             Transform::from_xyz(wx, 2.20, -15.0),
         ));
-        commands.spawn((
+        if down_sun {
+            e_low.insert(NotShadowCaster);
+        }
+        let mut e_up = commands.spawn((
             Mesh3d(outer_upper_beam_side.clone()),
             MeshMaterial3d(brick_warm_mat.clone()),
             Transform::from_xyz(wx, 11.1, -15.0),
         ));
+        if down_sun {
+            e_up.insert(NotShadowCaster);
+        }
         // 8 tall industrial window bays separated by monumental brick pilasters
         for bay in 0..=8 {
             let pz = -55.0 + bay as f32 * 10.0;
-            commands.spawn((
+            let mut e_pier = commands.spawn((
                 Mesh3d(outer_pier_side.clone()),
                 MeshMaterial3d(brick_warm_mat.clone()),
                 Transform::from_xyz(wx, 5.8, pz),
             ));
+            if down_sun {
+                e_pier.insert(NotShadowCaster);
+            }
             if bay < 8 {
                 let wz = pz + 5.0;
                 for mv in [-2.6_f32, 0.0, 2.6] {
@@ -1350,6 +1394,7 @@ pub fn spawn_warehouse_environment(
                         Mesh3d(win_mullion_v.clone()),
                         MeshMaterial3d(rust_steel.clone()),
                         Transform::from_xyz(wx, 7.4, wz + mv),
+                        NotShadowCaster,
                     ));
                 }
                 for mh in [5.8_f32, 7.4, 9.0] {
@@ -1357,6 +1402,7 @@ pub fn spawn_warehouse_environment(
                         Mesh3d(win_mullion_h_side.clone()),
                         MeshMaterial3d(rust_steel.clone()),
                         Transform::from_xyz(wx, mh, wz),
+                        NotShadowCaster,
                     ));
                 }
             }
@@ -1370,23 +1416,34 @@ pub fn spawn_warehouse_environment(
     let win_mullion_h_end = meshes.add(Cuboid::new(8.2, 0.12, 0.12));
 
     for &wz in &[WORLD_MIN_Z, WORLD_MAX_Z] {
-        commands.spawn((
+        // Sun shines along (-30, -34, -28): North outer wall (wz < 0) casts shadows off-world!
+        let down_sun = wz < 0.0;
+        let mut e_low = commands.spawn((
             Mesh3d(outer_lower_end.clone()),
             MeshMaterial3d(brick_wall_mat.clone()),
             Transform::from_xyz(0.0, 2.20, wz),
         ));
-        commands.spawn((
+        if down_sun {
+            e_low.insert(NotShadowCaster);
+        }
+        let mut e_up = commands.spawn((
             Mesh3d(outer_upper_beam_end.clone()),
             MeshMaterial3d(brick_warm_mat.clone()),
             Transform::from_xyz(0.0, 11.1, wz),
         ));
+        if down_sun {
+            e_up.insert(NotShadowCaster);
+        }
         for bay in 0..=7 {
             let px = -37.0 + bay as f32 * 10.57;
-            commands.spawn((
+            let mut e_pier = commands.spawn((
                 Mesh3d(outer_pier_end.clone()),
                 MeshMaterial3d(brick_warm_mat.clone()),
                 Transform::from_xyz(px, 5.8, wz),
             ));
+            if down_sun {
+                e_pier.insert(NotShadowCaster);
+            }
             if bay < 7 {
                 let cx = px + 5.285;
                 for mv in [-2.6_f32, 0.0, 2.6] {
@@ -1394,6 +1451,7 @@ pub fn spawn_warehouse_environment(
                         Mesh3d(win_mullion_v.clone()),
                         MeshMaterial3d(rust_steel.clone()),
                         Transform::from_xyz(cx + mv, 7.4, wz),
+                        NotShadowCaster,
                     ));
                 }
                 for mh in [5.8_f32, 7.4, 9.0] {
@@ -1401,24 +1459,28 @@ pub fn spawn_warehouse_environment(
                         Mesh3d(win_mullion_h_end.clone()),
                         MeshMaterial3d(rust_steel.clone()),
                         Transform::from_xyz(cx, mh, wz),
+                        NotShadowCaster,
                     ));
                 }
             }
         }
     }
 
-    // Monumental Soaring North High-Bay Gable Clerestory (z = -56.0, x in [-14,+14], y = 11.6..16.5m)
+    // Monumental Soaring North High-Bay Gable Clerestory (z = -56.0, down-sun outer perimeter)
+    let gable_pier = meshes.add(build_world_uv_box_mesh(1.2, 5.4, 0.96, 3.2));
     for &gx in &[-13.8_f32, 13.8] {
         commands.spawn((
-            Mesh3d(meshes.add(build_world_uv_box_mesh(1.2, 5.4, 0.96, 3.2))),
+            Mesh3d(gable_pier.clone()),
             MeshMaterial3d(brick_warm_mat.clone()),
             Transform::from_xyz(gx, 14.1, WORLD_MIN_Z),
+            NotShadowCaster,
         ));
     }
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(28.4, 0.85, 0.92))),
+        Mesh3d(unit_cube.clone()),
         MeshMaterial3d(oxide_red_steel.clone()),
-        Transform::from_xyz(0.0, 16.4, WORLD_MIN_Z),
+        Transform::from_xyz(0.0, 16.4, WORLD_MIN_Z).with_scale(Vec3::new(28.4, 0.85, 0.92)),
+        NotShadowCaster,
     ));
     let tall_gable_mullion = meshes.add(Cuboid::new(0.16, 4.6, 0.16));
     for mx in -4..=4 {
@@ -1426,6 +1488,7 @@ pub fn spawn_warehouse_environment(
             Mesh3d(tall_gable_mullion.clone()),
             MeshMaterial3d(rust_steel.clone()),
             Transform::from_xyz(mx as f32 * 2.9, 14.0, WORLD_MIN_Z),
+            NotShadowCaster,
         ));
     }
 
@@ -1435,16 +1498,19 @@ pub fn spawn_warehouse_environment(
         Mesh3d(wing_mural_x.clone()),
         MeshMaterial3d(graffiti_left_mat.clone()),
         Transform::from_xyz(-38.55, 2.25, -10.0),
+        NotShadowCaster,
     ));
     commands.spawn((
         Mesh3d(meshes.add(build_mural_panel_mesh(0.06, 1.48, 5.8))),
         MeshMaterial3d(graffiti_right_mat.clone()),
         Transform::from_xyz(38.55, 3.58, -7.0),
+        NotShadowCaster,
     ));
     commands.spawn((
         Mesh3d(meshes.add(build_mural_panel_mesh(7.2, 3.9, 0.06))),
         MeshMaterial3d(graffiti_back_mat.clone()),
         Transform::from_xyz(0.0, 2.25, -55.55),
+        NotShadowCaster,
     ));
 
     // -------------------------------------------------------------------------
@@ -1452,18 +1518,21 @@ pub fn spawn_warehouse_environment(
     // -------------------------------------------------------------------------
     for col in wing_columns() {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(col.size[0], col.size[1], col.size[2]))),
+            Mesh3d(unit_cube.clone()),
             MeshMaterial3d(if col.size[1] > 14.0 {
                 oxide_red_steel.clone()
             } else {
                 rust_steel.clone()
             }),
-            Transform::from_xyz(col.center[0], col.center[1], col.center[2]),
+            Transform::from_xyz(col.center[0], col.center[1], col.center[2])
+                .with_scale(Vec3::from_array(col.size)),
         ));
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(col.size[0] + 0.28, 0.26, col.size[2] + 0.28))),
+            Mesh3d(unit_cube.clone()),
             MeshMaterial3d(concrete_mat.clone()),
-            Transform::from_xyz(col.center[0], 0.13, col.center[2]),
+            Transform::from_xyz(col.center[0], 0.13, col.center[2])
+                .with_scale(Vec3::new(col.size[0] + 0.28, 0.26, col.size[2] + 0.28)),
+            NotShadowCaster,
         ));
     }
 
@@ -1473,12 +1542,13 @@ pub fn spawn_warehouse_environment(
             let len = if along_z { solid.size[2] } else { solid.size[0] };
             spawn_speed_vault_rail(
                 &mut commands,
-                &mut meshes,
+                &rail_meshes,
                 &rail_gold,
                 &rust_steel,
                 Vec3::new(solid.center[0], solid.center[1] - solid.size[1] * 0.5, solid.center[2]),
                 len,
                 along_z,
+                true,
             );
             continue;
         }
@@ -1511,12 +1581,14 @@ pub fn spawn_warehouse_environment(
                 let side_off = Quat::from_rotation_y(solid.yaw)
                     * Vec3::new(sign * (solid.size[0] * 0.5 + 0.02), 0.02, 0.0);
                 commands.spawn((
-                    Mesh3d(meshes.add(Cuboid::new(0.09, solid.size[1] + 0.05, solid.size[2] + 0.04))),
+                    Mesh3d(unit_cube.clone()),
                     MeshMaterial3d(rust_steel.clone()),
                     Transform::from_translation(
                         Vec3::new(solid.center[0], solid.center[1], solid.center[2]) + side_off,
                     )
-                    .with_rotation(rot),
+                    .with_rotation(rot)
+                    .with_scale(Vec3::new(0.09, solid.size[1] + 0.05, solid.size[2] + 0.04)),
+                    NotShadowCaster,
                 ));
             }
             continue;
@@ -1544,14 +1616,16 @@ pub fn spawn_warehouse_environment(
             SolidStyle::ContainerRed | SolidStyle::ContainerTeal | SolidStyle::ContainerOchre
         ) {
             commands.spawn((
-                Mesh3d(meshes.add(Cuboid::new(solid.size[0] + 0.08, 0.10, solid.size[2] + 0.08))),
+                Mesh3d(unit_cube.clone()),
                 MeshMaterial3d(rust_steel.clone()),
                 Transform::from_xyz(
                     solid.center[0],
                     solid.center[1] + solid.size[1] * 0.5 - 0.04,
                     solid.center[2],
                 )
-                .with_rotation(rot),
+                .with_rotation(rot)
+                .with_scale(Vec3::new(solid.size[0] + 0.08, 0.10, solid.size[2] + 0.08)),
+                NotShadowCaster,
             ));
         }
     }
@@ -1564,7 +1638,7 @@ pub fn spawn_warehouse_environment(
         (Vec3::new(20.4, 2.80, -4.4), 2.8, true),
     ];
     for &(base, len, along_z) in &mez_rail_segments {
-        spawn_speed_vault_rail(&mut commands, &mut meshes, &rail_gold, &rust_steel, base, len, along_z);
+        spawn_speed_vault_rail(&mut commands, &rail_meshes, &rail_gold, &rust_steel, base, len, along_z, false);
     }
 
     // Overhead industrial steel pipe bridge spanning from SE Boiler Silos into the East Mezzanine
@@ -1580,32 +1654,55 @@ pub fn spawn_warehouse_environment(
     ));
 
     // Static Cylinders (SE Boiler Silos, South Plaza Yellow Bollards, Wing Barrels)
+    let bollard_mesh = meshes.add(Cylinder::new(0.16, 0.92));
+    let silo_155_mesh = meshes.add(Cylinder::new(1.55, 6.4));
+    let silo_135_mesh = meshes.add(Cylinder::new(1.35, 5.6));
+    let silo_ring_155 = meshes.add(Cylinder::new(1.63, 0.16));
+    let silo_ring_135 = meshes.add(Cylinder::new(1.43, 0.16));
+    let unit_sphere = meshes.add(Sphere::new(1.0));
     for cyl in complex_cylinders() {
-        let mat = match cyl.style {
-            CylinderStyle::BarrelTeal => barrel_teal.clone(),
-            CylinderStyle::BarrelOchre => barrel_ochre.clone(),
-            CylinderStyle::YellowBollard => crane_yellow.clone(),
-            CylinderStyle::BoilerSilo => silo_steel_mat.clone(),
+        let (mat, mesh_handle, is_silo) = match cyl.style {
+            CylinderStyle::BarrelTeal => (barrel_teal.clone(), barrel_mesh.clone(), false),
+            CylinderStyle::BarrelOchre => (barrel_ochre.clone(), barrel_mesh.clone(), false),
+            CylinderStyle::YellowBollard => (crane_yellow.clone(), bollard_mesh.clone(), false),
+            CylinderStyle::BoilerSilo => {
+                let m = if cyl.radius > 1.45 {
+                    silo_155_mesh.clone()
+                } else {
+                    silo_135_mesh.clone()
+                };
+                (silo_steel_mat.clone(), m, true)
+            }
         };
-        commands.spawn((
-            Mesh3d(meshes.add(Cylinder::new(cyl.radius, cyl.height))),
+        let mut e_cyl = commands.spawn((
+            Mesh3d(mesh_handle),
             MeshMaterial3d(mat),
             Transform::from_xyz(cyl.center[0], cyl.center[1], cyl.center[2]),
         ));
-        if cyl.style == CylinderStyle::BoilerSilo {
+        if !is_silo {
+            e_cyl.insert(NotShadowCaster);
+        }
+        if is_silo {
             // Riveted steel band rings & top dome cap on each boiler silo
+            let ring_mesh = if cyl.radius > 1.45 {
+                silo_ring_155.clone()
+            } else {
+                silo_ring_135.clone()
+            };
             for ry in [1.4_f32, 3.4, 5.4] {
                 commands.spawn((
-                    Mesh3d(meshes.add(Cylinder::new(cyl.radius + 0.08, 0.16))),
+                    Mesh3d(ring_mesh.clone()),
                     MeshMaterial3d(rust_steel.clone()),
                     Transform::from_xyz(cyl.center[0], ry, cyl.center[2]),
+                    NotShadowCaster,
                 ));
             }
             commands.spawn((
-                Mesh3d(meshes.add(Sphere::new(cyl.radius))),
+                Mesh3d(unit_sphere.clone()),
                 MeshMaterial3d(silo_steel_mat.clone()),
                 Transform::from_xyz(cyl.center[0], cyl.height, cyl.center[2])
-                    .with_scale(Vec3::new(1.0, 0.42, 1.0)),
+                    .with_scale(Vec3::new(cyl.radius, cyl.radius * 0.42, cyl.radius)),
+                NotShadowCaster,
             ));
         }
     }
@@ -1703,12 +1800,14 @@ pub fn spawn_warehouse_environment(
             Mesh3d(core_purlin.clone()),
             MeshMaterial3d(rust_steel.clone()),
             Transform::from_xyz(px, py, -7.0),
+            NotShadowCaster,
         ));
     }
     // Central Hall high crane runway girders
+    let core_crane_girder = meshes.add(Cuboid::new(0.85, 0.34, 28.0));
     for &cx in &[-9.1_f32, 9.1] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.85, 0.34, 28.0))),
+            Mesh3d(core_crane_girder.clone()),
             MeshMaterial3d(oxide_red_steel.clone()),
             Transform::from_xyz(cx, 6.4, -7.0),
         ));
@@ -1774,17 +1873,19 @@ pub fn spawn_warehouse_environment(
         ));
     }
     // Crane runway rails running full length of North High-Bay Nave
+    let nave_crane_rail = meshes.add(Cuboid::new(0.70, 0.72, 34.5));
     for &rx in &[-13.0_f32, 13.0] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.70, 0.72, 34.5))),
+            Mesh3d(nave_crane_rail.clone()),
             MeshMaterial3d(oxide_red_steel.clone()),
             Transform::from_xyz(rx, 11.8, -38.5),
         ));
     }
     // GIANT YELLOW OVERHEAD BRIDGE CRANE spanning the North High-Bay Nave at z = -35.5!
+    let bridge_crane_girder = meshes.add(Cuboid::new(26.2, 1.05, 0.56));
     for &dz in &[-0.95_f32, 0.95] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(26.2, 1.05, 0.56))),
+            Mesh3d(bridge_crane_girder.clone()),
             MeshMaterial3d(crane_yellow.clone()),
             Transform::from_xyz(0.0, 12.6, -35.5 + dz),
         ));
@@ -1795,9 +1896,10 @@ pub fn spawn_warehouse_environment(
         MeshMaterial3d(rust_steel.clone()),
         Transform::from_xyz(2.8, 13.2, -35.5),
     ));
+    let crane_cable = meshes.add(Cylinder::new(0.04, 4.4));
     for &ox in &[-0.35_f32, 0.35] {
         commands.spawn((
-            Mesh3d(meshes.add(Cylinder::new(0.04, 4.4))),
+            Mesh3d(crane_cable.clone()),
             MeshMaterial3d(rust_steel.clone()),
             Transform::from_xyz(2.8 + ox, 10.6, -35.5),
             NotShadowCaster,
@@ -1819,6 +1921,7 @@ pub fn spawn_warehouse_environment(
                 Mesh3d(wing_truss.clone()),
                 MeshMaterial3d(rust_steel.clone()),
                 Transform::from_xyz(wx, 11.1, z),
+                NotShadowCaster,
             ));
         }
     }
@@ -1851,9 +1954,10 @@ pub fn spawn_warehouse_environment(
         ));
     }
     // South Loading Dock Plaza Roof Trusses & Canopy
+    let south_dock_truss = meshes.add(Cuboid::new(27.6, 0.34, 0.32));
     for &z in &[13.5_f32, 23.5] {
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(27.6, 0.34, 0.32))),
+            Mesh3d(south_dock_truss.clone()),
             MeshMaterial3d(rust_steel.clone()),
             Transform::from_xyz(0.0, 10.1, z),
         ));
@@ -2039,9 +2143,20 @@ pub fn spawn_warehouse_environment(
             ..default()
         },
         CascadeShadowConfigBuilder {
+            // Bevy 0.15 WebGL2 caps directional lights at MAX_CASCADES_PER_LIGHT = 1;
+            // configuring >1 cascades causes Bevy to drop cascades 1..N and cut off all
+            // shadows at first_cascade_far_bound (14m). On WebGL2 use 1 crisp dynamic near
+            // cascade here, seamlessly handed off to the baked coarse static warehouse
+            // shadow map (src/far_shadow.rs) beyond 28m so shadows never pop in while moving.
+            #[cfg(target_arch = "wasm32")]
+            num_cascades: 1,
+            #[cfg(not(target_arch = "wasm32"))]
             num_cascades: 4,
             minimum_distance: 0.1,
-            maximum_distance: 92.0,
+            #[cfg(target_arch = "wasm32")]
+            maximum_distance: 28.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            maximum_distance: 150.0,
             first_cascade_far_bound: 14.0,
             overlap_proportion: 0.25,
         }
@@ -2050,19 +2165,20 @@ pub fn spawn_warehouse_environment(
     ));
 
     // Subtle regional fill lights giving each architectural wing warm industrial lamp / sky atmosphere
+    // (tightened per-wing ranges so Central Hall pixels evaluate 2 clustered lights instead of 5-6)
     let fills: [(Vec3, Color, f32, f32); 7] = [
         // Central Main Hall warm floor-bounce & cool clerestory balance
-        (Vec3::new(1.2, 3.8, -4.0), Color::srgb(1.0, 0.91, 0.74), 380_000.0, 22.0),
-        (Vec3::new(0.0, 7.5, -18.5), Color::srgb(0.72, 0.86, 0.98), 520_000.0, 28.0),
+        (Vec3::new(1.2, 3.8, -4.0), Color::srgb(1.0, 0.91, 0.74), 380_000.0, 18.0),
+        (Vec3::new(0.0, 7.5, -18.5), Color::srgb(0.72, 0.86, 0.98), 520_000.0, 20.0),
         // North High-Bay Crane Nave backlit north gable sky glow & warm stage bounce
-        (Vec3::new(0.0, 9.0, -49.0), Color::srgb(0.76, 0.88, 1.0), 950_000.0, 42.0),
-        (Vec3::new(0.0, 6.5, -36.5), Color::srgb(1.0, 0.89, 0.70), 620_000.0, 34.0),
+        (Vec3::new(0.0, 9.0, -49.0), Color::srgb(0.76, 0.88, 1.0), 950_000.0, 28.0),
+        (Vec3::new(0.0, 6.5, -36.5), Color::srgb(1.0, 0.89, 0.70), 620_000.0, 22.0),
         // West Container Canyon warm afternoon bounce
-        (Vec3::new(-24.0, 6.5, -8.0), Color::srgb(1.0, 0.88, 0.68), 680_000.0, 36.0),
+        (Vec3::new(-24.0, 6.5, -8.0), Color::srgb(1.0, 0.88, 0.68), 680_000.0, 24.0),
         // East Machine Shop warm pendant glow under & over the Mezzanine
-        (Vec3::new(26.0, 6.5, -7.0), Color::srgb(1.0, 0.86, 0.64), 680_000.0, 36.0),
+        (Vec3::new(26.0, 6.5, -7.0), Color::srgb(1.0, 0.86, 0.64), 680_000.0, 24.0),
         // South Covered Loading Dock cool daylight plaza fill
-        (Vec3::new(0.0, 6.0, 17.0), Color::srgb(0.84, 0.91, 0.98), 580_000.0, 32.0),
+        (Vec3::new(0.0, 6.0, 17.0), Color::srgb(0.84, 0.91, 0.98), 580_000.0, 22.0),
     ];
     for (pos, color, intensity, range) in fills {
         commands.spawn((
@@ -2078,43 +2194,61 @@ pub fn spawn_warehouse_environment(
     }
 }
 
+/// Shared primitive mesh handles reused across all 14 parkour speed-vault & mezzanine rails.
+struct RailMeshes {
+    top_unit: Handle<Mesh>,
+    mid_unit: Handle<Mesh>,
+    leg: Handle<Mesh>,
+    foot: Handle<Mesh>,
+}
+
 /// Spawns a human-scale yellow-topped steel parkour speed-vault rail (0.96m tall) matching its collider.
 fn spawn_speed_vault_rail(
     commands: &mut Commands,
-    meshes: &mut ResMut<Assets<Mesh>>,
+    rail_meshes: &RailMeshes,
     rail_gold: &Handle<PainterlyMaterial>,
     rust_steel: &Handle<PainterlyMaterial>,
     base_center: Vec3,
     length: f32,
     along_z: bool,
+    cast_top_shadow: bool,
 ) {
     let yaw = if along_z { std::f32::consts::FRAC_PI_2 } else { 0.0 };
     let rot_y = Quat::from_rotation_y(yaw);
     let top_bar_rot = rot_y * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
 
-    commands.spawn((
-        Mesh3d(meshes.add(Cylinder::new(0.055, length))),
+    let mut top_ent = commands.spawn((
+        Mesh3d(rail_meshes.top_unit.clone()),
         MeshMaterial3d(rail_gold.clone()),
         Transform::from_translation(base_center + Vec3::new(0.0, 0.91, 0.0))
-            .with_rotation(top_bar_rot),
+            .with_rotation(top_bar_rot)
+            .with_scale(Vec3::new(1.0, length, 1.0)),
     ));
+    if !cast_top_shadow {
+        top_ent.insert(NotShadowCaster);
+    }
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(length - 0.14, 0.06, 0.06))),
+        Mesh3d(rail_meshes.mid_unit.clone()),
         MeshMaterial3d(rust_steel.clone()),
-        Transform::from_translation(base_center + Vec3::new(0.0, 0.45, 0.0)).with_rotation(rot_y),
+        Transform::from_translation(base_center + Vec3::new(0.0, 0.45, 0.0))
+            .with_rotation(rot_y)
+            .with_scale(Vec3::new((length - 0.14).max(0.1), 1.0, 1.0)),
+        NotShadowCaster,
     ));
     let leg_half = (length * 0.5 - 0.16).max(0.25);
     for sign in [-1.0_f32, 1.0] {
         let local_off = rot_y * Vec3::new(sign * leg_half, 0.0, 0.0);
         commands.spawn((
-            Mesh3d(meshes.add(Cylinder::new(0.048, 0.92))),
+            Mesh3d(rail_meshes.leg.clone()),
             MeshMaterial3d(rust_steel.clone()),
             Transform::from_translation(base_center + local_off + Vec3::new(0.0, 0.46, 0.0)),
+            NotShadowCaster,
         ));
         commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(0.28, 0.05, 0.28))),
+            Mesh3d(rail_meshes.foot.clone()),
             MeshMaterial3d(rust_steel.clone()),
             Transform::from_translation(base_center + local_off + Vec3::new(0.0, 0.025, 0.0)),
+            NotShadowCaster,
         ));
     }
 }

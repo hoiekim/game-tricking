@@ -473,3 +473,170 @@ fn the_jump_after_a_cartwheel_is_as_high_as_what_is_left_of_it() {
     assert!(jumps.windows(2).all(|j| j[1].0 < j[0].0 + 0.1), "less of it can't give a higher jump: {jumps:?}");
     assert!(jumps[4].0 < 2.3 && !jumps[4].1, "from a stop at most a small hop, and no flip: {jumps:?}");
 }
+
+/// A key and when it is held, by the clock on the wall (s).
+type Keys = &'static [(char, f32, f32)];
+
+/// The keys of two recorded plays from standing: b(end), h(ands down), q (head to the left), space and t(uck). In both,
+/// Space comes when the hands have just left the floor and the feet are not down yet. (The second player fell before
+/// the jump. The tuck is the one that the first pressed next, for a cart-front.)
+const RECORDED: [Keys; 2] = [
+    &[('b', 0.083, 3.533), ('h', 0.183, 3.583), ('q', 3.8, 4.217), (' ', 4.05, 4.217), (' ', 4.483, 4.583), (' ', 5.217, 5.417), ('t', 6.45, 7.0), ('t', 8.45, 12.733), ('q', 12.283, 13.283)],
+    &[('b', 0.0, 0.15), ('b', 0.2, 3.05), ('h', 0.2, 0.85), ('h', 0.9, 3.0), ('q', 4.283, 5.133), (' ', 5.05, 5.133), ('t', 8.45, 12.733)],
+];
+
+/// How low the hips come between the hands and the jump (m), how high after it, and whether the body falls.
+fn replay(play: Keys, rate: f32) -> (f32, f32, bool) {
+    let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+    let mut d = TrickDetector::new(100.0);
+    // As in the game: a slow screen makes the game run slower, not in bigger steps.
+    let real = (1.0 / rate).min(1.0 / 30.0);
+    let (mut low, mut high, mut over, mut fell) = (9.0f32, 0.0f32, false, false);
+    for f in -(rate as i32)..(18.0 * rate) as i32 {
+        let t = f as f32 / rate;
+        let on = |k: char| play.iter().any(|x| x.0 == k && (x.1..x.2).contains(&t));
+        let i = LimbInput {
+            torso_pitch: if on('b') { 1.0 } else { 0.0 },
+            arm_raise: if on('h') { -1.0 } else { 0.0 },
+            head_turn: if on('q') { -1.0 } else { 0.0 },
+            push_off: on(' '),
+            arm_tuck: on('t'),
+            ..Default::default()
+        };
+        let sim = d.time_scale * real;
+        let now = w.step(sim, i);
+        d.update(real, sim, &now, &i);
+        over |= now.torso_up_dot < -0.8;
+        fell |= now.fall_phase.is_down();
+        if over && !w.cartwheel.full_flight && high == 0.0 {
+            low = low.min(now.pelvis_pos[1]);
+        }
+        if w.cartwheel.full_flight {
+            high = high.max(now.pelvis_pos[1]);
+        }
+    }
+    assert!(over, "no cartwheel at {rate} pictures a second");
+    (low, high, fell)
+}
+
+#[test]
+fn the_recorded_cartwheels_from_standing_come_all_the_way_up() {
+    // The second play sank to 0.2 m and fell, and the first sank to 0.34 m and jumped to 1.5 m from there.
+    for (n, play) in RECORDED.into_iter().enumerate() {
+        for rate in [18.0, 20.0, 22.0, 25.0, 30.0, 45.0, 60.0] {
+            let (low, high, fell) = replay(play, rate);
+            println!("play {n}, {rate}: hips down to {low:.2} m, up to {high:.2} m");
+            assert!(!fell, "play {n} falls at {rate} pictures a second");
+            assert!(low > 0.60, "play {n} at {rate} pictures a second: the hips sink to {low:.2} m");
+        }
+    }
+}
+
+/// A cartwheel from standing, bent (0) or rolled to one side (-1 or 1), with the push at `push` (s).
+fn from_standing(side: f32, push: f32, held: Held) -> impl Fn(f32) -> LimbInput {
+    move |t| {
+        let after = (0.0..0.95).contains(&(t - push));
+        LimbInput {
+            torso_pitch: if side == 0.0 && t < 0.65 { 1.0 } else { 0.0 },
+            torso_roll: if t < 0.65 { side } else { 0.0 },
+            arm_raise: if (0.1..0.65).contains(&t) { -1.0 } else { 0.0 },
+            push_off: (push..push + 0.05).contains(&t),
+            head_turn: if after { held.head } else { 0.0 },
+            arm_tuck: after && held.tuck,
+            ..Default::default()
+        }
+    }
+}
+
+#[test]
+fn a_push_at_any_moment_of_a_cartwheel_from_standing_never_makes_it_fall() {
+    let mut falls = vec![];
+    for side in [-1.0, 0.0, 1.0] {
+        for k in 0..12 {
+            let push = 0.56 + k as f32 * 0.045;
+            for (rate, experience) in [(30.0, 0.0), (60.0, 0.0), (60.0, 55.0)] {
+                if fly(from_standing(side, push, NOTHING), rate, experience).fell {
+                    falls.push((side, push, rate, experience));
+                }
+            }
+        }
+    }
+    assert!(falls.iter().all(|f| f.0 != 0.0), "bent over from standing: {falls:?}");
+    assert!(falls.len() <= 3, "{} of 108: {falls:?}", falls.len());
+}
+
+/// Where the hands are, seen from the chest (m; left is negative, forward is negative in the last number).
+fn hands_on_the_trunk(w: &ParkourWorld) -> [Vector<f32>; 2] {
+    let chest = *w.rigid_body_set[w.part_handle(BodyPart::Torso)].position();
+    [BodyPart::LeftForearm, BodyPart::RightForearm]
+        .map(|arm| chest.inverse_transform_point(&Point::from(w.distal_point(arm, vector![0.0, -0.17, 0.0]))).coords)
+}
+
+#[test]
+fn head_and_tuck_take_both_hands_to_that_side_of_the_trunk() {
+    let jump = |head: f32| move |t: f32| {
+        let on = (0.4..1.45).contains(&t);
+        LimbInput { push_off: (0.3..0.4).contains(&t), arm_tuck: on, head_turn: if on { head } else { 0.0 }, ..Default::default() }
+    };
+    for head in [-1.0f32, 1.0] {
+        let held = Held { head, tuck: true, ..NOTHING };
+        let tricks: [(&str, Box<dyn Fn(f32) -> LimbInput>); 3] = [
+            ("cart-full out of a run", Box::new(move |t| keys(t, head, held))),
+            ("cart-full from standing", Box::new(from_standing(0.0, 0.9, held))),
+            ("turn in a jump", Box::new(jump(head))),
+        ];
+        for (name, input) in tricks {
+            let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+            let (mut there, mut since, mut at) = (0.0, 0, [0.0; 2]);
+            for f in 0..150 {
+                let i = input(f as f32 / 60.0);
+                let now = w.step(1.0 / 60.0, i);
+                let both = i.arm_tuck && i.head_turn != 0.0 && !now.feet_grounded && !now.hands_grounded;
+                since = if both { since + 1 } else { 0 };
+                // (The arms need a moment to get there.)
+                if since > 10 {
+                    let [l, r] = hands_on_the_trunk(&w);
+                    let (near, far) = if head < 0.0 { (l, r) } else { (r, l) };
+                    there += 1.0;
+                    (at[0], at[1]) = (at[0] + near.x * head, at[1] + far.x * head);
+                }
+            }
+            let [near, far] = at.map(|x| x / there);
+            println!("{name}, head {head}: hands {near:.2} and {far:.2} m to that side, over {there} pictures");
+            assert!(there > 8.0, "{name}, head {head}: never in the air with both for long");
+            assert!(near > 0.15 && far > 0.02, "{name}, head {head}: hands {near:.2} and {far:.2} m to that side");
+        }
+    }
+}
+
+/// The keys of a recorded full twist from standing: the tuck may come up to a fifth of a second after the push.
+#[test]
+fn a_full_twist_from_standing_lands_also_when_the_tuck_comes_late() {
+    let (mut fell, mut tries) = (Vec::new(), 0);
+    for (side, rate) in [(-1.0f32, 30.0f32), (1.0, 30.0), (-1.0, 60.0), (1.0, 60.0)] {
+        for push in [0.80f32, 0.85, 0.90, 0.95] {
+            for later in [0.0f32, 0.1, 0.2] {
+                let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+                let mut falls = false;
+                for f in 0..(4.0 * rate) as usize {
+                    let t = f as f32 / rate - 0.5;
+                    let on = |from: f32, to: f32| (from..to).contains(&t);
+                    let input = LimbInput {
+                        torso_pitch: if on(0.0, 0.615) { 1.0 } else { 0.0 },
+                        arm_raise: if on(0.033, 0.865) { -1.0 } else { 0.0 },
+                        head_turn: if on(push - 0.16, push + 0.74) { side } else { 0.0 },
+                        push_off: on(push, push + 0.05),
+                        arm_tuck: on(push + later, push + 0.74),
+                        ..Default::default()
+                    };
+                    falls |= w.step(1.0 / rate, input).fall_phase.is_down() && t > 0.5;
+                }
+                tries += 1;
+                if falls {
+                    fell.push((side, rate, push, later));
+                }
+            }
+        }
+    }
+    assert!(fell.len() * 20 <= tries, "{} of {tries} fall: {fell:?}", fell.len());
+}

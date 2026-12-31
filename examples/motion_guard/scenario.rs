@@ -524,7 +524,7 @@ pub const SCENARIOS: &[Scenario] = &[
         keys: |m| match m.t {
             t if t < 0.40 => go(0.0, 1.0),
             t if t < 0.54 => LimbInput { torso_pitch: 1.0, push_off: true, ..go(0.0, 1.0) },
-            t if t < 1.02 => LimbInput { torso_pitch: 1.0, arm_tuck: true, ..none() },
+            t if t < 1.12 => LimbInput { torso_pitch: 1.0, arm_tuck: true, ..none() },
             _ => none(),
         },
         kind: Kind::Trick(Name::Frontflip),
@@ -539,7 +539,7 @@ pub const SCENARIOS: &[Scenario] = &[
         seconds: 2.4,
         keys: |m| match m.t {
             t if t < 0.14 => LimbInput { torso_pitch: -1.0, arm_raise: 1.0, push_off: true, ..none() },
-            t if t < 0.84 => LimbInput { torso_pitch: -1.0, arm_tuck: true, ..none() },
+            t if t < 0.96 => LimbInput { torso_pitch: -1.0, arm_tuck: true, ..none() },
             _ => none(),
         },
         kind: Kind::Trick(Name::Backflip),
@@ -580,21 +580,25 @@ pub const SCENARIOS: &[Scenario] = &[
     },
     Scenario {
         id: "wall-kick-flip",
-        place: Place::Warehouse([-8.2, 0.94, 2.0]),
+        place: Place::Warehouse([-5.2, 0.94, 2.0]),
         throw: None,
         warm: 0.0,
-        seconds: 3.0,
+        seconds: 3.4,
         keys: |m| {
-            let kicked = *m.memory > 0.0;
-            match m.t {
-                t if t < 0.28 => go(-1.0, 0.0),
-                t if t < 0.40 => LimbInput { push_off: true, ..go(-1.0, 0.0) },
-                _ if !kicked && !m.before.feet_grounded && m.before.wall_contact => {
-                    *m.memory = 1.0;
-                    LimbInput { torso_pitch: -1.0, push_off: true, ..none() }
-                }
-                _ if kicked && !m.before.feet_grounded && m.before.pelvis_vel[1] > -2.0 => {
-                    LimbInput { torso_pitch: -1.0, arm_tuck: true, ..none() }
+            // (When the jump and then the kick were pressed.)
+            let x = m.before.pelvis_pos[0];
+            if *m.memory == 0.0 && x < -6.7 {
+                *m.memory = m.t;
+            }
+            if *m.memory > 0.0 && m.t > *m.memory + 0.14 && !m.before.feet_grounded && x < -9.2 {
+                *m.memory = -m.t;
+            }
+            let since = m.t - m.memory.abs();
+            match *m.memory {
+                j if j == 0.0 => go(-1.0, 0.0),
+                j if j > 0.0 && since < 0.12 => LimbInput { push_off: true, ..go(-1.0, 0.0) },
+                k if k < 0.0 && since < 0.55 => {
+                    LimbInput { torso_pitch: -1.0, push_off: since < 0.10, arm_tuck: since >= 0.10, ..none() }
                 }
                 _ => none(),
             }
@@ -754,7 +758,7 @@ pub const SCENARIOS: &[Scenario] = &[
         seconds: 2.4,
         keys: |m| match m.t {
             t if t < 0.14 => LimbInput { torso_pitch: -1.0, arm_raise: 1.0, push_off: true, ..none() },
-            t if t < 0.84 => LimbInput { torso_pitch: -1.0, arm_tuck: true, ..none() },
+            t if t < 0.96 => LimbInput { torso_pitch: -1.0, arm_tuck: true, ..none() },
             _ => none(),
         },
         kind: Kind::Camera { turns_over: true, at: 0.0 },

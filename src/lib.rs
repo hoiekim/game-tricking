@@ -10,6 +10,7 @@ pub mod collisions;
 pub mod demo_scripts;
 pub mod environment;
 pub mod falling;
+pub mod far_shadow;
 pub mod flip_form;
 pub mod foot_lock;
 pub mod gait_metrics;

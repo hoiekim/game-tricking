@@ -257,7 +257,7 @@ pub const INVERSION_CASES: [InversionCase; 12] = [
         seconds: 2.0,
         inversions: 1,
         thrown: None,
-        script: |t| running_trick(t, bend(1.0, 0.0, false), bend(1.0, 0.0, false), 1.02),
+        script: |t| running_trick(t, bend(1.0, 0.0, false), bend(1.0, 0.0, false), 1.12),
     },
     InversionCase {
         name: "back_flip",
@@ -267,7 +267,7 @@ pub const INVERSION_CASES: [InversionCase; 12] = [
         script: |t| match t {
             t if t < 0.3 => LimbInput::default(),
             t if t < 0.44 => LimbInput { arm_raise: 1.0, ..bend(-1.0, 0.0, true) },
-            t if t < 1.14 => LimbInput { arm_tuck: true, ..bend(-1.0, 0.0, false) },
+            t if t < 1.26 => LimbInput { arm_tuck: true, ..bend(-1.0, 0.0, false) },
             _ => LimbInput::default(),
         },
     },
@@ -448,7 +448,7 @@ pub const ROOM_CASES: [RoomCase; 6] = [
         script: |t| match t {
             t if t < 0.3 => LimbInput::default(),
             t if t < 0.44 => LimbInput { arm_raise: 1.0, ..bend(-1.0, 0.0, true) },
-            t if t < 1.14 => LimbInput { arm_tuck: true, ..bend(-1.0, 0.0, false) },
+            t if t < 1.26 => LimbInput { arm_tuck: true, ..bend(-1.0, 0.0, false) },
             _ => LimbInput::default(),
         },
     },

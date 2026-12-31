@@ -24,10 +24,34 @@ pub struct PainterlyToonUniform {
     pub params: Vec4,
 }
 
+#[derive(Clone, Copy, Debug, ShaderType, Reflect)]
+#[allow(dead_code)]
+pub struct FarShadowUniform {
+    /// Maps world coordinates directly into `(u, v, depth)` in `[0, 1]^3` for the baked
+    /// coarse static warehouse shadow map.
+    pub uv_depth_from_world: Mat4,
+    /// x: enabled (1.0/0.0), y: 1.0 / map_size, z: normal_bias_world (m), w: depth_bias_world (m)
+    pub params: Vec4,
+}
+
+impl Default for FarShadowUniform {
+    fn default() -> Self {
+        Self {
+            uv_depth_from_world: Mat4::IDENTITY,
+            params: Vec4::ZERO,
+        }
+    }
+}
+
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct PainterlyToonExtension {
     #[uniform(100)]
     pub uniform: PainterlyToonUniform,
+    #[uniform(101)]
+    pub far_shadow: FarShadowUniform,
+    #[texture(102)]
+    #[sampler(103)]
+    pub far_shadow_map: Option<Handle<Image>>,
 }
 
 impl Default for PainterlyToonExtension {
@@ -38,6 +62,8 @@ impl Default for PainterlyToonExtension {
                 shadow_tint: Vec4::new(0.42, 0.45, 0.58, 0.22),
                 params: Vec4::new(4.0, 2.8, 0.24, 0.22),
             },
+            far_shadow: FarShadowUniform::default(),
+            far_shadow_map: None,
         }
     }
 }
@@ -45,6 +71,70 @@ impl Default for PainterlyToonExtension {
 impl MaterialExtension for PainterlyToonExtension {
     fn fragment_shader() -> ShaderRef {
         "shaders/painterly_toon.wgsl".into()
+    }
+}
+
+/// Full-body 21-bone curved-trajectory opaque drybrush smear material for the skinned character.
+pub type CharacterSmearMaterial = ExtendedMaterial<StandardMaterial, CharacterSmearExtension>;
+
+#[derive(Clone, Copy, Debug, ShaderType, Reflect)]
+#[allow(dead_code)]
+pub struct CharacterSmearUniform {
+    /// World-space relative transforms mapping current bone pose -> past mid-arc.
+    pub delta_mid: [Mat4; 24],
+    /// World-space relative transforms mapping current bone pose -> past trailing-arc.
+    pub delta_old: [Mat4; 24],
+    /// World-space relative transforms mapping current bone pose -> velocity-predicted future mid-arc.
+    pub delta_fut_mid: [Mat4; 24],
+    /// World-space relative transforms mapping current bone pose -> velocity-predicted future leading-arc.
+    pub delta_fut: [Mat4; 24],
+    /// x: global smear strength (0..1), y: min displacement threshold (m),
+    /// z: max displacement clamp (m), w: bristle spatial frequency multiplier
+    pub smear_params: Vec4,
+    /// Per-joint smear weights [0..24] packed 4 floats per Vec4.
+    pub joint_weights: [Vec4; 6],
+}
+
+impl Default for CharacterSmearUniform {
+    fn default() -> Self {
+        Self {
+            delta_mid: [Mat4::IDENTITY; 24],
+            delta_old: [Mat4::IDENTITY; 24],
+            delta_fut_mid: [Mat4::IDENTITY; 24],
+            delta_fut: [Mat4::IDENTITY; 24],
+            smear_params: Vec4::new(0.0, 0.22, 0.85, 1.0),
+            joint_weights: [Vec4::ONE; 6],
+        }
+    }
+}
+
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
+pub struct CharacterSmearExtension {
+    #[uniform(100)]
+    pub uniform: PainterlyToonUniform,
+    #[uniform(101)]
+    pub smear: CharacterSmearUniform,
+}
+
+impl Default for CharacterSmearExtension {
+    fn default() -> Self {
+        Self {
+            uniform: PainterlyToonUniform {
+                rim_color: Vec4::new(1.0, 0.94, 0.78, 0.36),
+                shadow_tint: Vec4::new(0.44, 0.46, 0.68, 0.38),
+                params: Vec4::new(0.0, 2.5, 0.30, 0.34),
+            },
+            smear: CharacterSmearUniform::default(),
+        }
+    }
+}
+
+impl MaterialExtension for CharacterSmearExtension {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/character_smear.wgsl".into()
+    }
+    fn fragment_shader() -> ShaderRef {
+        "shaders/character_smear.wgsl".into()
     }
 }
 
@@ -75,6 +165,7 @@ pub fn painterly_mat_tinted(
                 shadow_tint,
                 params: Vec4::new(4.0, 2.8, brush_strength, terminator_glow),
             },
+            ..default()
         },
     }
 }
@@ -105,7 +196,7 @@ pub fn painterly_mat(
 
 /// Build a matte gouache painterly character material preserving all glTF PBR sculpt maps
 /// (BaseColor, Tangent-Space Normal Map, Metallic/Roughness, Occlusion) while integrating
-/// seamlessly with the sun-drenched gouache courtyard: soft planar value facets, warm peach-coral
+/// seamlessly with the sun-drenched gouache warehouse: soft planar value facets, warm peach-coral
 /// shadow terminator scatter, lifted cool-indigo/periwinkle shadows, and golden sunlit rim.
 pub fn character_stylized_pbr_mat(mut std_mat: StandardMaterial) -> PainterlyMaterial {
     std_mat.base_color = Color::WHITE;
@@ -120,7 +211,21 @@ pub fn character_stylized_pbr_mat(mut std_mat: StandardMaterial) -> PainterlyMat
                 // x = 0.0 activates Painterly Gouache Character Mode; z = brush dab; w = rosy terminator scatter
                 params: Vec4::new(0.0, 2.5, 0.30, 0.34),
             },
+            ..default()
         },
+    }
+}
+
+/// Build the full-body 21-bone opaque drybrush smear material (`AlphaMode::Mask`, zero transparency!)
+/// for the live skinned character mesh, preserving all glTF PBR sculpt textures.
+pub fn character_smear_pbr_mat(mut std_mat: StandardMaterial) -> CharacterSmearMaterial {
+    std_mat.base_color = Color::WHITE;
+    std_mat.cull_mode = None;
+    std_mat.double_sided = true;
+    std_mat.alpha_mode = AlphaMode::Mask(0.5);
+    ExtendedMaterial {
+        base: std_mat,
+        extension: CharacterSmearExtension::default(),
     }
 }
 
@@ -1131,26 +1236,133 @@ pub fn create_wood_pallet_texture() -> Image {
     make_repeating_image(size as u32, size as u32, data)
 }
 
-/// Silky streamlined painterly air-sweep texture (graceful tapered kinetic wash with zero stiff tufts).
+/// High-definition 256x256 hand-painted gouache drybrush smear texture.
+/// - `U` (0.0 -> 1.0): along the motion arc from leading limb edge (`0.0`) to trailing bristle tips (`1.0`).
+/// - `V` (0.0 -> 1.0): across the limb from proximal joint (`0.0`, thigh/bicep) to distal extremity (`1.0`, shoe/fist).
+/// Stamps 110 individual tapered, splayed hog-bristle gouache strokes with irregular spacing,
+/// varying widths/pigment depths, staggered needle-tip reaches, and paper-tooth dry-skipping so
+/// the smear reads as authentic matte-to-fibrous drybrush paint with zero straight quad borders.
 pub fn create_dry_brush_smear_texture() -> Image {
-    let size = 128usize;
+    let size = 256usize;
     let mut data = vec![0u8; size * size * 4];
+
+    let smoothstep = |e0: f32, e1: f32, x: f32| -> f32 {
+        let t = ((x - e0) / (e1 - e0).max(1e-5)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let hash1 = |n: i32, seed: u32| -> f32 {
+        let mut h = (n.wrapping_mul(374_761_393)) as u32 ^ seed;
+        h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+        ((h ^ (h >> 16)) & 0xFFFF) as f32 / 65535.0
+    };
+
+    #[derive(Clone, Copy)]
+    struct Bristle {
+        v0: f32,
+        reach: f32,
+        half_w: f32,
+        splay: f32,
+        pigment: f32,
+        opacity: f32,
+        u_start: f32,
+    }
+
+    const COUNT: usize = 110;
+    let mut bristles = Vec::with_capacity(COUNT);
+    for k in 0..COUNT {
+        let ki = k as i32;
+        let u_lin = (k as f32 + 0.5) / COUNT as f32;
+        let jitter = (hash1(ki, 101) - 0.5) * 0.045;
+        let v0 = (0.10 + u_lin * 0.84 + jitter).clamp(0.08, 0.95);
+        // Crescent reach envelope: short dry hairs near knee/elbow, sweeping arcs across shin & boot
+        let crescent = 0.36 + 0.64 * smoothstep(0.08, 0.52, v0);
+        let r_rand = hash1(ki, 211);
+        let reach = (crescent * (0.28 + 0.68 * r_rand.powf(0.72))).min(0.94);
+        // Mix of thicker loaded gouache strokes and fine dry edge hairs
+        let w_rand = hash1(ki, 307);
+        let half_w = 0.0045 + w_rand.powf(2.1) * 0.0145;
+        // Subtle centrifugal splay curve along the arc
+        let splay = (v0 - 0.48) * 0.07 + (hash1(ki, 409) - 0.5) * 0.035;
+        let pigment = 0.58 + 0.42 * hash1(ki, 503);
+        let opacity = 0.52 + 0.44 * hash1(ki, 607);
+        let u_start = if hash1(ki, 709) < 0.78 {
+            0.0
+        } else {
+            hash1(ki, 733) * 0.08
+        };
+        bristles.push(Bristle {
+            v0,
+            reach,
+            half_w,
+            splay,
+            pigment,
+            opacity,
+            u_start,
+        });
+    }
+
     for y in 0..size {
         let v = y as f32 / (size - 1) as f32;
-        let len_env = (v / 0.65).clamp(0.0, 1.0).powf(1.35) * ((1.0 - v) / 0.28).clamp(0.0, 1.0);
         for x in 0..size {
             let u = x as f32 / (size - 1) as f32;
-            let du = (u - 0.5).abs() * 2.0;
-            let silk = smooth_noise(u * 10.0, v * 1.6, 443);
-            let width_profile = (1.0 - du * du).max(0.0).powf(1.8);
-            let alpha = (len_env * width_profile * (0.55 + 0.45 * silk) * 0.72).clamp(0.0, 1.0);
+            let lead_in = smoothstep(0.0, 0.055, u);
+            let tooth = smooth_noise(u * 26.0, v * 48.0, 919);
+
+            let mut a_acc = 0.0_f32;
+            let mut s_acc = 0.0_f32;
+            let mut w_acc = 0.0_f32;
+
+            for b in &bristles {
+                if u < b.u_start || u > b.reach {
+                    continue;
+                }
+                let t = (u - b.u_start) / (b.reach - b.u_start).max(1e-4);
+                let vc = b.v0 + b.splay * (t * t);
+                let cur_w = b.half_w * (1.0 - 0.78 * t.powf(1.15));
+                let dv = (v - vc).abs();
+                if dv >= cur_w * 1.35 {
+                    continue;
+                }
+                let cross = 1.0 - smoothstep(cur_w * 0.35, cur_w * 1.30, dv);
+                let skip_env = smoothstep(0.32, 0.92, t);
+                let dry_break = smoothstep(
+                    0.18 + 0.56 * skip_env,
+                    0.45 + 0.48 * skip_env,
+                    tooth + (1.0 - t) * 0.45,
+                );
+                let tip = 1.0 - smoothstep(0.68, 1.0, t);
+                let sa = cross
+                    * b.opacity
+                    * tip
+                    * (1.0 - skip_env * 0.55 + skip_env * 0.55 * dry_break);
+                let contrib = sa * (1.0 - a_acc);
+                a_acc += contrib;
+                s_acc += b.pigment * (0.85 + 0.15 * cross) * sa;
+                w_acc += sa;
+            }
+
+            // Light matte gouache binder wash strictly in the first 18% behind the limb so
+            // individual bristles remain crisp without creating a solid cutout fin.
+            let binder = smoothstep(0.10, 0.34, v)
+                * (1.0 - smoothstep(0.84, 0.96, v))
+                * (1.0 - smoothstep(0.04, 0.22, u))
+                * 0.42;
+            let alpha = (lead_in * (1.0 - (1.0 - a_acc) * (1.0 - binder))).clamp(0.0, 1.0);
+            let shade_f = if w_acc > 1e-4 {
+                (s_acc / w_acc).clamp(0.48, 1.0)
+            } else {
+                0.78
+            };
+            let shade = (shade_f * 255.0) as u8;
+
             let idx = (y * size + x) * 4;
-            data[idx] = 255;
-            data[idx + 1] = 255;
-            data[idx + 2] = 255;
+            data[idx] = shade;
+            data[idx + 1] = shade;
+            data[idx + 2] = shade;
             data[idx + 3] = (alpha * 255.0) as u8;
         }
     }
+
     let mut img = Image::new(
         Extent3d {
             width: size as u32,

@@ -27,7 +27,7 @@ fn running_trick(t: f32, throw: LimbInput, air: LimbInput, open: f32) -> LimbInp
 
 fn front_flip(t: f32) -> LimbInput {
     let bend = LimbInput { torso_pitch: 1.0, ..Default::default() };
-    running_trick(t, bend, bend, 1.02)
+    running_trick(t, bend, bend, 1.12)
 }
 
 fn side_flip(t: f32) -> LimbInput {
@@ -44,7 +44,7 @@ fn back_flip(t: f32) -> LimbInput {
     let arch = LimbInput { torso_pitch: -1.0, ..Default::default() };
     match t {
         t if t < 0.14 => LimbInput { arm_raise: 1.0, push_off: true, ..arch },
-        t if t < 0.84 => LimbInput { arm_tuck: true, ..arch },
+        t if t < 0.96 => LimbInput { arm_tuck: true, ..arch },
         _ => LimbInput::default(),
     }
 }
@@ -276,7 +276,7 @@ fn wall_kick_flip_uses_foot_not_hands_and_flips_backward() {
     use game_tricking::tricks::{RecognizedTrick, TrickDetector};
     use rapier3d::prelude::vector;
 
-    let mut world = ParkourWorld::new_at(vector![-8.2, 0.94, 2.0]);
+    let mut world = ParkourWorld::new_at(vector![-5.2, 0.94, 2.0]);
     let mut detector = TrickDetector::new(80.0);
     let wall_x = -10.2_f32;
     let mut kicked = false;
@@ -286,24 +286,21 @@ fn wall_kick_flip_uses_foot_not_hands_and_flips_backward() {
     let mut braced_going_up_frames = 0usize;
     let mut fell = false;
 
-    for i in 0..190 {
+    for i in 0..220 {
         let t = i as f32 * DT;
-        let pre = world.compute_telemetry();
-        let input = if t < 0.28 {
-            LimbInput { move_dir: [-1.0, 0.0], ..Default::default() }
-        } else if t < 0.40 {
-            LimbInput { move_dir: [-1.0, 0.0], push_off: true, ..Default::default() }
-        } else if !kicked && !pre.feet_grounded && pre.wall_contact {
-            kicked = true;
-            kick_t = t;
-            LimbInput { torso_pitch: -1.0, push_off: true, ..Default::default() }
-        } else if kicked && !pre.feet_grounded && pre.pelvis_vel[1] > -2.0 {
-            LimbInput { torso_pitch: -1.0, arm_tuck: true, ..Default::default() }
-        } else {
-            LimbInput::default()
+        let input = LimbInput {
+            move_dir: [if t < 0.72 { -1.0 } else { 0.0 }, 0.0],
+            push_off: (0.60..0.72).contains(&t) || (1.20..1.30).contains(&t),
+            torso_pitch: if (1.20..1.75).contains(&t) { -1.0 } else { 0.0 },
+            arm_tuck: (1.30..1.75).contains(&t),
+            ..Default::default()
         };
         let telem = world.step(DT, input);
         detector.update(DT, DT, &telem, &input);
+        if telem.just_wall_kicked {
+            kicked = true;
+            kick_t = t;
+        }
 
         if telem.fall_phase == FallPhase::Bracing && telem.pelvis_vel[1] > 0.0 {
             braced_going_up_frames += 1;
@@ -312,7 +309,7 @@ fn wall_kick_flip_uses_foot_not_hands_and_flips_backward() {
             fell = true;
         }
         // Track foot vs hand clearance to wall during the airborne approach & kick window
-        if !telem.feet_grounded && t >= 0.45 && (kick_t < 0.0 || t <= kick_t + 0.18) {
+        if !telem.feet_grounded && t >= 0.80 && (kick_t < 0.0 || t <= kick_t + 0.18) {
             let f_gap = (telem.right_foot_pos[0] - wall_x).min(telem.left_foot_pos[0] - wall_x);
             let h_gap = (telem.right_hand_pos[0] - wall_x).min(telem.left_hand_pos[0] - wall_x);
             min_foot_gap = min_foot_gap.min(f_gap);

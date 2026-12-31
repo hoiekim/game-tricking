@@ -526,6 +526,15 @@ impl PoseFactors {
     }
 }
 
+/// Arms for a twist, tucked to the side that the head turns to (negative is left), both hands there: that elbow goes
+/// back along the trunk, and the other arm comes across the belly. Left and right: shoulder and elbow.
+pub(crate) fn arms_to_the_side(head_turn: f32) -> [[f32; 4]; 2] {
+    let near = [-0.38, -0.20, -0.26, 2.16];
+    let far = [1.22, 0.79, 0.95, 1.90];
+    let mirrored = |[x, y, z, elbow]: [f32; 4]| [x, -y, -z, elbow];
+    if head_turn <= 0.0 { [near, far] } else { [mirrored(far), mirrored(near)] }
+}
+
 /// Continuous outward shoulder `(y, z)` angles keeping elbows in front of the shoulders or
 /// slightly outside the torso at every elevation `rx` (0 = hanging, π/2 = forward, π = overhead):
 /// `side = -1.0` for left arm (-X outward), `+1.0` for right arm (+X outward).
@@ -1035,9 +1044,12 @@ fn compute_arm_targets(
     ) = if input.arm_tuck {
         // Keep elbows tucked cleanly along the sides of the torso (small shoulder pitch, outward
         // lateral abduction) rather than poking out in front of the body.
-        // Turning the head crosses the arms, one over the other. That tilts the body, and the tilt is
-        // what lets a flip twist. Without it the arms stay even, hugging outside the knees/shins.
-        if input.head_turn.abs() > 0.1 || telem.feet_grounded {
+        // Turning the head takes both arms to that side. That tilts the body, and the tilt is what lets
+        // a flip twist. Without it the arms stay even, hugging outside the knees/shins.
+        if input.head_turn.abs() > 0.1 {
+            let [l, r] = arms_to_the_side(input.head_turn);
+            (l[0], l[1], l[2], l[3], r[0], r[1], r[2], r[3])
+        } else if telem.feet_grounded {
             (0.20, -0.62, -0.34, 2.14, 0.04, 0.72, 0.30, 2.18)
         } else if f.prep_roll_air {
             // Descending into a Bend+Tuck Safety Roll: bring both hands symmetrically forward-down

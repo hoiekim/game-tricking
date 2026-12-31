@@ -236,6 +236,8 @@ pub struct PhysicsTelemetry {
     pub just_rolled: bool,
     /// True on the frame an airborne wall-kick fires off a vertical wall
     pub just_wall_kicked: bool,
+    /// In the air with a wall close ahead that a foot is going up to.
+    pub wall_to_kick: bool,
     /// Downward vertical impact speed (m/s) on the touchdown frame (0.0 otherwise)
     pub just_landed_speed: f32,
     /// True when standing/running on the angled launch kicker ramp
@@ -412,6 +414,154 @@ pub enum ActionMode {
 /// read by `steps.rs`, `walls.rs`, `collisions.rs`, `move_edits.rs`, `posture_authority`,
 /// and `compute_telemetry` (step floor height) so locomotion transitions stay synchronized
 /// with the visible stride.
+/// Maximum simulation-time full-body pose snapshots retained for curved 21-bone skinned-mesh smearing.
+pub const SMEAR_HISTORY_CAP: usize = 24;
+
+/// Full-body world-space snapshot of all 11 articulated physics bodies plus foot-lock & planted
+/// contact flags, used to derive exact relative past-pose transforms (`W_past * W_now^-1`) for
+/// every bone on the skinned character mesh (legs, arms, torso, pelvis, head & hair).
+#[derive(Debug, Clone, Copy)]
+pub struct BodyPoseSnapshot {
+    pub sim_time: f32,
+    /// World poses in `BodyPart::ALL` order.
+    pub parts: [PartPose; 11],
+    /// Visual foot-lock overrides `[left, right]` as `(hip, knee, ankle, weight)` while running.
+    pub leg_override: [([f32; 3], [f32; 3], [f32; 3], f32); 2],
+    /// Planted surface flags `[left_arm, right_arm, left_leg, right_leg]`.
+    pub planted: [bool; 4],
+    /// True while knocked down / lying on the ground (suppresses hero motion smears).
+    pub is_down: bool,
+}
+
+impl Default for BodyPoseSnapshot {
+    fn default() -> Self {
+        Self {
+            sim_time: 0.0,
+            parts: [PartPose {
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+            }; 11],
+            leg_override: [([0.0; 3], [0.0; 3], [0.0; 3], 0.0); 2],
+            planted: [true; 4],
+            is_down: false,
+        }
+    }
+}
+
+/// Chronological ring buffer of recent full-body poses (newest at `len - 1`).
+#[derive(Debug, Clone)]
+pub struct FullBodySmearHistory {
+    pub samples: [BodyPoseSnapshot; SMEAR_HISTORY_CAP],
+    pub len: usize,
+}
+
+impl Default for FullBodySmearHistory {
+    fn default() -> Self {
+        Self {
+            samples: [BodyPoseSnapshot::default(); SMEAR_HISTORY_CAP],
+            len: 0,
+        }
+    }
+}
+
+impl FullBodySmearHistory {
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    pub fn push(&mut self, sample: BodyPoseSnapshot) {
+        if self.len < SMEAR_HISTORY_CAP {
+            self.samples[self.len] = sample;
+            self.len += 1;
+        } else {
+            self.samples.copy_within(1..SMEAR_HISTORY_CAP, 0);
+            self.samples[SMEAR_HISTORY_CAP - 1] = sample;
+        }
+    }
+
+    pub fn latest(&self) -> Option<&BodyPoseSnapshot> {
+        if self.len == 0 {
+            None
+        } else {
+            Some(&self.samples[self.len - 1])
+        }
+    }
+
+    /// Interpolates a full-body snapshot at `latest.sim_time - age` seconds ago for
+    /// frame-rate-independent and slow-motion-consistent curved Bezier smearing.
+    pub fn sample_at_age(&self, age: f32) -> Option<BodyPoseSnapshot> {
+        if self.len == 0 {
+            return None;
+        }
+        let newest = self.samples[self.len - 1];
+        let target_t = newest.sim_time - age.max(0.0);
+        if self.len == 1 || target_t <= self.samples[0].sim_time {
+            return Some(self.samples[0]);
+        }
+        if target_t >= newest.sim_time {
+            return Some(newest);
+        }
+        for i in (0..(self.len - 1)).rev() {
+            let a = self.samples[i];
+            let b = self.samples[i + 1];
+            if target_t >= a.sim_time && target_t <= b.sim_time {
+                let span = (b.sim_time - a.sim_time).max(1e-5);
+                let u = ((target_t - a.sim_time) / span).clamp(0.0, 1.0);
+                return Some(Self::lerp_snapshot(&a, &b, u));
+            }
+        }
+        Some(self.samples[0])
+    }
+
+    fn lerp_snapshot(a: &BodyPoseSnapshot, b: &BodyPoseSnapshot, u: f32) -> BodyPoseSnapshot {
+        let lerp3 = |p: [f32; 3], q: [f32; 3]| -> [f32; 3] {
+            [
+                p[0] + (q[0] - p[0]) * u,
+                p[1] + (q[1] - p[1]) * u,
+                p[2] + (q[2] - p[2]) * u,
+            ]
+        };
+        let mut parts = a.parts;
+        for k in 0..11 {
+            let qa = bevy::math::Quat::from_xyzw(
+                a.parts[k].rotation[0],
+                a.parts[k].rotation[1],
+                a.parts[k].rotation[2],
+                a.parts[k].rotation[3],
+            )
+            .normalize();
+            let qb = bevy::math::Quat::from_xyzw(
+                b.parts[k].rotation[0],
+                b.parts[k].rotation[1],
+                b.parts[k].rotation[2],
+                b.parts[k].rotation[3],
+            )
+            .normalize();
+            let q = qa.slerp(qb, u).normalize();
+            parts[k] = PartPose {
+                translation: lerp3(a.parts[k].translation, b.parts[k].translation),
+                rotation: [q.x, q.y, q.z, q.w],
+            };
+        }
+        let mut leg_override = a.leg_override;
+        for s in 0..2 {
+            leg_override[s] = (
+                lerp3(a.leg_override[s].0, b.leg_override[s].0),
+                lerp3(a.leg_override[s].1, b.leg_override[s].1),
+                lerp3(a.leg_override[s].2, b.leg_override[s].2),
+                a.leg_override[s].3 + (b.leg_override[s].3 - a.leg_override[s].3) * u,
+            );
+        }
+        BodyPoseSnapshot {
+            sim_time: a.sim_time + (b.sim_time - a.sim_time) * u,
+            parts,
+            leg_override,
+            planted: if u > 0.5 { b.planted } else { a.planted },
+            is_down: a.is_down || b.is_down,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct VisualState {
     /// How far the visible body leans into the current turn as one line from the planted foot
@@ -445,6 +595,10 @@ pub struct VisualState {
     pub(crate) trick_wrist_pitch: [f32; 2],
     /// Optional visual ankle/toe pitch offsets `[left, right]` (rad) from move edits or trick programs.
     pub(crate) trick_ankle_pitch: [f32; 2],
+    /// Cumulative simulation clock (seconds) for read-only visual smear pose timestamps.
+    pub sim_time: f32,
+    /// Full-body 11-part pose history driving 21-bone opaque drybrush skinned-mesh smearing.
+    pub smear_history: FullBodySmearHistory,
 }
 
 impl Default for VisualState {
@@ -465,6 +619,8 @@ impl Default for VisualState {
             ground_hand_rot: [None; 2],
             trick_wrist_pitch: [0.0; 2],
             trick_ankle_pitch: [0.0; 2],
+            sim_time: 0.0,
+            smear_history: FullBodySmearHistory::default(),
         }
     }
 }
@@ -543,6 +699,7 @@ pub struct ParkourWorld {
     /// The side flip under way, and how the body moves in one (side_flip.rs).
     pub side_flip: crate::side_flip::SideFlip,
     pub side_style: crate::side_flip::SideStyle,
+    pub kick_style: crate::wall_kick::KickStyle,
     /// Seconds until a vault in the air comes down (0 when there is none)
     pub speed_vault_timer: f32,
     /// Smoothly blended grounded tuck / crouch intensity `[0..1]` when holding Shift on the ground
@@ -766,6 +923,7 @@ impl ParkourWorld {
             vault: crate::vault::Vault::default(),
             side_flip: crate::side_flip::SideFlip::default(),
             side_style: crate::side_flip::SideStyle::default(),
+            kick_style: crate::wall_kick::KickStyle::default(),
             step_rolled: false,
             step_wall_kicked: false,
             step_landed_speed: 0.0,
@@ -1483,6 +1641,7 @@ impl ParkourWorld {
                     || (self.cartwheel.is_supported()
                         && (self.cartwheel.full == CartFullStage::None || self.has_a_hold())));
             let airborne = self.takeoff_drive.remaining <= 0.0
+                && !self.wall_kick.in_sequence()
                 && self.fall.phase != crate::falling::FallPhase::GettingUp
                 && self.vault.phase != crate::vault::VaultPhase::OnHand
                 && !self.safety_roll.is_active()
@@ -1515,7 +1674,100 @@ impl ParkourWorld {
         self.update_ground_hands(clamped_dt, &input);
         self.update_sole_lifts(clamped_dt);
         self.familiar_motion_cap = 1.0;
-        self.compute_telemetry()
+        let telem = self.compute_telemetry();
+        self.record_full_body_smear_history(clamped_dt, &telem);
+        telem
+    }
+
+    /// Records read-only full-body world-space pose snapshots (all 11 articulated bodies +
+    /// foot-lock overrides + planted flags) for curved 21-bone opaque skinned-mesh smearing.
+    fn record_full_body_smear_history(&mut self, dt: f32, telem: &PhysicsTelemetry) {
+        self.visual.sim_time += dt;
+        let sim_time = self.visual.sim_time;
+        let is_down = telem.fall_phase.is_down();
+
+        let mut parts = [PartPose {
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        }; 11];
+        for (k, &part) in BodyPart::ALL.iter().enumerate() {
+            parts[k] = self.part_pose(part);
+        }
+
+        // Guard against teleports / scene resets so meshes never stretch across the warehouse.
+        if let Some(last) = self.visual.smear_history.latest() {
+            let a = last.parts[0].translation;
+            let b = parts[0].translation;
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            let dz = b[2] - a[2];
+            if dx * dx + dy * dy + dz * dz > 0.85 * 0.85 {
+                self.visual.smear_history.clear();
+            }
+        }
+
+        let mut leg_override = [([0.0; 3], [0.0; 3], [0.0; 3], 0.0_f32); 2];
+        let mut foot_planted = [false; 2];
+        for side in 0..2 {
+            if let Some(s) = self.visual.foot_lock.solves[side] {
+                let w = s.weight.clamp(0.0, 1.0);
+                leg_override[side] = (s.hip, s.knee, s.ankle, w);
+                if w > 0.35 && s.planted {
+                    foot_planted[side] = true;
+                }
+            }
+            let foot_y = if side == 0 {
+                telem.left_foot_pos[1]
+            } else {
+                telem.right_foot_pos[1]
+            };
+            if telem.feet_grounded && (foot_y - telem.ground_y) < 0.11 {
+                foot_planted[side] = true;
+            }
+        }
+
+        let mut hand_planted = [false; 2];
+        for side in 0..2 {
+            let locked = self.visual.ground_hands[side]
+                .map_or(false, |h| h.planted || h.weight > 0.45);
+            let hand_y = if side == 0 {
+                telem.left_hand_pos[1]
+            } else {
+                telem.right_hand_pos[1]
+            };
+            hand_planted[side] =
+                locked || (telem.hands_grounded && (hand_y - telem.ground_y) < 0.14);
+        }
+
+        let snap = BodyPoseSnapshot {
+            sim_time,
+            parts,
+            leg_override,
+            planted: [
+                hand_planted[0],
+                hand_planted[1],
+                foot_planted[0],
+                foot_planted[1],
+            ],
+            is_down,
+        };
+
+        // Keep `samples[0..len - 1]` as immutable committed keyframes spaced >= 0.008s of sim_time
+        // apart and `samples[len - 1]` as the live current tip. Comparing against `samples[len - 2]`
+        // (never the overwritten live tip!) ensures slow-motion frames (`sim_dt < 0.008s`) still
+        // commit keyframes every 0.008s of simulation time instead of starving the ring buffer.
+        let history = &mut self.visual.smear_history;
+        let should_push = if history.len < 2 {
+            true
+        } else {
+            (sim_time - history.samples[history.len - 2].sim_time) >= 0.008
+        };
+        if should_push {
+            history.push(snap);
+        } else {
+            let last_idx = history.len - 1;
+            history.samples[last_idx] = snap;
+        }
     }
 
     fn apply_limb_controls(&mut self, dt: f32, input: LimbInput, telem: &PhysicsTelemetry) {
@@ -1523,7 +1775,7 @@ impl ParkourWorld {
         let hand_vault =
             telem.obstacle_vault_ready && input.arm_raise < -0.2 || self.vault.is_active();
         let hand_plant = input.wants_hand_plant();
-        let wall_kick = telem.wall_contact && !telem.feet_grounded && !telem.low_obstacle_ahead;
+        let wall_kick = self.can_kick_wall(telem);
         let push_allowed = !hand_vault
             && !hand_plant
             && !self.cartwheel.in_rebound_window()
@@ -1709,7 +1961,7 @@ impl ParkourWorld {
         let wall_kick_phase = self.wall_kick.pose_phase();
         let in_wall_kick_seq = self.wall_kick.in_sequence();
         let mut pose_input = input;
-        if in_cartwheel_takeoff || in_wall_kick_seq {
+        if in_cartwheel_takeoff || self.wall_kick.kicks() {
             pose_input.arm_tuck = false;
             pose_input.kick_left = false;
             pose_input.kick_right = false;
@@ -1789,6 +2041,7 @@ impl ParkourWorld {
         self.shape_butterfly(&mut raw_pose);
         self.shape_flip(&mut raw_pose, &input, telem);
         self.shape_side_flip(&mut raw_pose, telem.feet_grounded);
+        self.shape_wall_kick(&mut raw_pose);
         self.visual.trick_wrist_pitch = [0.0; 2];
         self.visual.trick_ankle_pitch = [0.0; 2];
         self.edit_aim(&mut raw_pose);
@@ -1931,12 +2184,12 @@ impl ParkourWorld {
         self.push_with_hand(dt);
 
         // 5b. Airborne Wall-Kick
-        self.step_wall_kick(dt, input, telem, wall_n);
+        self.step_wall_kick(dt, input, telem);
 
         // 5b2. Data-driven multi-phase physics trick program
         self.step_trick_program(dt, telem, heading_fwd, heading_right);
 
-        // 5c. Smooth contact-window velocity takeoff drive (cartwheel / wall-kick / trick program)
+        // 5c. Smooth contact-window velocity takeoff drive (cartwheel / trick program)
         self.apply_takeoff_drive(dt);
 
         // 6. Free-fall angular momentum latch & neutral jump stabilization
@@ -2340,7 +2593,7 @@ impl ParkourWorld {
             && !telem.feet_grounded
             && !telem.hands_grounded
             && input.head_turn.abs() <= 0.1
-            && (input.torso_pitch.abs() > 0.1 || input.torso_roll.abs() > 0.2 || self.push.side_flip_by_keys());
+            && (input.torso_pitch.abs() > 0.1 || input.torso_roll.abs() > 0.2 || self.flip_is_the_players());
         let opening_flip_motor = !telem.feet_grounded
             && !telem.hands_grounded
             && !input.arm_tuck
@@ -2465,7 +2718,13 @@ impl ParkourWorld {
             (sh_stiff * g, sh_damp * g.sqrt(), el_stiff * g, el_damp * g.sqrt())
         };
         let torso_rot_inv = self.rigid_body_set[torso_h].rotation().inverse();
-        let cart_full = self.cart_full_arms().or_else(|| self.corkscrew_arms()).or_else(|| self.butterfly_arms());
+        // An arm across the belly is turned too far for motors that hold each axis by itself: it would circle around.
+        let to_the_side = input.arm_tuck && input.head_turn.abs() > 0.1 && !self.push.is_side_flip() && !self.push.side_flip_by_keys();
+        let firm_arms = self
+            .cart_full_arms()
+            .or_else(|| self.corkscrew_arms())
+            .or_else(|| self.butterfly_arms())
+            .or_else(|| to_the_side.then_some(ARMS_TO_THE_SIDE));
         let apply_shoulder = |joint_h: ImpulseJointHandle,
                               uarm_h: RigidBodyHandle,
                               euler: [f32; 3],
@@ -2477,7 +2736,7 @@ impl ParkourWorld {
                 && !self.safety_roll.is_active()
                 && !parkour_roll_prep
                 && input.arm_raise <= 0.1;
-            let overhead_vel_motor = cart_full.is_some() || euler[0] > 1.65
+            let overhead_vel_motor = firm_arms.is_some() || euler[0] > 1.65
                 && !plain_air_attempt
                 && (!input.arm_tuck || self.safety_roll.is_active() || parkour_roll_prep);
             if overhead_vel_motor {
@@ -2485,7 +2744,7 @@ impl ParkourWorld {
                 let q_des_rel = Rotation::from_euler_angles(euler[0], euler[1], euler[2]);
                 let q_err_local = q_des_rel * q_cur_rel.inverse();
                 let err_axis = q_err_local.scaled_axis();
-                let (sh_kp, sh_max_w, sh_factor) = if let Some(m) = cart_full {
+                let (sh_kp, sh_max_w, sh_factor) = if let Some(m) = firm_arms {
                     m
                 } else if in_cartwheel_motor
                     || self.cartwheel.punch_timer > 0.0
@@ -2572,7 +2831,7 @@ impl ParkourWorld {
         let (hip_stiff, hip_damp, hip_z_stiff, knee_stiff, knee_damp) =
             if self.safety_roll.is_active() {
                 (7400.0, 142.0, 5200.0, 7400.0, 140.0)
-            } else if let Some([k, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()).or_else(|| self.butterfly_legs()).or_else(|| self.side_flip_legs(input.arm_tuck)) {
+            } else if let Some([k, d]) = self.cart_full_legs().or_else(|| self.corkscrew_legs()).or_else(|| self.butterfly_legs()).or_else(|| self.side_flip_legs(input.arm_tuck)).or_else(|| self.wall_flip_legs(input.arm_tuck)) {
                 (k, d, k, 5200.0, 120.0)
             } else if input.arm_tuck && !telem.feet_grounded && !telem.hands_grounded {
                 (5200.0, 122.0, 4800.0, 4400.0, 110.0)
@@ -3854,6 +4113,7 @@ impl ParkourWorld {
             just_cleared: self.step_cleared,
             just_rolled: self.step_rolled,
             just_wall_kicked: self.step_wall_kicked,
+            wall_to_kick: self.wall_kick.phase() == WallKickPhase::Approach,
             just_landed_speed: self.step_landed_speed,
             on_ramp,
             in_speed_vault: self.speed_vault_timer > 0.0 || self.vault.is_active(),
@@ -3964,10 +4224,12 @@ const LANDED_STRIDE: f32 = 0.8;
 
 /// Tricks whose visible feet stand flat on the floor they push off from and land on
 /// (`ParkourWorld::sole_flatness`), and for how long after the trick (s).
-const SOLES_HELD: [Move; 5] =
-    [Move::CartFull, Move::FrontFlip, Move::BackFlip, Move::SideFlip, Move::ButterflyTwist];
+const SOLES_HELD: [Move; 6] =
+    [Move::CartFull, Move::FrontFlip, Move::BackFlip, Move::SideFlip, Move::ButterflyTwist, Move::WallKick];
 const SOLE_HOLD_TIME: f32 = 1.2;
 
+/// How the shoulders take both arms to one side: gain, fastest turn (rad/s) and strength.
+const ARMS_TO_THE_SIDE: (f32, f32, f32) = (42.0, 20.0, 2500.0);
 /// Most a shoulder's forward/back target may lead the arm's actual angle (rad).
 pub const SHOULDER_LEAD: f32 = 1.4;
 
@@ -4032,7 +4294,7 @@ mod tests {
         w.push.phase = PushPhase::Gather;
         assert_eq!(w.action_mode(&grounded), ActionMode::PushOff(PushPhase::Gather));
 
-        w.wall_kick.plant_timer = 0.05;
+        w.wall_kick = WallKickState::on_a_wall();
         assert_eq!(w.action_mode(&grounded), ActionMode::WallKick(WallKickPhase::Planting));
 
         w.cartwheel.active = true;
@@ -4049,6 +4311,50 @@ mod tests {
 
         w.fall.phase = FallPhase::Bracing;
         assert_eq!(w.action_mode(&grounded), ActionMode::Fall(FallPhase::Bracing));
+    }
+
+    #[test]
+    fn slow_motion_smear_history_keeps_full_density_and_displacement() {
+        let mut fast = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+        let mut slow = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+        let run_input = LimbInput {
+            move_dir: [0.0, 1.0],
+            ..Default::default()
+        };
+
+        // Advance both worlds to the exact same 0.40s simulation time:
+        // - `fast`: 1.0x speed at 60 FPS (24 steps of 1/60s)
+        // - `slow`: 0.15x deep slow-mo at 60 FPS (160 steps of 0.0025s < 0.008s!)
+        for _ in 0..24 {
+            fast.step(1.0 / 60.0, run_input);
+        }
+        for _ in 0..160 {
+            slow.step(0.0025, run_input);
+        }
+
+        // Before the fix, `slow` stayed stuck at len=1..2 forever in slow-mo; now it fills densely!
+        assert!(
+            slow.visual.smear_history.len >= 20,
+            "Slow-motion should commit dense keyframes every ~0.008s sim_time, got len={}",
+            slow.visual.smear_history.len
+        );
+
+        let f_now = fast.visual.smear_history.latest().unwrap();
+        let f_old = fast.visual.smear_history.sample_at_age(0.064).unwrap();
+        let s_now = slow.visual.smear_history.latest().unwrap();
+        let s_old = slow.visual.smear_history.sample_at_age(0.064).unwrap();
+
+        let dist = |a: &BodyPoseSnapshot, b: &BodyPoseSnapshot| -> f32 {
+            let p = a.parts[0].translation;
+            let q = b.parts[0].translation;
+            ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+        };
+        let f_disp = dist(f_now, &f_old);
+        let s_disp = dist(s_now, &s_old);
+        assert!(
+            s_disp > 0.05 && (s_disp - f_disp).abs() < 0.05,
+            "Slow-mo smear displacement ({s_disp:.4}m) should match normal-speed displacement ({f_disp:.4}m)"
+        );
     }
 }
 

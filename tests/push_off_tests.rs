@@ -232,7 +232,7 @@ fn a_flip_needs_a_tuck_to_come_around() {
         (j, upright)
     };
     let (open, open_stands) = flip(|_| LimbInput::default());
-    let (tucked, tucked_stands) = flip(|t| LimbInput { arm_tuck: t < 1.2, ..Default::default() });
+    let (tucked, tucked_stands) = flip(|t| LimbInput { arm_tuck: t < 0.96, ..Default::default() });
     println!("[flip] landing up: open {:+.2}, tucked {:+.2}", open.landing_up, tucked.landing_up);
     assert!(tucked.lowest_up < -0.8 && tucked_stands, "a tucked backflip must come around");
     assert!(open.landing_up < tucked.landing_up - 0.3 && !open_stands, "a stretched one must come up short");

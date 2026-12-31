@@ -21,6 +21,7 @@ use game_tricking::{
     demo_scripts::{DemoSequence, INVERSION_CASES, PushScript, RoomCase, PUSH_CASES, ROOM_CASES},
     environment::{animate_dust_motes_system, spawn_warehouse_environment},
     falling::FallPhase,
+    far_shadow::bake_static_far_shadow_system,
     hud::{
         spawn_hud, update_config_modal_input_system, update_hud, ConfigAction, HudQueries, HudState,
     },
@@ -28,10 +29,11 @@ use game_tricking::{
     keyboard_controls::KeyboardMoveState,
     obstacle_cases::{self, ObstacleCase},
     physics::{LimbInput, ParkourWorld, PhysicsTelemetry},
-    shaders::PainterlyMaterial,
+    shaders::{CharacterSmearMaterial, PainterlyMaterial},
     touch_controls::{
         camera_relative_move_dir, merge_limb_inputs, spawn_touch_controls,
-        update_get_up_button_system, update_touch_controls_system, TouchControlState,
+        update_get_up_button_system, update_responsive_ui_scale_system,
+        update_touch_controls_system, TouchControlState,
     },
     tricks::TrickDetector,
 };
@@ -275,7 +277,12 @@ fn main() {
 
     App::new()
         .insert_resource(ClearColor(Color::srgb(0.45, 0.76, 0.95)))
-        .insert_resource(DirectionalLightShadowMap { size: 2048 })
+        .insert_resource(DirectionalLightShadowMap {
+            #[cfg(target_arch = "wasm32")]
+            size: 1024,
+            #[cfg(not(target_arch = "wasm32"))]
+            size: 2048,
+        })
         .insert_resource(SimState {
             world,
             detector: TrickDetector::with_progression(55.0),
@@ -325,6 +332,7 @@ fn main() {
                     ..default()
                 }),
             MaterialPlugin::<PainterlyMaterial>::default(),
+            MaterialPlugin::<CharacterSmearMaterial>::default(),
             game_tricking::painterly_post::PainterlyPostPlugin,
         ))
         .init_resource::<KeyboardMoveState>()
@@ -341,6 +349,8 @@ fn main() {
         .add_systems(
             Update,
             (
+                bake_static_far_shadow_system,
+                update_responsive_ui_scale_system,
                 setup_rigged_character_system,
                 animate_dust_motes_system,
                 update_config_modal_input_system,
@@ -470,6 +480,16 @@ fn simulation_and_input_system(
     if config_action == Some(ConfigAction::ToggleTouchPad) {
         touch.visible = !touch.visible;
     }
+    if config_action == Some(ConfigAction::UiButtonsDown) {
+        hud_state.ui_button_scale =
+            ((hud_state.ui_button_scale - 0.15) * 100.0).round() / 100.0;
+        hud_state.ui_button_scale = hud_state.ui_button_scale.clamp(0.70, 1.50);
+    }
+    if config_action == Some(ConfigAction::UiButtonsUp) {
+        hud_state.ui_button_scale =
+            ((hud_state.ui_button_scale + 0.15) * 100.0).round() / 100.0;
+        hud_state.ui_button_scale = hud_state.ui_button_scale.clamp(0.70, 1.50);
+    }
     if keys.just_pressed(KeyCode::KeyM) || config_action == Some(ConfigAction::ToggleSfx) {
         hud_state.sfx_muted = !hud_state.sfx_muted;
         #[cfg(target_arch = "wasm32")]
@@ -524,7 +544,7 @@ fn simulation_and_input_system(
         }
     }
 
-    let real_dt = time.delta_secs().clamp(0.001, 0.05);
+    let real_dt = time.delta_secs().clamp(0.001, 1.0 / 30.0);
     let sim_dt = real_dt * sim.detector.time_scale;
 
     let input = if let Some((seq, ref mut t)) = sim.active_demo {
@@ -677,9 +697,10 @@ fn sync_visuals_and_hud_system(
     commands: Commands,
     time: Res<Time>,
     trail_assets: ResMut<TrailAssets>,
+    smear_materials: ResMut<Assets<CharacterSmearMaterial>>,
     rig: Res<CharacterSkeletonRig>,
     sim: Res<SimState>,
-    hud_state: Res<HudState>,
+    mut hud_state: ResMut<HudState>,
     mut touch: ResMut<TouchControlState>,
     transform_q: Query<
         &mut Transform,
@@ -699,13 +720,24 @@ fn sync_visuals_and_hud_system(
     >,
     hud_q: HudQueries,
 ) {
+    let raw_ms = time.delta_secs() * 1000.0;
+    if raw_ms > 0.0 {
+        hud_state.smoothed_frame_ms = if hud_state.smoothed_frame_ms <= 0.0 {
+            raw_ms
+        } else {
+            hud_state.smoothed_frame_ms * 0.88 + raw_ms * 0.12
+        };
+    }
     touch.can_get_up = sim.telemetry.can_get_up;
     touch.limbs_disabled = sim.telemetry.fall_phase != FallPhase::None;
-    sync_character_visuals(&sim.world, &rig, transform_q);
+    let _ = sync_character_visuals(&sim.world, &rig, transform_q);
     update_motion_trails(
         commands,
         time,
         trail_assets,
+        &rig,
+        smear_materials,
+        &sim.world,
         &sim.detector,
         &sim.telemetry,
         orb_q,
@@ -958,7 +990,7 @@ fn camera_follow_system(
     } else if is_steer_video {
         1.0 / STEER_FPS
     } else {
-        time.delta_secs().clamp(0.001, 0.05)
+        time.delta_secs().clamp(0.001, 1.0 / 30.0)
     };
 
     // Mouse-drag orbit around the head (Right/Middle drag anywhere, or Left drag when touch pad is hidden)
@@ -1338,7 +1370,7 @@ fn fall_scenes() -> Vec<FallScene> {
         // Landings from here on. 7: plain jump, 8 to 10: a backflip opened in time, a corkscrew,
         // and a backflip opened far too early
         play(0.0, |t| LimbInput { push_off: (0.3..0.42).contains(&t), ..Default::default() }),
-        play(0.0, |t| backflip(t, 0.70)),
+        play(0.0, |t| backflip(t, 0.82)),
         play(0.0, |t| DemoSequence::Corkscrew.sample_input(t)),
         play(0.0, |t| backflip(t, 0.30)),
         // 11 and 12: tipping over backward and sideways, but not beyond saving

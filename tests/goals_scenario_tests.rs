@@ -739,25 +739,20 @@ fn test_goal3_airborne_wall_kick() {
     let dt = 1.0 / 60.0;
 
     // Airborne Wall-Kick off the left brick wall (x = -10.2)
-    let mut wk = ParkourWorld::new_at(vector![-8.2, 0.94, 2.0]);
-    let mut jumped = false;
+    let mut wk = ParkourWorld::new_at(vector![-5.2, 0.94, 2.0]);
     let mut kicked_off_wall = false;
     let mut max_rebound_vx = 0.0_f32;
-    for f in 0..120 {
-        let pre = wk.compute_telemetry();
-        let inp = if f < 22 {
-            keys_to_input(&["A"])
-        } else if !jumped && f < 28 {
-            jumped = true;
-            keys_to_input(&["A", "Space"])
-        } else if jumped && !pre.feet_grounded && pre.wall_contact && !kicked_off_wall {
-            kicked_off_wall = true;
-            keys_to_input(&["Space"])
-        } else {
-            LimbInput::default()
+    for f in 0..150 {
+        let inp = match f {
+            f if f < 36 => keys_to_input(&["A"]),
+            f if f < 43 => keys_to_input(&["A", "Space"]),
+            f if (72..78).contains(&f) => keys_to_input(&["Space", "K"]),
+            f if (78..105).contains(&f) => keys_to_input(&["K", "Shift"]),
+            _ => LimbInput::default(),
         };
         let telem = wk.step(dt, inp);
         assert_rom(&wk, "wall_kick");
+        kicked_off_wall |= telem.just_wall_kicked;
         if kicked_off_wall {
             max_rebound_vx = max_rebound_vx.max(telem.pelvis_vel[0]);
         }
@@ -766,7 +761,7 @@ fn test_goal3_airborne_wall_kick() {
         "[Goal3 Wall-Kick] kicked={}, max_rebound_vx={:.2} m/s",
         kicked_off_wall, max_rebound_vx
     );
-    assert!(kicked_off_wall, "Jumping near brick wall must detect wall contact for wall-kick");
+    assert!(kicked_off_wall, "Space in the air just before the brick wall must put a foot on it");
     assert!(
         max_rebound_vx > 2.5,
         "Airborne Space near wall must kick cleanly away from wall (+X > 2.5 m/s, got {:.2})",

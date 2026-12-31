@@ -31,6 +31,8 @@ pub(crate) struct StepHooks {
     legs: [ColliderHandle; 4],
     /// What the walker steps onto or off, seen from the left and the right foot.
     steps: [Option<ColliderHandle>; 2],
+    /// The shin that pushes on a wall (`wall_kick.rs`).
+    on_wall: Option<ColliderHandle>,
 }
 
 impl PhysicsHooks for StepHooks {
@@ -43,6 +45,9 @@ impl PhysicsHooks for StepHooks {
         } else {
             return all;
         };
+        if self.on_wall.is_some_and(|s| s == pair.collider1 || s == pair.collider2) {
+            return None;
+        }
         // (And what lies under that, like the lower pallets of a stack.)
         let under = |on: ColliderHandle| {
             let [on, other] = [on, other].map(|c| pair.colliders[c].compute_aabb());
@@ -58,6 +63,7 @@ impl ParkourWorld {
         StepHooks {
             legs: legs.map(|p| self.rig.colliders[p as usize]),
             steps: self.steps,
+            on_wall: self.shin_on_wall(),
         }
     }
 
