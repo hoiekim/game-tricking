@@ -92,8 +92,9 @@ const LEGS_LET_GO: f32 = 0.35;
 const BACK_LETS_GO: f32 = 0.3;
 /// An arm on its way overhead is aimed no farther ahead of where it is than this (rad).
 const BY_THE_FRONT: f32 = 2.2;
-/// How quickly arms go for the floor: stiffness (1/s^2) and damping (1/s).
-const ARMS_REACH: [f32; 2] = [4200.0, 126.0];
+/// Arms that go for the floor: how fast for how far they still have to go (1/s), the fastest (rad/s), the
+/// brake (N m s/rad) and the most a shoulder and an elbow can do (N m).
+const ARMS_REACH: [f32; 5] = [22.0, 15.0, 12.0, 90.0, 40.0];
 /// The nod that brings the chin to the chest of a body that comes down head first (rad).
 const CHIN_IN: f32 = -0.7;
 /// The bend of knees that give way, and of elbows that brake a fall (rad).
@@ -1272,17 +1273,17 @@ impl ParkourWorld {
         let reach = self.reaching_pose();
         let mut pose = react.lerp(&reach, smoothstep((t - REACTION_TIME) / 0.06));
         pose.neck = self.keeps_head_off(pose.neck);
-        if std::env::var("DBG").is_ok() { let a = self.measure_joint_angles(); let r = |v: [f32; 3]| v.map(|x| x.to_degrees() as i32); println!("brace {:.2} {:?} topple {} tilt {:.2} rate {:.1} inst {:.2} Lsh {:?}->{:?} el {:.1}->{:.1} head {:.2}", self.fall.time, self.fall.reaction, self.fall.toppling, self.fall.tilt, self.fall.tilt_rate, self.touchdown().instability(), r(a.l_shoulder), r(pose.shoulder[0]), a.l_elbow_x, pose.elbow[0], self.head_height()); }
         self.drive_joints(
             &pose,
             &Tone {
                 trunk: [900.0, 60.0],
                 neck: [700.0, 52.0],
-                arms: ARMS_REACH,
+                arms: [2600.0, 100.0],
                 legs: [700.0, 53.0],
             },
         );
         let hands_down = self.hands_on_floor();
+        self.throw_arms(&pose);
         if self.fall.toppling || hands_down {
             // Going over the feet the legs buckle, so the body folds down instead of pivoting like
             // a plank. As long as it still comes upright they hold it.
@@ -1294,6 +1295,33 @@ impl ParkourWorld {
             let tires = if self.collisions.tripped() { smoothstep((t - HANGS_ON[0]) / 0.6) } else { 0.0 };
             let holds = 1.0 - self.upside_down();
             self.muscles_carry(&pose, [hands_down.then_some(1.0 - 0.9 * tires), Some(holds)]);
+        }
+    }
+
+    /// Throws the arms out with all that the shoulders can do. (The other motors only know the upper arm, and
+    /// are slow with a whole straight one.)
+    fn throw_arms(&mut self, pose: &JointPose) {
+        let [fast, fastest, brake, shoulder, elbow] = ARMS_REACH;
+        let trunk = self.rigid_body_set[self.part_handle(BodyPart::Torso)].position().rotation.inverse();
+        let j = &self.rig.joints;
+        let arms = [(j.l_shoulder, j.l_elbow, BodyPart::LeftUpperArm), (j.r_shoulder, j.r_elbow, BodyPart::RightUpperArm)];
+        for (side, (joint, hinge, part)) in arms.into_iter().enumerate() {
+            let now = trunk * self.rigid_body_set[self.part_handle(part)].position().rotation;
+            let [x, y, z] = pose.shoulder[side];
+            let left = (Rotation::from_euler_angles(x, y, z) * now.inverse()).scaled_axis();
+            let w = (left * fast).cap_magnitude(fastest);
+            if let Some(j) = self.impulse_joint_set.get_mut(joint) {
+                for (axis, w) in [(JointAxis::AngX, w.x), (JointAxis::AngY, w.y), (JointAxis::AngZ, w.z)] {
+                    j.data.set_motor_model(axis, MotorModel::ForceBased);
+                    j.data.set_motor(axis, 0.0, w, 0.0, brake);
+                    j.data.set_motor_max_force(axis, shoulder);
+                }
+            }
+            if let Some(j) = self.impulse_joint_set.get_mut(hinge) {
+                j.data.set_motor_model(JointAxis::AngX, MotorModel::ForceBased);
+                j.data.set_motor(JointAxis::AngX, pose.elbow[side], 0.0, 0.5 * brake * fast, 0.5 * brake);
+                j.data.set_motor_max_force(JointAxis::AngX, elbow);
+            }
         }
     }
 

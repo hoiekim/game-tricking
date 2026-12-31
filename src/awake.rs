@@ -8,6 +8,7 @@
 use rapier3d::prelude::*;
 
 use crate::falling::JointPose;
+use crate::foot_lock::two_bone_ik;
 use crate::physics::{BodyPart, ParkourWorld};
 
 type V = Vector<Real>;
@@ -25,14 +26,20 @@ const ON_SIDE: f32 = 0.55;
 const SITS: f32 = 0.88;
 /// How far below the floor an elbow is aimed that props the chest up (m).
 const PUSHES: f32 = 0.07;
+/// Lengths of an arm, and how far down the forearm its hand is (m).
+const UPPER_ARM: f32 = 0.27;
+const FOREARM: f32 = 0.30;
+const HAND: f32 = 0.16;
 /// Twist of the waist (rad) that brings the chest from a side over to the front.
 const ROLLS: f32 = 0.55;
 /// Muscles: how hard they pull (N m/rad), how hard they brake (N m s/rad), the most they can do (N m).
 const WAIST: [f32; 3] = [420.0, 38.0, 190.0];
-const SHOULDER: [f32; 3] = [300.0, 22.0, 130.0];
-const ELBOW: [f32; 3] = [120.0, 8.0, 60.0];
+const SHOULDER: [f32; 3] = [650.0, 36.0, 130.0];
+const ELBOW: [f32; 3] = [280.0, 14.0, 80.0];
 const HIP: [f32; 3] = [130.0, 12.0, 110.0];
 const KNEE: [f32; 3] = [70.0, 6.0, 60.0];
+/// Arms that bear the chest: how hard they push (N m/rad), and the most a shoulder and an elbow can do (N m).
+const BEARS: [f32; 3] = [160.0, 60.0, 35.0];
 /// What is left of them right after the blow, and how fast they move a limb at most (rad/s).
 const STILL_TENSE: f32 = 0.35;
 const QUICKEST: f32 = 6.0;
@@ -90,7 +97,7 @@ impl ParkourWorld {
         let headward = flat(up).try_normalize(0.15).or(ahead.map(|a| -a)).unwrap_or(-Vector::z());
         let ahead = ahead.unwrap_or(-headward);
         // It breathes, and looks around.
-        let breath = 0.025 * (time * 2.2).sin();
+        let breath = 0.04 * (time * 2.2).sin();
 
         // The trunk comes up toward the head's end.
         let above = up.y.clamp(-1.0, 1.0).asin();
@@ -137,6 +144,22 @@ impl ParkourWorld {
             let far = smooth((0.35 - now.dot(&upper)) / 0.4) * (1.0 - lies.side);
             let upper = (upper * (1.0 - far) + (aside + Vector::y() * 0.1) * far).try_normalize(1e-3).unwrap_or(upper);
             let fore = fore * (1.0 - far) + (arm * -Vector::z()) * far;
+            // A hand that lies beside the chest or the hips can't get past the elbow. It pushes from there.
+            let forearm = [BodyPart::LeftForearm, BodyPart::RightForearm][side];
+            let points = -(self.turned(forearm) * Vector::y());
+            let pushes_up = lies.front * smooth((0.1 - points.dot(&headward)) / 0.3);
+            let (hand, root) = (self.distal_point(forearm, vector![0.0, -HAND, 0.0]), self.distal_point(BodyPart::Torso, vector![0.21 * out, 0.16, 0.0]));
+            // (First it comes up beside the ribs, with the elbow in the air.)
+            let along = (hand - root).dot(&headward);
+            let draws = smooth((-along - 0.32) / 0.12);
+            let raised = root + Vector::y() * (0.12 + 0.70 * (want - above).clamp(0.0, 0.3)) * (1.0 - draws);
+            let elbow_up = root + (now * 0.3 + Vector::y() * (0.5 + draws) + aside * (0.2 + 0.4 * draws) - headward * 0.7 * (1.0 - draws)) * UPPER_ARM;
+            let spot = hand + (headward * 0.25 + aside * (0.10 - (hand - root).dot(&aside)).max(0.0)) * draws;
+            let spot = vector![spot.x, floor + 0.02 + 0.05 * draws, spot.z];
+            let (elbow_to, hand_to) = two_bone_ik(raised.into(), elbow_up.into(), spot.into(), UPPER_ARM, FOREARM);
+            let (elbow_to, hand_to): (V, V) = (elbow_to.into(), hand_to.into());
+            let upper = (upper * (1.0 - pushes_up) + (elbow_to - raised) / UPPER_ARM * pushes_up).try_normalize(1e-3).unwrap_or(upper);
+            let fore = fore * (1.0 - pushes_up) + (hand_to - elbow_to) / FOREARM * pushes_up;
             let across = fore - upper * fore.dot(&upper);
             let front = across.try_normalize(1e-3).unwrap_or(ahead);
             let straight = fore.try_normalize(1e-3).map_or(1.0, |f| f.dot(&upper)).clamp(-1.0, 1.0);
@@ -169,9 +192,11 @@ impl ParkourWorld {
             let on_back = lies.back + lies.sits;
             let mix = |front: f32, back: f32, aside: f32| front * lies.front + back * on_back + aside * lies.side;
             // The hips keep the pelvis of a body that sits from rolling on backward.
-            let rolls_back = lies.sits * (SITS - (hips * Vector::y()).y.clamp(-1.0, 1.0).asin()).clamp(-0.3, 0.7);
+            let rolls_back = lies.sits * smooth(((hips * Vector::y()).y - 0.15) / 0.25) * (SITS - (hips * Vector::y()).y.clamp(-1.0, 1.0).asin()).clamp(-0.3, 0.7);
+            // And on the front they push the seat down, so that the chest can come up.
+            let seat_up = lies.front * (-0.05 - (hips * Vector::y()).y.clamp(-1.0, 1.0).asin()).clamp(0.0, 0.5);
             pose.hip[side] = [
-                1.2 * rolls_back + mix(lies_down[0], stands[0], 0.10 + 1.25 * first),
+                1.2 * (rolls_back - seat_up) + mix(lies_down[0], stands[0], 0.10 + 1.25 * first),
                 0.0,
                 mix(lies_down[2], stands[2], out * (0.10 - 0.35 * first)),
             ];
@@ -191,14 +216,6 @@ impl ParkourWorld {
         let strength = STILL_TENSE + (1.0 - STILL_TENSE) * awake;
         let j = &self.rig.joints;
         use BodyPart as P;
-        if std::env::var("DBG").is_ok() && (self.fall.time * 8.0).fract() < 0.07 {
-            let a = self.measure_joint_angles();
-            let r = |v: [f32; 3]| v.map(|x| (x.to_degrees()) as i32);
-            let t = self.turned(P::Torso);
-            println!("t {:.2} up {:.2} chest {:.2} right {:.2} {:?}\n   spine {:?}->{:?} neck {:?}->{:?}\n   Lsh {:?}->{:?} el {}->{} Rsh {:?}->{:?} el {}->{}\n   Lhip {:?}->{:?} kn {}->{} Rhip {:?}->{:?} kn {}->{}", self.fall.time, (t * Vector::y()).y, (t * -Vector::z()).y, (t * Vector::x()).y, self.lies(),
-                r(a.spine), r(pose.spine), r(a.neck), r(pose.neck), r(a.l_shoulder), r(pose.shoulder[0]), a.l_elbow_x.to_degrees() as i32, pose.elbow[0].to_degrees() as i32, r(a.r_shoulder), r(pose.shoulder[1]), a.r_elbow_x.to_degrees() as i32, pose.elbow[1].to_degrees() as i32,
-                r(a.l_hip), r(pose.hip[0]), a.l_knee_x.to_degrees() as i32, pose.knee[0].to_degrees() as i32, r(a.r_hip), r(pose.hip[1]), a.r_knee_x.to_degrees() as i32, pose.knee[1].to_degrees() as i32);
-        }
         let balls = [
             (j.spine, P::Pelvis, P::Torso, pose.spine, WAIST),
             (j.l_shoulder, P::Torso, P::LeftUpperArm, pose.shoulder[0], SHOULDER),
@@ -212,6 +229,20 @@ impl ParkourWorld {
             (j.l_knee, pose.knee[0], KNEE),
             (j.r_knee, pose.knee[1], KNEE),
         ];
+        // The joints alone give in under the weight of the chest: the arms bear it.
+        let arms = [(P::LeftUpperArm, P::LeftForearm), (P::RightUpperArm, P::RightForearm)];
+        for (side, (upper, fore)) in arms.into_iter().enumerate() {
+            let (trunk, arm, forearm) = (self.turned(P::Torso), self.turned(upper), self.turned(fore));
+            let to = pose.shoulder[side];
+            let left = (Rotation::from_euler_angles(to[0], to[1], to[2]) * (trunk.inverse() * arm).inverse()).scaled_axis();
+            let shoulder = trunk * (left * BEARS[0]).cap_magnitude(BEARS[1]) * awake;
+            let bend = (arm.inverse() * forearm).scaled_axis().x;
+            let elbow = arm * Vector::x() * ((pose.elbow[side] - bend) * BEARS[0]).clamp(-BEARS[2], BEARS[2]) * awake;
+            for (part, torque) in [(P::Torso, -shoulder), (upper, shoulder - elbow), (fore, elbow)] {
+                let body = self.part_handle(part);
+                self.rigid_body_set[body].add_torque(torque, true);
+            }
+        }
         for (joint, parent, child, to, muscle) in balls {
             let now = self.turned(parent).inverse() * self.turned(child);
             let left = (Rotation::from_euler_angles(to[0], to[1], to[2]) * now.inverse()).scaled_axis();
