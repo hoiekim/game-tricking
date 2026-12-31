@@ -840,7 +840,11 @@ fn simulated_bone_rotations(world: &ParkourWorld) -> [Quat; RigBone::COUNT] {
     let cart_look_w = if (world.cartwheel.active || world.cartwheel.snapdown_timer > 0.0)
         && telem.fall_phase == FallPhase::None
     {
-        crate::get_up::smootherstep((0.75 - telem.torso_up_dot) / 0.50)
+        if world.cartwheel.keys.0.abs() > 0.1 {
+            crate::get_up::smootherstep((0.35 - telem.torso_up_dot) / 0.35)
+        } else {
+            crate::get_up::smootherstep((0.75 - telem.torso_up_dot) / 0.50)
+        }
     } else {
         0.0
     };
