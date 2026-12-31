@@ -1752,15 +1752,21 @@ impl ParkourWorld {
             is_down,
         };
 
-        let should_push = match self.visual.smear_history.latest() {
-            None => true,
-            Some(last) => (sim_time - last.sim_time) >= 0.008,
+        // Keep `samples[0..len - 1]` as immutable committed keyframes spaced >= 0.008s of sim_time
+        // apart and `samples[len - 1]` as the live current tip. Comparing against `samples[len - 2]`
+        // (never the overwritten live tip!) ensures slow-motion frames (`sim_dt < 0.008s`) still
+        // commit keyframes every 0.008s of simulation time instead of starving the ring buffer.
+        let history = &mut self.visual.smear_history;
+        let should_push = if history.len < 2 {
+            true
+        } else {
+            (sim_time - history.samples[history.len - 2].sim_time) >= 0.008
         };
         if should_push {
-            self.visual.smear_history.push(snap);
-        } else if self.visual.smear_history.len > 0 {
-            let last_idx = self.visual.smear_history.len - 1;
-            self.visual.smear_history.samples[last_idx] = snap;
+            history.push(snap);
+        } else {
+            let last_idx = history.len - 1;
+            history.samples[last_idx] = snap;
         }
     }
 
@@ -4297,6 +4303,50 @@ mod tests {
 
         w.fall.phase = FallPhase::Bracing;
         assert_eq!(w.action_mode(&grounded), ActionMode::Fall(FallPhase::Bracing));
+    }
+
+    #[test]
+    fn slow_motion_smear_history_keeps_full_density_and_displacement() {
+        let mut fast = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+        let mut slow = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+        let run_input = LimbInput {
+            move_dir: [0.0, 1.0],
+            ..Default::default()
+        };
+
+        // Advance both worlds to the exact same 0.40s simulation time:
+        // - `fast`: 1.0x speed at 60 FPS (24 steps of 1/60s)
+        // - `slow`: 0.15x deep slow-mo at 60 FPS (160 steps of 0.0025s < 0.008s!)
+        for _ in 0..24 {
+            fast.step(1.0 / 60.0, run_input);
+        }
+        for _ in 0..160 {
+            slow.step(0.0025, run_input);
+        }
+
+        // Before the fix, `slow` stayed stuck at len=1..2 forever in slow-mo; now it fills densely!
+        assert!(
+            slow.visual.smear_history.len >= 20,
+            "Slow-motion should commit dense keyframes every ~0.008s sim_time, got len={}",
+            slow.visual.smear_history.len
+        );
+
+        let f_now = fast.visual.smear_history.latest().unwrap();
+        let f_old = fast.visual.smear_history.sample_at_age(0.064).unwrap();
+        let s_now = slow.visual.smear_history.latest().unwrap();
+        let s_old = slow.visual.smear_history.sample_at_age(0.064).unwrap();
+
+        let dist = |a: &BodyPoseSnapshot, b: &BodyPoseSnapshot| -> f32 {
+            let p = a.parts[0].translation;
+            let q = b.parts[0].translation;
+            ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+        };
+        let f_disp = dist(f_now, &f_old);
+        let s_disp = dist(s_now, &s_old);
+        assert!(
+            s_disp > 0.05 && (s_disp - f_disp).abs() < 0.05,
+            "Slow-mo smear displacement ({s_disp:.4}m) should match normal-speed displacement ({f_disp:.4}m)"
+        );
     }
 }
 
