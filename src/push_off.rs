@@ -182,6 +182,11 @@ impl PushOff {
         self.launched && self.is_corkscrew()
     }
 
+    /// In the air in a butterfly twist. And for that.
+    pub(crate) fn butterfly_by_keys(&self) -> bool {
+        self.launched && self.is_butterfly()
+    }
+
     /// Which way the head was thrown round with the push: -1 left, 1 right, 0 straight ahead.
     pub(crate) fn throws_the_head(&self) -> f32 {
         self.throw.turn
@@ -409,7 +414,7 @@ impl PushOff {
                 input.kick_right |= t.kick_right;
                 input.arm_raise = input.arm_raise.max(t.arms);
                 // Off the floor, a plain flip folds at once. Other tricks finish their throw first.
-                input.arm_tuck &= self.phase != PushPhase::Extend && (self.flip_by_keys() || self.side_flip_by_keys() || self.corkscrew_by_keys());
+                input.arm_tuck &= self.phase != PushPhase::Extend && (self.flip_by_keys() || self.side_flip_by_keys() || self.corkscrew_by_keys() || self.butterfly_by_keys());
             }
             _ => {}
         }
@@ -716,7 +721,7 @@ impl ParkourWorld {
         }
         if self.push.is_butterfly() {
             let from = com_vel.y.max(0.0);
-            let ([up, along], [high, longest]) = (butterfly::JUMPS, butterfly::PUSHES);
+            let ([up, along], [high, longest]) = (butterfly::jumps(self.push.running), butterfly::PUSHES);
             self.push.target_vel = (fwd * along + Vector::y() * up).into();
             let room = (high - telem.height_above_ground).max(0.05);
             self.push.extend_time = (2.0 * room / (from + up).max(1.0)).clamp(0.05, longest);
@@ -970,8 +975,7 @@ impl ParkourWorld {
             let short = s.lands_short + s.brakes * vel.xz().norm();
             return reach || left - short.to_radians() <= size / s.reach_inertia * time;
         }
-        let (inertia, lean) = self.butterfly_lands().unwrap_or((OPEN_INERTIA, 0.0));
-        reach || left - lean <= size / inertia * time
+        reach || left <= size / OPEN_INERTIA * time
     }
 
     /// Twisting in the air. A flip turns into a twist only when the long axis of the body tilts

@@ -303,7 +303,7 @@ fn pilot_p12_expanded_pure_physics_trick_repertoire() {
                 push_off: true,
                 ..Default::default()
             }
-        } else if t < 1.20 {
+        } else if t < 1.36 {
             LimbInput {
                 head_turn: -1.0,
                 arm_tuck: true,

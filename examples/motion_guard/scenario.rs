@@ -571,7 +571,7 @@ pub const SCENARIOS: &[Scenario] = &[
         keys: |m| match m.t {
             t if t < 0.40 => go(0.0, 1.0),
             t if t < 0.54 => LimbInput { torso_pitch: 0.75, head_turn: -1.0, push_off: true, ..go(0.0, 1.0) },
-            t if t < 1.20 => LimbInput { head_turn: -1.0, arm_tuck: true, ..none() },
+            t if t < 1.36 => LimbInput { head_turn: -1.0, arm_tuck: true, ..none() },
             _ => none(),
         },
         kind: Kind::Trick(Name::ButterflyTwist),

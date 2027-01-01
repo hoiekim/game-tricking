@@ -8,6 +8,11 @@
 //! about, it twists once round by itself. They come down bent over on the leg they jumped off, the other one
 //! still up behind, put that down too and turn on until the turn has run out.
 //!
+//! What becomes of the jump is up to the player. The dip and the turn of the head swing it round, off the floor, and a
+//! run carries it further. The arms come in with the tuck, stay in for as long as it is held, and fly out when it is let
+//! go of, too early or too late as well. With the arms out it doesn't twist far enough to land, and only an opened body
+//! has legs to land on.
+//!
 //! The tables only say where the muscles aim. What the body does with that is up to the simulation: the push
 //! comes from the planted foot ([`ParkourWorld::apply_push_force`]), and in the air nothing adds to its height
 //! or its spin.
@@ -18,7 +23,7 @@ use crate::corkscrew_form::fades;
 use crate::falling::{FallPhase, JointPose};
 use crate::physics::{BodyPart, LimbInput, ParkourWorld};
 use crate::push_off::PushPhase;
-use crate::subconscious::{clamp_limit, CoordinatedPoseTargets};
+use crate::subconscious::{arms_to_the_side, clamp_limit, CoordinatedPoseTargets};
 
 type V = Vector<Real>;
 
@@ -75,24 +80,42 @@ const STEPS: [f32; 2] = [0.39, 0.15];
 const SPOT: [f32; 3] = [0.43, 0.65, 0.1];
 /// Until this moment the back foot stands, then it swings up (s).
 const LIFTS: f32 = -0.27;
-/// Speed that the push works towards: up, and along (m/s).
-pub(crate) const JUMPS: [f32; 2] = [4.56, 0.52];
+/// Speed that the push works towards: up, and along (m/s). Each from standing, and how much more out of a full run.
+const JUMPS: [[f32; 2]; 2] = [[4.40, 0.16], [0.52, 0.70]];
 /// The push lasts until the hips are this high (m), and at most this long (s).
 pub(crate) const PUSHES: [f32; 2] = [0.95, 0.185];
 /// Angular momentum that the push works towards (kg m²/s): over backward, round the vertical, and rolling to
-/// the outside. About as much as a person has.
-const SPIN: [f32; 3] = [-44.0, 26.0, 16.0];
-/// The same when the arms stay out. Without them coming in there is no twist, and the chest swings up again.
-const NO_TWIST: [f32; 3] = [24.0, -4.0, 26.0];
+/// the outside. About as much as a person has, and the same whatever the tuck does.
+const SPIN: [f32; 3] = [-44.5, 23.9, 13.9];
 /// The line of the push passes the center of mass at most this far off (m). The trunk is level by now, so the
 /// foot stands well to the side of the center of mass and has a much longer lever than under an upright body.
 pub(crate) const LEVER: f32 = 0.284;
 /// Stiffness of the hips (Nm/rad). Two long legs in a fast turn need a lot.
-const HIPS: f32 = 24500.0;
+const HIPS: f32 = 22560.0;
+/// The table's row for toe-off.
+const OFF: f32 = 0.02;
+/// How long the person's flight takes in the game (s).
+const FLIGHT: f32 = 0.601;
+/// Without the tuck the legs stay as they were thrown, as at this share of the flight. The tuck takes them on to this
+/// share and keeps them there for as long as it is held. Let go of, the body opens from that one on, at this share of
+/// the person's pace.
+const THROWN: f32 = 0.108;
+const HOLDS: f32 = 0.774;
+const OPENS_FROM: f32 = 0.705;
+const OPENS: f32 = 0.829;
+/// The arms take this long to come in and to fly out again (s), out so far from where they land towards where they were
+/// thrown (1), and a bit past it.
+const ARMS_IN: f32 = 0.0286;
+const ARMS_OUT: f32 = 0.0928;
+const ARMS_FLY_OUT: f32 = 1.25;
+/// With the head straight again, the tuck holds them in front of the chest, as at this share of the flight.
+const ARMS_CROSSED: f32 = 0.50;
+/// Legs that have had less time than this to open (s) are not under the body when the floor comes.
+const READY: f32 = 0.03;
 /// After the landing the trunk may stay this far over (rad), and is up after so long (s).
-const BENT: [f32; 2] = [0.39, 0.22];
+const BENT: [f32; 2] = [0.370, 0.291];
 /// Bent over that much more is not a stumble yet.
-const MORE_BENT: f32 = 1.0;
+const MORE_BENT: f32 = 1.055;
 /// Arms and back let go of their pose after this long (s).
 const LETS_GO: f32 = 0.59;
 
@@ -127,8 +150,13 @@ pub(crate) struct Butterfly {
     flown: bool,
     /// It turns right, off the right leg.
     right: bool,
-    /// The arms came in before the push.
+    /// The arms were wrapped in this flight.
     wrapped: bool,
+    /// For how long the tuck has been held (s), and since when it has been let go of (s).
+    tucked: f32,
+    open: Option<f32>,
+    /// They are at the side that the head turns to.
+    aside: bool,
     /// Where the front foot stands, and since when (s).
     stands: Option<(V, f32)>,
     /// Where the back foot stood last.
@@ -138,9 +166,40 @@ pub(crate) struct Butterfly {
 }
 
 impl Butterfly {
+    /// It isn't wrapped, or has opened in time, so its feet are where they have to land.
     fn lands(&self) -> bool {
-        self.flown && self.wrapped
+        self.flown && (!self.wrapped || self.open.is_some_and(|t| t > READY))
     }
+}
+
+impl Butterfly {
+    /// Where both arms aim in the air (degrees, as in the table), when it turns left. They stay where they were thrown
+    /// until the tuck pulls them in, and fly out again when it lets go.
+    fn arms(&self) -> [f32; 8] {
+        let row = |at: f32| -> [f32; 8] { std::array::from_fn(|k| joints(at)[6 + k]) };
+        let (thrown, lands) = (row(OFF), row(1.0));
+        let away = |k: usize| match self.open {
+            Some(_) => lands[k] + (thrown[k] - lands[k]) * ARMS_FLY_OUT,
+            None => thrown[k],
+        };
+        let closed = match self.open {
+            Some(t) => 1.0 - t / ARMS_OUT,
+            None if self.wrapped => self.tucked / ARMS_IN,
+            None => 0.0,
+        };
+        let wrap = if self.aside {
+            let [l, r] = arms_to_the_side(-1.0);
+            std::array::from_fn(|k| if k < 4 { l[k] } else { r[k - 4] }.to_degrees())
+        } else {
+            row(ARMS_CROSSED)
+        };
+        std::array::from_fn(|k| away(k) + (wrap[k] - away(k)) * closed.clamp(0.0, 1.0))
+    }
+}
+
+/// Speed that the push works towards, up and along (m/s), out of this much of a run `[0, 1]`.
+pub(crate) fn jumps(run: f32) -> [f32; 2] {
+    JUMPS.map(|[still, more]| still + more * run)
 }
 
 impl ParkourWorld {
@@ -150,19 +209,11 @@ impl ParkourWorld {
         match q.phase {
             PushPhase::Gather => (q.time - self.planned_gather()).min(0.0) - PUSH + LEAD,
             PushPhase::Extend => LEAD - q.extend_time_left(),
-            _ => {
-                let (com, vel) = self.compute_com_state();
-                let floor = self.sample_surface_y(com.x, com.y, com.z, 12.0);
-                let age = q.launch_age();
-                ((age + LEAD) / (age + self.butterfly_falls_for(com.y - floor, vel.y)).max(0.2)).min(1.0)
-            }
+            _ => match self.butterfly.open {
+                Some(t) => (OPENS_FROM + OPENS * t / FLIGHT).min(1.0),
+                None => ((q.launch_age() + LEAD) / FLIGHT).min(if self.butterfly.wrapped { HOLDS } else { THROWN }),
+            },
         }
-    }
-
-    /// How long until a leg can reach the floor (s).
-    fn butterfly_falls_for(&self, height: f32, rising: f32) -> f32 {
-        let g = -self.gravity.y;
-        (rising + (rising * rising + 2.0 * g * (height - 1.0)).max(0.0).sqrt()) / g
     }
 
     /// +1 when it turns left, off the left leg.
@@ -178,7 +229,7 @@ impl ParkourWorld {
         let fwd = vector![-self.facing_yaw.sin(), 0.0, -self.facing_yaw.cos()];
         let right = vector![self.facing_yaw.cos(), 0.0, -self.facing_yaw.sin()];
         let s = self.butterfly_side();
-        let [back, round, out] = if self.butterfly.wrapped { SPIN } else { NO_TWIST };
+        let [back, round, out] = SPIN;
         Some(right * back + (V::y() * round + fwd * out) * s)
     }
 
@@ -209,10 +260,10 @@ impl ParkourWorld {
             return;
         }
         let at = self.butterfly_moment();
-        if !pushing && !self.butterfly.wrapped {
-            return;
+        let mut v = joints(if pushing { (at + LIMBS_AHEAD).min(OFF) } else { (at - LIMBS_LATE).max(OFF) });
+        if !pushing {
+            v[6..14].copy_from_slice(&self.butterfly.arms());
         }
-        let v = joints(if pushing { (at + LIMBS_AHEAD).min(0.02) } else { at - LIMBS_LATE });
         let start = if self.push.phase == PushPhase::Gather { (self.push.time / EASES_IN[1]).min(1.0) } else { 1.0 };
         let mirrored = self.butterfly_side() < 0.0;
         self.follow_joints(pose, &v, start, mirrored);
@@ -291,13 +342,19 @@ impl ParkourWorld {
             };
             let far = self.sole(1 - near);
             let behind = self.butterfly.behind.or((stands.is_some() && far.y - self.sample_surface_y(far.x, com.y, far.z, 6.0) < 0.05).then_some(far));
-            let wrapped = self.butterfly.wrapped || input.arm_tuck;
-            self.butterfly = Butterfly { stands, behind, wrapped, ..Default::default() };
+            self.butterfly = Butterfly { stands, behind, ..Default::default() };
             return;
         }
         if self.push.launched && self.push.is_butterfly() {
             let c = &mut self.butterfly;
             (c.flown, c.right) = (true, self.push.butterfly_turns_right());
+            c.wrapped |= input.arm_tuck;
+            if input.arm_tuck {
+                (c.tucked, c.open) = (c.tucked + dt, None);
+                c.aside = input.head_turn * if c.right { 1.0 } else { -1.0 } > 0.1;
+            } else if c.wrapped {
+                (c.tucked, c.open) = (0.0, Some(c.open.unwrap_or(0.0) + dt));
+            }
             return;
         }
         if !self.butterfly.lands() || (self.fall.phase == FallPhase::Recovering && !self.recovery.landed) {
@@ -322,7 +379,21 @@ impl ParkourWorld {
 
     /// Nothing else gives the limbs a posture now.
     pub(crate) fn butterfly_stays_wrapped(&self) -> bool {
-        self.push.is_butterfly() && (self.push.is_pushing() || self.push.launched && self.butterfly.wrapped)
+        self.push.is_butterfly() && (self.push.is_pushing() || self.push.launched)
+    }
+
+    /// Both arms are tucked to the side it turns to.
+    pub(crate) fn butterfly_holds_the_arms_aside(&self) -> bool {
+        self.push.launched && self.push.is_butterfly() && self.butterfly.aside && self.butterfly.open.is_none()
+    }
+
+    /// How far (m) the feet are from where they could catch the body when it comes down still wrapped.
+    pub(crate) fn butterfly_misses_the_floor(&self) -> f32 {
+        let c = &self.butterfly;
+        if !(c.flown && c.wrapped) {
+            return 0.0;
+        }
+        (1.0 - c.open.unwrap_or(0.0) / READY).clamp(0.0, 1.0)
     }
 
     /// Stiffness and damping of the shoulders and the reach of their torque (as for the corkscrew).
@@ -333,11 +404,6 @@ impl ParkourWorld {
     /// Stiffness and damping of the hips.
     pub(crate) fn butterfly_legs(&self) -> Option<[f32; 2]> {
         self.butterfly_stays_wrapped().then_some([HIPS, 2.0 * HIPS.sqrt()])
-    }
-
-    /// Inertia of the body as it opens, and how far short of upright it may land (rad).
-    pub(crate) fn butterfly_lands(&self) -> Option<(f32, f32)> {
-        self.butterfly.lands().then(|| (11.0, 1.0))
     }
 
     /// Which way is up for the trunk after the landing: over the way it already leans.

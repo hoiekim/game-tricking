@@ -218,7 +218,7 @@ Each entry starts with the scene's id. A limit is written `number min..max`, `nu
 - **Look for:** Going over head first instead of level (that is a corkscrew), a jump with the chest up that tips over later, leaving the floor off both feet, a hand that touches the floor before the jump, arms that open early, standing up in the air, a landing on both feet with the trunk upright.
 - **Limits:** `recognised = 1`, `fell = 0`, `twist >= 220`, `braced_going_up = 0`, `peak 1.3..1.8`, `righted_from <= 35`, `into_floor <= 10`, `falls_at 13.5..17`, `off_free_fall <= 3`
 - **Like a person:** `wind_up_knee 25`, `take_off_lean 20`, `tuck_knees 30`, `elbows_out 25`, `pose_wind_up 18`
-- **Asked:** Included because the game has it. Dec 29, 2026: move like the person in a clip of a real one, which may be looked at but not kept here.
+- **Asked:** Included because the game has it. Dec 29, 2026: move like the person in a clip of a real one, which may be looked at but not kept here. Dec 31, 2026: driven by the keys and physics, so the script lets go of the tuck and the head when it has to open, and the arms gather at the side the head turns to.
 
 ### wall-kick-flip: Wall-kick flip
 - **Wanted:** A jump at the wall, a kick off it, backward over in a tuck, and down on the feet.

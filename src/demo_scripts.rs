@@ -315,7 +315,7 @@ pub const INVERSION_CASES: [InversionCase; 12] = [
         thrown: None,
         script: |t| {
             let head = LimbInput { head_turn: -1.0, ..Default::default() };
-            running_trick(t, LimbInput { torso_pitch: 0.75, ..head }, head, 1.20)
+            running_trick(t, LimbInput { torso_pitch: 0.75, ..head }, head, 1.36)
         },
     },
     InversionCase {

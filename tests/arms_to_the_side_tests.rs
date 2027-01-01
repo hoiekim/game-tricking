@@ -26,7 +26,7 @@ fn jump(t: f32, pace: f32, head: f32, turns: [f32; 2], tucks: [f32; 2]) -> LimbI
     }
 }
 
-const TRICKS: [(&str, Keys); 6] = [
+const TRICKS: [(&str, Keys); 7] = [
     ("corkscrew", |t, head| {
         let t = t - 0.5;
         LimbInput {
@@ -34,6 +34,10 @@ const TRICKS: [(&str, Keys); 6] = [
             kick_left: head > 0.0 && within(t, 0.0, 0.16),
             ..jump(t, 1.0, head, [0.2, 0.94], [0.2, 0.94])
         }
+    }),
+    ("butterfly twist", |t, head| {
+        let t = t - 0.5;
+        LimbInput { torso_pitch: if within(t, 0.0, 0.14) { 1.0 } else { 0.0 }, ..jump(t, 1.0, head, [0.0, 0.96], [0.14, 0.96]) }
     }),
     ("full twist out of a run", |t, head| {
         let keys = DemoSequence::CartFull.sample_input(t);

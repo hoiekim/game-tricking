@@ -2559,7 +2559,10 @@ impl ParkourWorld {
         if self.corkscrew_stays_wrapped() {
             return self.push.launched && self.corkscrew_twists();
         }
-        input.arm_tuck && input.head_turn.abs() > 0.1 && self.butterfly_arms().is_none()
+        if self.butterfly_stays_wrapped() {
+            return self.butterfly_holds_the_arms_aside();
+        }
+        input.arm_tuck && input.head_turn.abs() > 0.1
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -37,7 +37,7 @@ fn side_flip(t: f32) -> LimbInput {
 
 fn butterfly_twist(t: f32) -> LimbInput {
     let head = LimbInput { head_turn: -1.0, ..Default::default() };
-    running_trick(t, LimbInput { torso_pitch: 0.75, ..head }, head, 1.20)
+    running_trick(t, LimbInput { torso_pitch: 0.75, ..head }, head, 1.36)
 }
 
 fn back_flip(t: f32) -> LimbInput {

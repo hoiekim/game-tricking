@@ -545,7 +545,7 @@ pub fn spawn_hud(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                      - BACKFLIP:      [K] + [Space] together -> Hold Tuck [Shift], let go to land\n\
                      - FRONTFLIP:     Run [W] -> [I] + [Space] together -> Hold Tuck [Shift], let go to land\n\
                      - SIDEFLIP:      Run [W] -> [J/L] + [Space] together -> Hold Tuck [Shift], let go to land\n\
-                     - B-TWIST:       Run [W] -> Dip [I] + Head [Q/E] + [Space] -> Wrap [Shift + Q/E]\n\
+                     - B-TWIST:       Run [W] -> Dip [I] + Head [Q/E] + [Space] -> Hold [Shift + Q/E], let go to land\n\
                      - WALL-KICK FLIP:Run, jump early at a wall -> [Space + K] just before it -> hold [Shift], let go to land\n\
                      - SPEED VAULT:   Sprint at Crate or Gold Rail -> Hold [O] + [Space]\n\
                      - SAFETY ROLL:   Drop moving forward -> Hold Bend [I] + Tuck [Shift]",
