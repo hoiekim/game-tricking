@@ -2,28 +2,28 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-31
-commit,d1c7bd0
-note,Arms to the side the head turns to; a cartwheel pushed before the feet are down completes
-wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0005,0.0010,0.0013,0.0033,0.0081,0.0117,0.0283,0.0342,0.0552,0.0290,0.0341,0.0327,0.0327,0.0291,0.0277,0.0469,0.0548,0.0437,0.0379,0.0383,0.0346,0.0297,0.0263,0.0251,0.0261,0.0246,0.0162,0.0146,0.0188,0.0196,0.0194
-path_wobble,0.0834
-crouch,18.7627,1.9897
-rise,88.4624,1.4326
+date,2027-01-01
+commit,4d28e5d
+note,Hoie watched the close-up video before and now, then: Put it on main. The corkscrew follows the keys; both arms gather at the side the head turns to
+wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0005,0.0010,0.0013,0.0033,0.0081,0.0117,0.0283,0.0341,0.0549,0.0294,0.0384,0.0382,0.0375,0.0300,0.0271,0.0420,0.0578,0.0624,0.0573,0.0501,0.0463,0.0415,0.0347,0.0305,0.0285,0.0253,0.0255,0.0276,0.0284,0.0282,0.0273
+path_wobble,0.1249
+crouch,18.7327,2.0045
+rise,88.3855,1.4730
 flight,0.5667,0.0167
 most_tilt,178.6784,0.1505
 braced_going_up,0.0000,0.0000
-landing_tilt,46.3862,8.9327
+landing_tilt,50.2970,7.5228
 fell,0.0000,0.0000
 balance_time,0.9500,0.0167
-righted_from,4.2803,0.2031
-falls_at,16.1532,0.0174
-off_free_fall,1.2979,0.0172
-end_tilt,2.7042,0.5629
+righted_from,4.2596,0.3333
+falls_at,16.1889,0.0221
+off_free_fall,1.3551,0.0319
+end_tilt,2.5537,0.1474
 recognised,1.0000,0.0000
-flip,468.3293,25.7825
-twist,488.7823,17.5810
-peak,1.7481,0.0143
+flip,468.5883,25.6270
+twist,498.7227,14.0730
+peak,1.7474,0.0147
 lowest_head,31.9955,0.0393
-limb_gap,0.0550,0.3365
-into_floor,6.0182,1.8336
-worst_jolt,15.5239,1.9151
+limb_gap,0.0550,0.0034
+into_floor,4.6081,1.2572
+worst_jolt,14.3573,2.6852

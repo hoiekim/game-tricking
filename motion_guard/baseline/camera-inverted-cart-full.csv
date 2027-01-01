@@ -2,14 +2,14 @@
 # when the start of the scene is nudged by a few mm/s.
 status,approved
 by,Hoie
-date,2026-12-31
-commit,d1c7bd0
-note,Arms to the side the head turns to; a cartwheel pushed before the feet are down completes
-wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0005,0.0010,0.0013,0.0034,0.0081,0.0117,0.0488,0.1091,0.1090,0.1732,0.1818,0.1803,0.1670,0.1265,0.0771,0.0529,0.0548,0.0437,0.0378,0.0383,0.0346,0.0297,0.0263,0.0251,0.0261
-path_wobble,0.0833
+date,2027-01-01
+commit,4d28e5d
+note,Hoie watched the close-up video before and now, then: Put it on main. The corkscrew follows the keys; both arms gather at the side the head turns to
+wobble,0.0000,0.0001,0.0001,0.0000,0.0001,0.0005,0.0010,0.0013,0.0034,0.0081,0.0117,0.0488,0.1119,0.1118,0.1484,0.1638,0.1790,0.1504,0.1268,0.0798,0.0520,0.0577,0.0655,0.0582,0.0512,0.0453,0.0410,0.0346,0.0308,0.0292
+path_wobble,0.1239
 camera_rate,401.0724,0.0000
-camera_rolled,719.9999,0.0002
+camera_rolled,719.9997,0.0002
 camera_reversals,0.0000,0.0000
-limb_gap,0.0550,0.3059
-into_floor,6.0178,1.8332
-worst_jolt,15.5234,1.9156
+limb_gap,0.0550,0.0034
+into_floor,4.6103,1.2550
+worst_jolt,14.3562,2.6860
