@@ -692,11 +692,11 @@ fn bending_cartwheel_places_hands_front_and_back_with_flat_stationary_palms() {
             let t = i as f32 * DT;
             let inp = if t < 0.57 {
                 run()
-            } else if t < 0.93 {
+            } else if t < 1.08 {
                 LimbInput { torso_pitch: 1.0, arm_raise: -1.0, ..Default::default() }
-            } else if t < 1.15 {
+            } else if t < 1.22 {
                 LimbInput { kick_right: true, push_off: true, ..Default::default() }
-            } else if t < 1.95 {
+            } else if t < 2.10 {
                 LimbInput { head_turn: -1.0, arm_tuck: true, ..Default::default() }
             } else {
                 LimbInput::default()

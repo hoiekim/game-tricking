@@ -445,11 +445,11 @@ fn test_full_player_session_sequence() {
     while t < 5.5 {
         let inp = if t < 0.57 {
             keys_to_input(&["W"])
-        } else if t < 0.877 {
+        } else if t < 1.06 {
             keys_to_input(&["I", "O"])
-        } else if t < 1.097 {
+        } else if t < 1.12 {
             keys_to_input(&["2", "Space"])
-        } else if t < 1.72 {
+        } else if t < 1.90 {
             keys_to_input(&["Q", "Shift"])
         } else {
             LimbInput::default()

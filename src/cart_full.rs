@@ -18,7 +18,7 @@ type V = Vector<Real>;
 const PUSH_TIME: f32 = 0.16;
 /// Between these (deg) the body comes down from the hands onto the feet, and a push that comes then waits this long at
 /// the most (s).
-const GOES_DOWN: f32 = 200.0;
+const GOES_DOWN: f32 = 245.0;
 /// (Slow as it is out of a stand, the last hand has nothing left to push with even while it still touches.)
 const GOES_DOWN_STANDING: f32 = 203.0;
 const UPRIGHT: f32 = 345.0;
@@ -33,7 +33,11 @@ const HOP: f32 = 2.0;
 const STANDS: f32 = 0.58;
 const SUNK: f32 = 0.46;
 /// With less than this share left there is no flip in it. A body that has stopped (s) is done with the push.
-const FLIPS_WITH: f32 = 0.60;
+pub(crate) const FLIPS_WITH: f32 = 0.60;
+/// Default cartwheel rotation angle (deg) where pressing push starts allowing flips instead of forcing a blocked jump.
+pub(crate) const DEFAULT_FLIP_ANGLE: f32 = 140.0;
+/// Default duration (s) after landing upright out of a cartwheel during which push still rebounds.
+pub(crate) const DEFAULT_REBOUND_WINDOW: f32 = 0.15;
 const STOPPED: f32 = 0.12;
 const NOTHING_LEFT: f32 = 0.35;
 /// The longest that one foot stands and waits for the other (s).
@@ -52,6 +56,14 @@ const TOES_LEAVE: f32 = 0.01;
 const TOES_REACH: f32 = 0.09;
 /// How much of a turn over and of a twist the feet get out of the floor.
 const TURN_OVER: f32 = 0.1403;
+/// The same for a back tuck out of a cartwheel (tighter ball earlier, zero twist, vertical block).
+const TURN_OVER_BACK: f32 = 0.104;
+const BACK_ALONG: f32 = 0.25;
+/// Target trunk angle (deg) at touchdown when opening out of a cartwheel back tuck, rise time before tucking (s),
+/// and minimum time before touchdown (s) to begin opening so the legs fully extend before impact.
+const BACK_LANDS: f32 = 330.0;
+const BACK_FOLDS_AT: f32 = 0.03;
+const BACK_OPENS_BEFORE: f32 = 0.16;
 /// The same out of a cartwheel with the back bent, which leaves the floor leaning further, and folds sooner.
 const TURN_OVER_BENT: f32 = 0.151;
 const TURNS_LESS: f32 = 8.0;
@@ -162,7 +174,7 @@ const CLOSES_IN: f32 = 30.0;
 const RUN_CLOSES_FROM: f32 = 173.5;
 /// Each leg closes this fast at most (rad/s) and slows down by this much (rad/s2) to stop this far out (rad, out of a run
 /// and from standing), so that the legs come together side by side and don't swing past each other.
-const CLOSING: f32 = 9.0;
+const CLOSING: f32 = 11.0;
 const CLOSING_STOPS: f32 = 103.0;
 const CLOSED: [f32; 2] = [0.09, 0.2];
 /// A body that wheels on over its feet turns no faster than this on the hands (deg/s).
@@ -202,7 +214,7 @@ const MOST_LIFT: f32 = 3.0;
 /// Time in which the floor takes out what would tip or spin the body off the hands (s).
 const SQUARE_IN: f32 = 0.04;
 /// Up to here (deg) a run into a cartwheel goes by the table, also without the push.
-pub(crate) const OVER_THE_HANDS: f32 = 190.0;
+pub(crate) const OVER_THE_HANDS: f32 = 210.0;
 
 /// Where the character is in a Cart-Full whose push has been pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -710,20 +722,28 @@ impl ParkourWorld {
     pub(crate) fn cart_full_opens(&self) -> Option<bool> {
         let t = self.flips_off_both_feet()?;
         let left = self.time_to_the_feet();
-        if t > 0.4 * self.cartwheel.flight && left < OPENS_BEFORE {
+        let open_lead = if self.cartwheel.back_tuck { BACK_OPENS_BEFORE } else { OPENS_BEFORE };
+        if t > 0.4 * self.cartwheel.flight && left < open_lead {
             return Some(true);
         }
         let turned = self.cartwheel_turned();
         let front = self.comes_down_in_front() && (OPENS_PAST..340.0).contains(&turned) && t > 0.1;
+        let back = self.cartwheel.back_tuck && (240.0..340.0).contains(&turned) && t > 0.16;
         // While it opens it still turns over about as fast as the ball does.
         let opening = HALF_OPEN.min(left);
         let covers = self.turns_now() * opening + self.turns_over() * (left - opening);
-        Some(front && (FRONT_LANDS - turned).to_radians() < covers)
+        let target_land = if back { BACK_LANDS } else { FRONT_LANDS };
+        Some((front || back) && (target_land - turned).to_radians() < covers)
     }
 
     pub(crate) fn cart_full_comes_round(&self, time: f32) -> Option<f32> {
         self.flips_off_both_feet().map(|_| {
-            let turns = self.turns_over() * time;
+            let turns = if self.cartwheel.back_tuck && !self.push.opening {
+                let open_time = time.min(BACK_OPENS_BEFORE);
+                self.turns_now() * (time - open_time) + self.turns_over() * open_time
+            } else {
+                self.turns_over() * time
+            };
             (self.cartwheel_turned().to_radians() + turns).cos()
         })
     }
@@ -794,12 +814,21 @@ impl ParkourWorld {
     /// How fast the opened body turns over (rad/s).
     fn turns_over(&self) -> f32 {
         let wheel = V::y().cross(&V::from(self.cartwheel.travel_dir));
-        self.compute_angular_momentum_com().dot(&wheel) / if self.comes_down_in_front() { OPEN_FRONT } else { OPEN_INERTIA }
+        self.compute_angular_momentum_com().dot(&wheel)
+            / if self.comes_down_in_front() || self.cartwheel.back_tuck { OPEN_FRONT } else { OPEN_INERTIA }
     }
 
     /// How firmly the hips hold the legs, and their damping. In the twist they have to hold them together.
     pub(crate) fn cart_full_legs(&self) -> Option<[f32; 2]> {
         match self.cartwheel.full {
+            CartFullStage::None
+                if self.cartwheel.active
+                    && self.cartwheel.running
+                    && !self.cartwheel.any_roll
+                    && (125.0..180.0).contains(&self.cartwheel_turned()) =>
+            {
+                Some([26000.0, 270.0])
+            }
             CartFullStage::None | CartFullStage::Rolls | CartFullStage::OffOneFoot(_) => None,
             CartFullStage::Twist(_) => Some([24000.0, 280.0]),
             CartFullStage::OnHands if self.cartwheel_turned() < CLOSES_FROM => Some([26000.0, 270.0]),
@@ -857,13 +886,16 @@ impl ParkourWorld {
             if !self.is_decided() {
                 self.follow_the_head(head, input.arm_tuck);
                 self.cartwheel.keys = (head, input.arm_tuck);
+                self.cartwheel.arches = input.torso_pitch < -0.35;
             }
             self.cartwheel.bends = input.torso_pitch > 0.35;
             (input.head_turn, input.arm_tuck, input.torso_pitch) = (0.0, false, 0.0);
         } else if let CartFullStage::Twist(t) = self.cartwheel.full {
             // The arms tilt the body for as long as the head is turned, and the twist lasts as long as the tilt.
-            let turning = input.head_turn.abs() > 0.1;
+            let turning = !self.cartwheel.early_block && !self.cartwheel.back_tuck && input.head_turn.abs() > 0.1;
             if !turning
+                && !self.cartwheel.early_block
+                && !self.cartwheel.back_tuck
                 && self.cartwheel.keys.0 != 0.0
                 && self.cartwheel.twist[1] < FOLDS_FROM.to_radians()
                 && (input.arm_tuck || self.cartwheel.both_for < BOTH)
@@ -876,7 +908,7 @@ impl ParkourWorld {
                 input.arm_tuck = false;
             }
             self.cartwheel.bends = input.torso_pitch > 0.35;
-            input.torso_pitch = input.torso_pitch.min(0.0);
+            input.torso_pitch = if self.cartwheel.back_tuck { 0.0 } else { input.torso_pitch.min(0.0) };
             if turning {
                 if input.head_turn * self.cartwheel.queued_twist < 0.0 {
                     self.cartwheel.twist[1] *= -1.0;
@@ -888,7 +920,9 @@ impl ParkourWorld {
                     false => (TWISTS, if input.arm_tuck { STEER } else { 1.0 }),
                 };
                 input.head_turn = input.head_turn.signum() * self.steers_the_twist(twists, by).0.min(most);
-            } else if self.cartwheel.thrown > 0.5
+            } else if !self.cartwheel.early_block
+                && !self.cartwheel.back_tuck
+                && self.cartwheel.thrown > 0.5
                 && self.cartwheel.tap != 0.0
                 && self.cartwheel.twist[1] < FOLDS_FROM.to_radians()
             {
@@ -902,9 +936,22 @@ impl ParkourWorld {
         }
     }
 
-    /// The push was pressed on the hands.
+    /// Current outward thigh angles (left, right) in pelvis frame (rad).
+    fn thighs_out(&self) -> [f32; 2] {
+        let hips = self.rigid_body_set[self.part_handle(BodyPart::Pelvis)].position().rotation.inverse();
+        [(BodyPart::LeftThigh, -1.0), (BodyPart::RightThigh, 1.0)].map(|(thigh, side)| {
+            let along = hips * (self.rigid_body_set[self.part_handle(thigh)].position().rotation * -V::y());
+            (along.x * side).clamp(-1.0, 1.0).asin()
+        })
+    }
+
+    /// The push was pressed on the hands in the flip-capable window.
     pub(crate) fn begin_cart_full(&mut self) {
         self.cartwheel.full = CartFullStage::OnHands;
+        self.cartwheel.early_block = false;
+        self.cartwheel.back_tuck = false;
+        self.cartwheel.arches = false;
+        self.cartwheel.apart = self.thighs_out();
         self.cartwheel.thrown = 0.0;
         self.cartwheel.queued_twist = 0.0;
         (self.cartwheel.stood, self.cartwheel.carry) = (0.0, 1.0);
@@ -915,11 +962,36 @@ impl ParkourWorld {
         }
     }
 
+    /// Same as `begin_cart_full`, seeding the current frame's head/tuck/arch keys before deciding
+    /// whether to stay on hands or roll into a sideflip.
+    pub(crate) fn begin_cart_full_with_input(&mut self, input: LimbInput) {
+        self.begin_cart_full();
+        let head = if input.head_turn.abs() > 0.1 { input.head_turn } else { 0.0 };
+        self.cartwheel.keys = (head, input.arm_tuck);
+        self.cartwheel.arches = input.torso_pitch < -0.35;
+        self.cartwheel.bends = input.torso_pitch > 0.35;
+        self.cartwheel.full = if self.rolls_on() {
+            CartFullStage::Rolls
+        } else {
+            CartFullStage::OnHands
+        };
+    }
+
+    /// The push arrived early before `cartwheel_flip_angle()`: lock in a clean blocked jump off both feet.
+    pub(crate) fn begin_cart_full_early_block(&mut self) {
+        self.begin_cart_full();
+        self.cartwheel.early_block = true;
+        self.cartwheel.full = CartFullStage::OnHands;
+    }
+
     /// Past the handstand with both palms up, there is nothing left for the arms to push at.
     pub(crate) fn hands_are_gone(&self) -> bool {
+        let turned = self.cartwheel_turned();
         let from = if self.cartwheel.from_stand { GOES_DOWN_STANDING } else { GOES_DOWN };
         let gone = self.cartwheel.from_stand || self.palms_and_soles().0.iter().all(|c| *c > PALM_GONE);
-        gone && (from..UPRIGHT).contains(&self.cartwheel_turned()) && !self.rolls_on()
+        let past_hands = (from..UPRIGHT).contains(&turned)
+            || (self.cartwheel.inverted && (turned >= UPRIGHT || turned < 30.0));
+        gone && past_hands && !self.rolls_on()
     }
 
     /// The push came in between the hands and the feet. The cartwheel goes on as it would without it, over one foot and
@@ -944,14 +1016,15 @@ impl ParkourWorld {
     /// Both feet are down, and the push comes now or has waited for them.
     pub(crate) fn jump_out_of_a_cartwheel(&mut self) {
         let c = &self.cartwheel;
-        let (waited, keys) = (c.push_waits > 0.0, (c.keys, c.tap, c.head_for, c.both_for));
+        let (waited, keys) = (c.push_waits > 0.0, (c.keys, c.tap, c.head_for, c.both_for, c.arches));
         self.begin_cart_full();
         if waited {
             let c = &mut self.cartwheel;
-            (c.keys, c.tap, c.head_for, c.both_for) = keys;
+            (c.keys, c.tap, c.head_for, c.both_for, c.arches) = keys;
             c.push_waits = 0.0;
         }
         self.cartwheel.active = false;
+        self.cartwheel.landed_rebound = true;
         self.cartwheel.carry = self.momentum_left() * self.stands_over_the_feet();
         self.cartwheel.punch_timer = PUSH_TIME;
         self.cartwheel.full = CartFullStage::OnFeet(0.0);
@@ -962,6 +1035,8 @@ impl ParkourWorld {
     pub(crate) fn end_cart_full(&mut self) {
         let c = &mut self.cartwheel;
         c.full = CartFullStage::None;
+        c.early_block = false;
+        c.back_tuck = false;
         (c.rebound_timer, c.snapdown_timer, c.punch_timer, c.rebound_queued) = (0.0, 0.0, 0.0, false);
     }
 
@@ -980,11 +1055,25 @@ impl ParkourWorld {
         }
     }
 
-    /// The feet throw a flip only for a turn of the head: with a tuck a full twist, before it a half turn. A tuck alone
-    /// folds what is a plain jump.
+    /// Back tuck out of a cartwheel: `ARCH + TUCK` without head turn, inside the flip window.
+    fn wants_back_tuck(&self) -> bool {
+        let c = &self.cartwheel;
+        !c.early_block
+            && c.carry >= self.cartwheel_flip_carry()
+            && c.arches
+            && c.keys.1
+            && c.keys.0 == 0.0
+            && self.half_turn() == 0.0
+    }
+
+    /// The feet throw a flip in the sweet-spot window for a head turn (full twist or front flip)
+    /// or `ARCH + TUCK` (back tuck). An early push or tuck alone stays a blocked/plain jump.
     fn throws_a_flip(&self) -> bool {
-        self.cartwheel.carry >= FLIPS_WITH
-            && (self.half_turn() != 0.0 || self.cartwheel.keys.0 != 0.0 && self.cartwheel.keys.1)
+        !self.cartwheel.early_block
+            && self.cartwheel.carry >= self.cartwheel_flip_carry()
+            && (self.half_turn() != 0.0
+                || self.cartwheel.keys.0 != 0.0 && self.cartwheel.keys.1
+                || self.wants_back_tuck())
     }
 
     /// What is left of a cartwheel out of a run to jump with: its speed and its turn, as a share of their energy when
@@ -1216,9 +1305,10 @@ impl ParkourWorld {
                     // The hips go on the way they turned on the hands, unless the head says otherwise.
                     self.cartwheel.queued_twist = [half, head, self.cartwheel.roll_sign].into_iter().find(|h| *h != 0.0).unwrap();
                     self.cartwheel.front = false;
+                    self.cartwheel.back_tuck = self.cartwheel.thrown > 0.5 && self.wants_back_tuck();
                     (self.cartwheel.ball, self.cartwheel.bent) = (0.0, 0.0);
-                    self.cartwheel.wrap = if head != 0.0 && tuck { 1.0 } else { 0.0 };
-                    let half = if self.cartwheel.thrown > 0.5 { half } else { 0.0 };
+                    self.cartwheel.wrap = if !self.cartwheel.early_block && !self.cartwheel.back_tuck && head != 0.0 && tuck { 1.0 } else { 0.0 };
+                    let half = if self.cartwheel.thrown > 0.5 && !self.cartwheel.back_tuck { half } else { 0.0 };
                     let face = self.hips_face();
                     // (The feet have turned it part of the way by now.)
                     let from = if half != 0.0 { self.turned_from_back(half) } else { 0.0 };
@@ -1230,14 +1320,31 @@ impl ParkourWorld {
             CartFullStage::Twist(t) => {
                 let landed = t > 0.25 && telem.feet_grounded;
                 // (A full twist let go of half way stays folded as it is until it has to open for the floor.)
-                let let_go = self.cartwheel.keys.0 == 0.0 && self.cartwheel.tap == 0.0 && self.cartwheel.thrown > 0.5;
-                let wraps = if let_go || self.cartwheel.keys.0 != 0.0 && self.cartwheel.keys.1 { 1.0 } else { 0.0 };
+                let let_go = !self.cartwheel.back_tuck
+                    && !self.cartwheel.early_block
+                    && self.cartwheel.keys.0 == 0.0
+                    && self.cartwheel.tap == 0.0
+                    && self.cartwheel.thrown > 0.5;
+                let wraps = if let_go
+                    || (!self.cartwheel.back_tuck
+                        && !self.cartwheel.early_block
+                        && self.cartwheel.keys.0 != 0.0
+                        && self.cartwheel.keys.1)
+                {
+                    1.0
+                } else {
+                    0.0
+                };
                 if !self.push.opening {
                     self.cartwheel.wrap += (wraps - self.cartwheel.wrap).clamp(-dt / WRAPS_IN, dt / WRAPS_IN);
-                    let folds = match self.cartwheel.keys {
-                        (_, false) => 0.0,
-                        (head, _) if head == 0.0 && self.cartwheel.twist[1] < FOLDS_FROM.to_radians() => 0.0,
-                        _ => 1.0,
+                    let folds = if self.cartwheel.back_tuck {
+                        if self.cartwheel.keys.1 && t >= BACK_FOLDS_AT { 1.0 } else { 0.0 }
+                    } else {
+                        match self.cartwheel.keys {
+                            (_, false) => 0.0,
+                            (head, _) if head == 0.0 && self.cartwheel.twist[1] < FOLDS_FROM.to_radians() => 0.0,
+                            _ => 1.0,
+                        }
                     };
                     let bent = if self.cartwheel.bends { folds } else { 0.0 };
                     let step = dt / FOLDS_IN;
@@ -1277,7 +1384,7 @@ impl ParkourWorld {
                     CartFullStage::None
                 };
                 if self.push.opening {
-                    let step = dt / match (self.cartwheel.front, self.cartwheel.any_roll) {
+                    let step = dt / match (self.cartwheel.front || self.cartwheel.back_tuck, self.cartwheel.any_roll) {
                         (true, _) => OPENING_FRONT,
                         (_, true) => OPENING_BENT,
                         _ => OPENING_TIME,
@@ -1318,11 +1425,14 @@ impl ParkourWorld {
         let share = (dt / left).clamp(0.0, 1.0);
         let carry = self.cartwheel.carry;
         let up = self.jump_with(carry);
-        let half = if self.cartwheel.thrown > 0.5 { self.half_turn() } else { 0.0 };
+        let back = self.cartwheel.thrown > 0.5 && self.wants_back_tuck();
+        let half = if self.cartwheel.thrown > 0.5 && !back { self.half_turn() } else { 0.0 };
         let front = half != 0.0;
         let along = if front {
             FRONT_ALONG
-        } else if self.cartwheel.keys.0 == 0.0 {
+        } else if back {
+            BACK_ALONG
+        } else if self.cartwheel.keys.0 == 0.0 || self.cartwheel.early_block {
             PLAIN_ALONG + (JUMP_ALONG - PLAIN_ALONG) * self.cartwheel.thrown
         } else {
             JUMP_ALONG
@@ -1371,7 +1481,9 @@ impl ParkourWorld {
         }
         // What turns the body in the air has to come from the floor too.
         let now = self.compute_angular_momentum_com();
-        let turn = if half != 0.0 {
+        let turn = if self.cartwheel.early_block || back {
+            0.0
+        } else if half != 0.0 {
             // As hard as it takes: a body that the cartwheel left further round has less to go.
             -half.signum() * TURN_HALF * (std::f32::consts::PI - self.turned_from_back(half))
         } else if self.cartwheel.keys.0 != 0.0 {
@@ -1379,18 +1491,23 @@ impl ParkourWorld {
         } else {
             0.0
         };
-        let over = match front {
-            true => TURN_OVER_FRONT,
+        let over = match (front, back) {
+            (true, _) => TURN_OVER_FRONT,
+            (_, true) => TURN_OVER_BACK,
             _ if self.cartwheel.any_roll => TURN_OVER_BENT,
             _ => TURN_OVER,
         };
         // Enough to come round once, and to land a little short of upright, chest over the feet.
         let around = 340.0 + (360.0 - turned).clamp(TURNS_LESS, 20.0);
         // (Folded up, the same turns the body further.)
-        let rights = match self.cartwheel.keys {
-            (0.0, false) => UPRIGHT_AGAIN * (1.0 - thrown),
-            (0.0, true) => UPRIGHT_FOLDED * (1.0 - thrown),
-            _ => 0.0,
+        let rights = if self.cartwheel.early_block {
+            if self.cartwheel.keys.1 { UPRIGHT_FOLDED } else { UPRIGHT_AGAIN }
+        } else {
+            match self.cartwheel.keys {
+                (0.0, false) => UPRIGHT_AGAIN * (1.0 - thrown),
+                (0.0, true) => UPRIGHT_FOLDED * (1.0 - thrown),
+                _ => 0.0,
+            }
         };
         let spin = wheel * (over * around / self.jump_time(up) * thrown + rights) + V::y() * turn;
         self.add_angular_momentum((spin - now) * share);
@@ -1437,7 +1554,7 @@ impl ParkourWorld {
                     || !self.cartwheel.active
                     || self.cartwheel.inverted && self.cartwheel_turned() > OVER_THE_HANDS =>
             {
-                if self.cartwheel.push_waits > 0.0 && self.cartwheel.keys.0 != 0.0 {
+                if self.cartwheel.push_waits > 0.0 && !self.cartwheel.early_block && self.cartwheel.keys.0 != 0.0 {
                     let turned = self.cartwheel_turned();
                     let w = if turned < 90.0 {
                         1.0
@@ -1493,7 +1610,7 @@ impl ParkourWorld {
                 let turned = self.cartwheel_turned();
                 Shape::at(OVER, turned).put(pose, 1.0);
                 self.keep_apart(pose);
-                if self.cartwheel.keys.0 != 0.0 {
+                if !self.cartwheel.early_block && self.cartwheel.keys.0 != 0.0 {
                     let w = if turned < 90.0 {
                         1.0
                     } else {
@@ -1506,7 +1623,7 @@ impl ParkourWorld {
             }
             CartFullStage::OnFeet(t) => {
                 Shape::at(PUSH, (t + 0.03) / PUSH_TIME).put(pose, 1.0);
-                if self.cartwheel.keys.0 != 0.0 {
+                if !self.cartwheel.early_block && self.cartwheel.keys.0 != 0.0 {
                     pose.neck[1] = head_yaw(self.cartwheel.keys.0, 0.94);
                 }
             }
@@ -1530,7 +1647,7 @@ impl ParkourWorld {
                     let ball = BALL.mix(BENT, self.cartwheel.bent);
                     LONG.mix(ball, self.cartwheel.ball).put(&mut before, 1.0);
                 }
-                if self.cartwheel.thrown < 0.5 && self.cartwheel.keys.0 != 0.0 && self.cartwheel.landing.is_none() {
+                if self.cartwheel.thrown < 0.5 && !self.cartwheel.early_block && self.cartwheel.keys.0 != 0.0 && self.cartwheel.landing.is_none() {
                     TOP.put(&mut before, 1.0);
                 }
                 if self.cartwheel.front {
@@ -1542,18 +1659,26 @@ impl ParkourWorld {
                     *pose = blend(pose, &land, open);
                     return;
                 }
+                if self.cartwheel.back_tuck {
+                    let mut land = *pose;
+                    let back_open = s(-0.45, -0.10, [0.54, 0.59, 0.80], [0.85, -0.85]);
+                    back_open.put(&mut land, 1.0);
+                    let open_s = open * open * (3.0 - 2.0 * open);
+                    *pose = blend(&before, &land, open_s);
+                    return;
+                }
                 (
                     p_leg(&mut pose.l_hip, &mut pose.l_knee_x, leg, -0.03),
                     p_leg(&mut pose.r_hip, &mut pose.r_knee_x, leg, 0.03),
                 );
-                // Arms in for the twist, out again to stop it.
+                // Arms in for the twist, out again to stop it (symmetric landing reach for back tuck).
                 let open = self.cartwheel.open;
                 let open = open * open * (3.0 - 2.0 * open);
                 let ready = [-1.0, 1.0].map(|side: f32| {
                     let [x, y, z] = landed_arm(OUT_OF_A_FULL.arm, side);
                     [x, y, z, LANDED_ELBOW]
                 });
-                let wrap = arms_to_the_side(self.cartwheel.queued_twist);
+                let wrap = if self.cartwheel.back_tuck { ready } else { arms_to_the_side(self.cartwheel.queued_twist) };
                 let m = |i: usize, j: usize| wrap[i][j] + (ready[i][j] - wrap[i][j]) * open;
                 (pose.l_shoulder, pose.l_elbow_x) = ([m(0, 0), m(0, 1), m(0, 2)], m(0, 3));
                 (pose.r_shoulder, pose.r_elbow_x) = ([m(1, 0), m(1, 1), m(1, 2)], m(1, 3));
@@ -1561,7 +1686,7 @@ impl ParkourWorld {
                 pose.neck[0] = 0.15 + (LANDING_NECK - 0.15) * open;
                 let on = self.cartwheel.wrap.max(if self.cartwheel.thrown > 0.5 { open } else { 0.0 });
                 *pose = blend(&before, pose, on);
-                if self.cartwheel.keys.0 != 0.0 {
+                if !self.cartwheel.early_block && !self.cartwheel.back_tuck && self.cartwheel.keys.0 != 0.0 {
                     pose.neck[1] = head_yaw(self.cartwheel.keys.0, 1.0 - open);
                 }
             }
@@ -1585,6 +1710,8 @@ impl ParkourWorld {
             &OUT_OF_A_JUMP
         } else if self.cartwheel.front {
             &OUT_OF_A_FRONT
+        } else if self.cartwheel.back_tuck {
+            &OUT_OF_A_BACK
         } else {
             &OUT_OF_A_FULL
         }
@@ -1662,6 +1789,11 @@ impl ParkourWorld {
         let m = |a: f32, b: f32| a + (b - a) * w;
         pose.target_torso_up = [up.x, up.y, up.z];
         pose.target_pelvis_height -= low;
+        let squat = (low / 0.55).clamp(0.0, 1.0) * (t / 0.16).clamp(0.0, 1.0);
+        pose.l_hip[0] = pose.l_hip[0].max(0.30 * squat);
+        pose.r_hip[0] = pose.r_hip[0].max(0.30 * squat);
+        pose.l_knee_x = pose.l_knee_x.min(-0.40 * squat);
+        pose.r_knee_x = pose.r_knee_x.min(-0.40 * squat);
         (pose.spine[0], pose.neck[0]) = (m(pose.spine[0], k.spine), m(pose.neck[0], LANDING_NECK));
         let (l, r) = (landed_arm(k.arm, -1.0), landed_arm(k.arm, 1.0));
         pose.l_shoulder = std::array::from_fn(|a| m(pose.l_shoulder[a], l[a]));
@@ -1683,6 +1815,15 @@ const OUT_OF_A_FULL: Landing = Landing {
     lean: [STANDS_LEAN, LEAN_GONE],
     gives: [GIVES, GIVES_GONE],
     spine: LANDED_SPINE,
+    arm: [LANDED_ARM, LANDED_OUT],
+    elbow: LANDED_ELBOW,
+};
+
+/// Out of a round-off back tuck: less squat than a twisting full so the hips stay upright over the feet.
+const OUT_OF_A_BACK: Landing = Landing {
+    lean: [0.42, 0.70],
+    gives: [0.30, 0.65],
+    spine: -0.52,
     arm: [LANDED_ARM, LANDED_OUT],
     elbow: LANDED_ELBOW,
 };

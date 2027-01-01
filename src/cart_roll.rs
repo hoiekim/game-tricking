@@ -27,7 +27,7 @@ const LESS_TO_GO: f32 = 0.013;
 const ALONG: f32 = 1.0;
 /// A roll that is let go of up to here (deg), or a turn of the head, leaves time to close the legs for a jump off both
 /// feet. After that the flip is on its way.
-const MAY_CHANGE: f32 = 225.0;
+const MAY_CHANGE: f32 = 245.0;
 /// The longest that the last foot stands without the body coming round over it (s).
 const WAITS: f32 = 0.08;
 /// The push of one leg can add this much to the turn that the cartwheel has left (kg m2/s; a side flip off one leg gets
@@ -40,7 +40,12 @@ impl ParkourWorld {
     /// (A cartwheel begun without a roll goes on with either.)
     pub(crate) fn rolls_on(&self) -> bool {
         let c = &self.cartwheel;
-        c.roll_key != 0.0 && (c.any_roll || c.roll_key * c.roll_sign < 0.0) && c.keys.0 == 0.0 && c.tap == 0.0
+        !c.early_block
+            && c.roll_key != 0.0
+            && (c.any_roll || c.roll_key * c.roll_sign < 0.0)
+            && c.keys.0 == 0.0
+            && c.tap == 0.0
+            && !(c.arches && c.keys.1)
     }
 
     /// Whether the cartwheel changes between closing the legs for a jump off both feet and wheeling on.

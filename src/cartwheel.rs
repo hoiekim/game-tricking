@@ -98,6 +98,14 @@ pub struct CartwheelState {
     pub both_for: f32,
     /// The back is bent forward.
     pub bends: bool,
+    /// The back is arched backward (paired with tuck for a back tuck out of a cartwheel).
+    pub arches: bool,
+    /// Push arrived early before the flip angle: force a blocked jump with no flip or twist.
+    pub early_block: bool,
+    /// Airborne back tuck launched off both feet out of a cartwheel.
+    pub back_tuck: bool,
+    /// Both feet have landed upright out of the cartwheel and started the one-shot rebound countdown.
+    pub(crate) landed_rebound: bool,
     /// How much of a flip the jump off both feet throws, 0 (just up) to 1.
     pub thrown: f32,
     /// How far the body is wrapped up for a twist, 0 to 1.
@@ -158,6 +166,10 @@ impl Default for CartwheelState {
             head_for: 0.0,
             both_for: 0.0,
             bends: false,
+            arches: false,
+            early_block: false,
+            back_tuck: false,
+            landed_rebound: false,
             thrown: 0.0,
             wrap: 0.0,
             ball: 0.0,
@@ -302,6 +314,19 @@ impl ParkourWorld {
             self.step_cartwheel_hand_push(input, telem, heading_fwd, push_triggered);
         }
         if self.cartwheel.full == CartFullStage::None {
+            if self.cartwheel.inverted && !self.cartwheel.landed_rebound {
+                let both_feet = telem.feet_grounded
+                    && self.foot_support().clearance.iter().all(|c| *c <= 0.08);
+                if both_feet && telem.torso_up_dot > 0.60 {
+                    if self.cartwheel.rebound_timer > 0.0 || self.cartwheel.active {
+                        self.cartwheel.rebound_timer = self.cartwheel_rebound_window();
+                    }
+                    self.cartwheel.landed_rebound = true;
+                    self.cartwheel.clear_entry();
+                } else if !self.cartwheel.active && self.cartwheel.rebound_timer <= 0.0 && telem.torso_up_dot > 0.60 {
+                    self.cartwheel.landed_rebound = true;
+                }
+            }
             self.follow_the_wait(dt);
             self.step_cartwheel_rebound(telem, push_triggered);
         } else {
@@ -387,6 +412,10 @@ impl ParkourWorld {
             self.cartwheel.speed = telem.speed_horiz;
             self.cartwheel.stance = None;
             self.cartwheel.inverted = false;
+            self.cartwheel.landed_rebound = false;
+            self.cartwheel.early_block = false;
+            self.cartwheel.arches = false;
+            self.cartwheel.back_tuck = false;
             self.cartwheel.hand_anchor = [None; 2];
             self.visual.ground_hand_released = [false; 2];
         }
@@ -521,7 +550,9 @@ impl ParkourWorld {
         let bend_pre_turn = self.cartwheel.from_bend && !self.cartwheel.bend_turn_ready;
 
         let travel_yaw = (-cart_dir.x).atan2(-cart_dir.z);
-        let own_way = self.cartwheel.running && self.cartwheel_turned() < crate::cart_full::OVER_THE_HANDS
+        let own_way = self.cartwheel.running
+            && self.cartwheel.full != CartFullStage::Rolls
+            && self.cartwheel_turned() < crate::cart_full::OVER_THE_HANDS
             || self.cartwheel.full == CartFullStage::OnHands
             || self.cartwheel.full == CartFullStage::Rolls && self.cartwheel.from_bend && !bend_pre_turn;
         let target_facing_yaw = if bend_pre_turn {
@@ -879,10 +910,25 @@ impl ParkourWorld {
         }
 
         // Once the cartwheel passes vertical handstand and comes back down toward the feet,
-        // open a short rebound window so pressing push_off on two feet launches a Full Twist!
-        if self.cartwheel.inverted && telem.torso_up_dot > 0.25 && !telem.hands_grounded {
-            self.cartwheel.rebound_timer = self.cartwheel.rebound_timer.max(0.45);
-            if finishing_cartwheel && telem.feet_grounded && telem.torso_up_dot > 0.60 {
+        // keep the rebound window armed until both feet touch down upright; after landing it
+        // counts down once for `cartwheel_rebound_window()` and then expires to a plain jump.
+        if self.cartwheel.inverted
+            && !self.cartwheel.landed_rebound
+            && self.cartwheel.full == CartFullStage::None
+            && telem.torso_up_dot > 0.25
+            && !telem.hands_grounded
+        {
+            let window = self.cartwheel_rebound_window();
+            if window > 0.0 {
+                self.cartwheel.rebound_timer = self.cartwheel.rebound_timer.max(window);
+            }
+            let both_feet = telem.feet_grounded
+                && self.foot_support().clearance.iter().all(|c| *c <= 0.08);
+            if both_feet && telem.torso_up_dot > 0.60 {
+                self.cartwheel.rebound_timer = window;
+                self.cartwheel.landed_rebound = true;
+                self.cartwheel.clear_entry();
+            } else if finishing_cartwheel && telem.feet_grounded && telem.torso_up_dot > 0.60 {
                 self.cartwheel.clear_entry();
             }
         }
@@ -898,13 +944,14 @@ impl ParkourWorld {
     ) {
         let hands_in_contact_window = telem.hands_grounded
             || self.cartwheel.recent_hand_plant_timer > 0.0
+            || (self.cartwheel.active && self.cartwheel.inverted && push_triggered)
             || (self.cartwheel.active
                 && telem.torso_up_dot < -0.35
                 && telem.height_above_ground < 1.12);
         let has_hand_kick_intent = input.kick_left
             || input.kick_right
             || self.momentum.kick_energy > 0.25
-            || (input.push_off && telem.torso_up_dot < 0.35);
+            || (input.push_off && (telem.torso_up_dot < 0.35 || (self.cartwheel.active && self.cartwheel.inverted)));
 
         if !(hands_in_contact_window
             && !self.vault.is_active()
@@ -945,10 +992,19 @@ impl ParkourWorld {
 
         let waits = self.cartwheel.push_waits > 0.0;
         if push_triggered && has_hand_kick_intent && !waits && self.cartwheel.hand_push_cooldown <= 0.0 && self.cartwheel.active {
-            if self.hands_are_gone() {
+            let turned = self.cartwheel_turned();
+            let flip_angle = self.cartwheel_flip_angle();
+            let early = if self.cartwheel.inverted {
+                turned < flip_angle && turned > 30.0
+            } else {
+                turned < flip_angle || turned > 300.0
+            };
+            if early {
+                self.begin_cart_full_early_block();
+            } else if self.hands_are_gone() {
                 self.wait_for_the_feet();
             } else {
-                self.begin_cart_full();
+                self.begin_cart_full_with_input(input);
             }
         }
     }

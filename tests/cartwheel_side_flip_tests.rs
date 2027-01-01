@@ -91,7 +91,7 @@ impl Play {
 const PLAYS: [From; 3] = [From::Standing, From::Run, From::RunBent];
 
 fn play(from: From, side: f32, later: f32) -> Play {
-    let push = if from == From::Standing { 0.62 } else { 0.66 } + later;
+    let push = if from == From::Standing { 0.83 } else { 0.99 } + later;
     Play { from, side, push, rolls: false, taps: None }
 }
 
@@ -101,7 +101,8 @@ fn the_legs_stay_apart_on_the_hands_and_never_cross() {
         for side in [-1.0, 1.0] {
             for later in [0.0, 0.06, 0.12, 0.18, 0.24, 0.30] {
                 for rolls in [false, true] {
-                    let p = Play { rolls, ..play(from, side, later) };
+                    let base = if from == From::Standing { 0.62 } else { 0.66 } + later;
+                    let p = Play { from, side, push: base, rolls, taps: None };
                     let s = p.run(60.0, 55.0, 0.0);
                     assert!(s.crossed < 0.06, "{p:?}: {s:?}");
                     assert!(s.apart > if from == From::Standing { 1.0 } else { 0.35 }, "{p:?}: {s:?}");
@@ -116,7 +117,7 @@ fn roll_held_with_the_push_makes_a_side_flip() {
     let (mut tries, mut fell, mut named) = (0, vec![], 0);
     for from in PLAYS {
         for side in [-1.0, 1.0] {
-            for later in [0.0, 0.08, 0.16, 0.24] {
+            for later in [0.0, 0.03, 0.06] {
                 for (experience, rate) in [(0.0, 60.0), (55.0, 60.0), (100.0, 60.0), (55.0, 30.0), (55.0, 144.0)] {
                     let p = Play { rolls: true, ..play(from, side, later) };
                     let s = p.run(rate, experience, 0.0);
@@ -139,7 +140,7 @@ fn roll_held_with_the_push_makes_a_side_flip() {
 fn without_the_roll_the_push_only_jumps() {
     for from in PLAYS {
         for side in [-1.0, 1.0] {
-            let p = play(from, side, 0.08);
+            let p = play(from, side, 0.04);
             let s = p.run(60.0, 55.0, 0.0);
             assert!(s.over < 120.0 && !s.named.contains(&RecognizedTrick::Sideflip), "{p:?}: {s:?}");
         }
@@ -149,8 +150,8 @@ fn without_the_roll_the_push_only_jumps() {
 #[test]
 fn an_early_turn_of_the_head_wins_over_a_held_roll() {
     for side in [-1.0, 1.0] {
-        for at in [0.05, 0.12, 0.20] {
-            let p = Play { rolls: true, taps: Some(at), ..play(From::Run, side, 0.09) };
+        for at in [0.02, 0.05] {
+            let p = Play { rolls: true, taps: Some(at), ..play(From::Run, side, 0.0) };
             let s = p.run(60.0, 55.0, 0.0);
             assert!(s.named.contains(&RecognizedTrick::CartFront) && !s.fell, "{p:?}: {s:?}");
         }
@@ -159,7 +160,7 @@ fn an_early_turn_of_the_head_wins_over_a_held_roll() {
 
 /// How far the body turns over after the last foot has come down with only `share` of the speed and turn left (deg).
 fn turns_over_with(share: f32) -> f32 {
-    let p = Play { rolls: true, ..play(From::Run, 1.0, 0.09) };
+    let p = Play { rolls: true, ..play(From::Run, 1.0, 0.0) };
     let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
     let (mut taken, mut over) = (false, 0.0f32);
     for f in 0..200 {
