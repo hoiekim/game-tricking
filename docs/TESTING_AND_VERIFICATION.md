@@ -138,7 +138,7 @@ Head and tuck together gather both arms at the side the head turns to: `tests/ar
 
 The keys of the corkscrew are in `tests/corkscrew_keys_tests.rs`: a tuck let go of in time lands from standing and out of a walk, a jog, a run and sprints, on slow and fast screens; one never pressed, tapped or held into the floor falls; only a head that turns with the kick brings the twist; height and rotation come from the floor alone; and the arms are wrapped only while the tuck is held.
 
-The keys of the butterfly twist are in `tests/butterfly_keys_tests.rs`: a tuck let go of in time lands at every speed, on slow and fast screens; one never pressed, let go of early or held into the floor falls; the head gives the side and the tuck the twist; height and rotation come from the floor alone, and a run carries it further; and the arms are wrapped only while the tuck is held.
+The keys of the butterfly twist are in `tests/butterfly_keys_tests.rs`: a tuck let go of in time lands at every speed, on slow and fast screens; one never pressed, let go of early or held into the floor falls; the head gives the side and the tuck the twist; height and rotation come from the floor alone, and a run carries it further; the arms are wrapped only while the tuck is held; and the leg it jumped off folds under the hips, the left one when it turns left and the right one when it turns right.
 
 The keys of the side flip off a run are in `tests/side_flip_keys_tests.rs`: a tuck let go of in time lands from both sides, out of a sprint and a jog, on slow and fast screens; one never pressed, tapped or held into the floor falls; a faster run jumps higher and turns faster; the body folds only while the key is held.
 

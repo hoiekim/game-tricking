@@ -81,12 +81,12 @@ const SPOT: [f32; 3] = [0.43, 0.65, 0.1];
 /// Until this moment the back foot stands, then it swings up (s).
 const LIFTS: f32 = -0.27;
 /// Speed that the push works towards: up, and along (m/s). Each from standing, and how much more out of a full run.
-const JUMPS: [[f32; 2]; 2] = [[4.40, 0.16], [0.52, 0.70]];
+const JUMPS: [[f32; 2]; 2] = [[3.81, 0.16], [0.52, 0.70]];
 /// The push lasts until the hips are this high (m), and at most this long (s).
 pub(crate) const PUSHES: [f32; 2] = [0.95, 0.185];
 /// Angular momentum that the push works towards (kg m²/s): over backward, round the vertical, and rolling to
 /// the outside. About as much as a person has, and the same whatever the tuck does.
-const SPIN: [f32; 3] = [-44.5, 23.9, 13.9];
+const SPIN: [f32; 3] = [-43.0, 31.8, 8.9];
 /// The line of the push passes the center of mass at most this far off (m). The trunk is level by now, so the
 /// foot stands well to the side of the center of mass and has a much longer lever than under an upright body.
 pub(crate) const LEVER: f32 = 0.284;
@@ -95,25 +95,35 @@ const HIPS: f32 = 22560.0;
 /// The table's row for toe-off.
 const OFF: f32 = 0.02;
 /// How long the person's flight takes in the game (s).
-const FLIGHT: f32 = 0.601;
+const FLIGHT: f32 = 0.602;
 /// Without the tuck the legs stay as they were thrown, as at this share of the flight. The tuck takes them on to this
 /// share and keeps them there for as long as it is held. Let go of, the body opens from that one on, at this share of
 /// the person's pace.
-const THROWN: f32 = 0.108;
-const HOLDS: f32 = 0.774;
-const OPENS_FROM: f32 = 0.705;
-const OPENS: f32 = 0.829;
+const THROWN: f32 = 0.22;
+const HOLDS: f32 = 0.764;
+const OPENS_FROM: f32 = 0.736;
+const OPENS: f32 = 0.946;
 /// The arms take this long to come in and to fly out again (s), out so far from where they land towards where they were
 /// thrown (1), and a bit past it.
 const ARMS_IN: f32 = 0.0286;
-const ARMS_OUT: f32 = 0.0928;
-const ARMS_FLY_OUT: f32 = 1.25;
+const ARMS_OUT: f32 = 0.0236;
+const ARMS_FLY_OUT: f32 = 1.07;
 /// With the head straight again, the tuck holds them in front of the chest, as at this share of the flight.
 const ARMS_CROSSED: f32 = 0.50;
+/// The leg it jumped off folds with the tuck, the knee well below the hips and the heel close to the seat: where hip x y z
+/// and knee aim (degrees, as in the table).
+const NEAR_LEG_FOLDED: [f32; 4] = [60.2, 31.6, 1.4, -127.0];
+/// The other leg is that much further forward than in the table while the tuck is held, and that much further up behind
+/// (degrees) from so long after it was let go of (s).
+const FAR_LEG: [f32; 2] = [3.5, -12.0];
+const FAR_LEG_BACK: f32 = 0.10;
+/// How long it takes to fold and to open again (s).
+const LEG_IN: f32 = 0.112;
+const LEG_OUT: f32 = 0.057;
 /// Legs that have had less time than this to open (s) are not under the body when the floor comes.
 const READY: f32 = 0.03;
 /// After the landing the trunk may stay this far over (rad), and is up after so long (s).
-const BENT: [f32; 2] = [0.370, 0.291];
+const BENT: [f32; 2] = [0.376, 0.245];
 /// Bent over that much more is not a stumble yet.
 const MORE_BENT: f32 = 1.055;
 /// Arms and back let go of their pose after this long (s).
@@ -182,18 +192,24 @@ impl Butterfly {
             Some(_) => lands[k] + (thrown[k] - lands[k]) * ARMS_FLY_OUT,
             None => thrown[k],
         };
-        let closed = match self.open {
-            Some(t) => 1.0 - t / ARMS_OUT,
-            None if self.wrapped => self.tucked / ARMS_IN,
-            None => 0.0,
-        };
+        let closed = self.closed(ARMS_IN, ARMS_OUT);
         let wrap = if self.aside {
             let [l, r] = arms_to_the_side(-1.0);
             std::array::from_fn(|k| if k < 4 { l[k] } else { r[k - 4] }.to_degrees())
         } else {
             row(ARMS_CROSSED)
         };
-        std::array::from_fn(|k| away(k) + (wrap[k] - away(k)) * closed.clamp(0.0, 1.0))
+        std::array::from_fn(|k| away(k) + (wrap[k] - away(k)) * closed)
+    }
+
+    /// How far the tuck has closed something `[0, 1]` that takes so long to come in and to go out again (s).
+    fn closed(&self, comes_in: f32, goes_out: f32) -> f32 {
+        match self.open {
+            Some(t) => 1.0 - t / goes_out,
+            None if self.wrapped => self.tucked / comes_in,
+            None => 0.0,
+        }
+        .clamp(0.0, 1.0)
     }
 }
 
@@ -263,6 +279,12 @@ impl ParkourWorld {
         let mut v = joints(if pushing { (at + LIMBS_AHEAD).min(OFF) } else { (at - LIMBS_LATE).max(OFF) });
         if !pushing {
             v[6..14].copy_from_slice(&self.butterfly.arms());
+            let folded = self.butterfly.closed(LEG_IN, LEG_OUT);
+            for (joint, aim) in v[14..18].iter_mut().zip(NEAR_LEG_FOLDED) {
+                *joint += (aim - *joint) * folded;
+            }
+            let back = (self.butterfly.open.unwrap_or(0.0) / FAR_LEG_BACK).min(1.0);
+            v[18] += FAR_LEG[0] * folded + FAR_LEG[1] * back;
         }
         let start = if self.push.phase == PushPhase::Gather { (self.push.time / EASES_IN[1]).min(1.0) } else { 1.0 };
         let mirrored = self.butterfly_side() < 0.0;

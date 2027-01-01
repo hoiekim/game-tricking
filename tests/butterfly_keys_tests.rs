@@ -176,3 +176,38 @@ fn the_arms_are_wrapped_only_while_the_tuck_is_held() {
     println!("[butterfly twist] hands from the chest: {never:.2} m without a tuck, {held:.2} m held, {let_go:.2} m let go of");
     assert!(held + 0.1 < never && held + 0.1 < let_go, "{never:.2} {held:.2} {let_go:.2}");
 }
+
+/// The leg it jumps off, while the tuck is held: the angle at the knee (degrees), how far the knee is below the hip and
+/// the ankle from the seat (m), along the trunk.
+fn near_leg(play: Play, right: bool, at: f32) -> [f32; 3] {
+    let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+    for i in 0..((play.run_up + at) * 60.0) as usize {
+        let k = play.keys(i as f32 / 60.0 - play.run_up);
+        w.step(1.0 / 60.0, LimbInput { head_turn: if right { -k.head_turn } else { k.head_turn }, ..k });
+    }
+    let (thigh, shin) = if right { (BodyPart::RightThigh, BodyPart::RightShin) } else { (BodyPart::LeftThigh, BodyPart::LeftShin) };
+    let hips = *w.rigid_body_set[w.part_handle(BodyPart::Pelvis)].position();
+    let [hip, knee, ankle] = [(thigh, 0.19), (thigh, -0.21), (shin, -0.21)]
+        .map(|(part, y)| hips.inverse_transform_point(&Point::from(w.distal_point(part, vector![0.0, y, 0.0]))).coords);
+    let seat = vector![hip.x, -0.13, 0.11];
+    [(hip - knee).angle(&(ankle - knee)).to_degrees(), hip.y - knee.y, (ankle - seat).norm()]
+}
+
+/// The knee stays well below the hips and the foot comes close to the seat, on the left leg when it turns left and on the
+/// right leg when it turns right.
+#[test]
+fn the_leg_it_jumped_off_folds_under_the_hips() {
+    for (pace, stick, run_up) in PACES {
+        for right in [false, true] {
+            let play = Play { pace: stick, run_up, ..IN_TIME };
+            for at in [0.80, 0.86, 0.92] {
+                let [knee, below, seat] = near_leg(play, right, at);
+                println!("[butterfly twist] {pace}, right {right}, {at:.2} s: knee {knee:.0} degrees, {below:.2} m below the hip, ankle {seat:.2} m from the seat");
+                assert!((50.0..=82.0).contains(&knee), "{pace}, right {right}: the knee is at {knee:.0} degrees");
+                assert!(below > 0.10 && seat < 0.55, "{pace}, right {right}: knee {below:.2} m below the hip, ankle {seat:.2} m from the seat");
+            }
+        }
+    }
+    let [_, below, seat] = near_leg(Play { tuck: NEVER, ..IN_TIME }, false, 0.84);
+    assert!(below < 0.10 || seat > 0.55, "it folds without the tuck");
+}
