@@ -16,17 +16,17 @@ struct Held {
     tap: Option<(f32, f32)>,
 }
 
-const NOTHING: Held = Held { head: 0.0, tuck: false, bend: false, from: 0.25, tap: None };
+const NOTHING: Held = Held { head: 0.0, tuck: false, bend: false, from: 0.075, tap: None };
 const TAP: Held = Held { tap: Some((0.12, 0.12)), tuck: true, ..NOTHING };
-const PUSHED: f32 = 0.75;
+const PUSHED: f32 = 0.925;
 
 /// A run into a cartwheel to one side (-1 `J`, 1 `L`), a tap on `Space`, and then the keys.
 fn keys(t: f32, side: f32, held: Held) -> LimbInput {
-    let on_hands = (0.38..PUSHED + 0.02).contains(&t);
+    let on_hands = (0.38..0.77).contains(&t);
     let since = t - PUSHED;
     let (head, after) = match held.tap {
-        Some((long, gap)) => (held.from..held.from + long, held.from + long + gap..1.15),
-        None => (held.from..1.15, held.from..1.15),
+        Some((long, gap)) => (held.from..held.from + long, held.from + long + gap..0.97),
+        None => (held.from..0.97, held.from..0.97),
     };
     let after = after.contains(&since);
     LimbInput {
@@ -171,7 +171,7 @@ fn a_tap_of_the_head_and_a_tuck_make_it_a_cart_front() {
 #[test]
 fn the_tap_and_the_tuck_need_no_exact_timing() {
     for head in [-1.0, 1.0] {
-        for from in [0.02, 0.2, 0.35, 0.5] {
+        for from in [0.02, 0.08, 0.16, 0.24] {
             for long in [0.03, 0.1, 0.16] {
                 for gap in [-0.1, 0.0, 0.1, 0.2] {
                     let f = fly(|t| keys(t, -1.0, Held { head, from, tap: Some((long, gap)), ..TAP }), 60.0, 55.0);
@@ -299,8 +299,8 @@ fn a_cart_full_lands_to_both_sides_at_any_frame_rate() {
                 for rate in [24.0, 30.0, 45.0, 60.0, 75.0, 120.0, 144.0f32] {
                     let f = fly(|t| keys(t, side, Held { head, tuck: true, ..NOTHING }), rate, experience);
                     let what = format!("side {side}, head {head}, {rate} fps, experience {experience}");
-                    assert!(!f.fell, "{what}: falls");
-                    assert_eq!(names(&f), [RecognizedTrick::CartFull], "{what}");
+                    assert!(!f.fell, "{what}: falls: {f:.1?}");
+                    assert_eq!(names(&f), [RecognizedTrick::CartFull], "{what}: {f:.1?}");
                 }
             }
         }
@@ -716,5 +716,153 @@ fn head_turns_during_push_and_early_twist() {
         assert!(max_early_twist > 25.0, "running head should stay turned in early Twist (side={side}): {max_early_twist:.1} deg");
     }
 }
+
+/// Helper: running cartwheel with configurable push time `push_at`, plus optional keys after push.
+fn run_cartwheel_with_push(
+    t: f32,
+    side: f32,
+    push_at: f32,
+    head: f32,
+    tuck: bool,
+    arch: bool,
+    roll_after: bool,
+) -> LimbInput {
+    let on_hands = (0.38..push_at + 0.02).contains(&t) && t < 1.08;
+    let since = t - push_at;
+    let in_air = (0.0..0.95).contains(&since);
+    LimbInput {
+        move_dir: [0.0, if t < 0.72 { 1.0 } else { 0.0 }],
+        torso_roll: if on_hands || (roll_after && in_air) { side } else { 0.0 },
+        arm_raise: if on_hands { -1.0 } else { 0.0 },
+        push_off: (push_at..push_at + 0.12).contains(&t),
+        head_turn: if in_air { head } else { 0.0 },
+        arm_tuck: in_air && tuck,
+        torso_pitch: if in_air && arch { -1.0 } else { 0.0 },
+        ..Default::default()
+    }
+}
+
+#[test]
+fn early_push_before_handstand_always_does_blocked_jump() {
+    // Pressing PUSH early (at t = 0.72s, before 150 deg) must ALWAYS force a blocked jump
+    // even when Cart-Full (HEAD+TUCK), Back Tuck (ARCH+TUCK), or Sideflip (ROLL) keys are held.
+    let cases = [
+        ("head+tuck", -1.0, true, false, false),
+        ("arch+tuck", 0.0, true, true, false),
+        ("held_roll", 0.0, false, false, true),
+    ];
+    for (label, head, tuck, arch, roll_after) in cases {
+        let f = fly(|t| run_cartwheel_with_push(t, -1.0, 0.72, head, tuck, arch, roll_after), 60.0, 55.0);
+        println!("[early push {label}] {f:.1?}");
+        assert!(!f.fell, "{label} fell on early blocked jump: {f:?}");
+        assert!(f.over.abs() < 95.0, "{label} should NOT flip on early push: over={:.1}", f.over);
+        assert!(f.around.abs() < 75.0 && f.momentum[1] < 12.0, "{label} should NOT throw twist momentum on early push: {f:?}");
+        assert_eq!(names(&f), [RecognizedTrick::Cartwheel], "{label}: expected blocked Cartwheel jump");
+    }
+}
+
+#[test]
+fn sweet_spot_push_with_arch_and_tuck_lands_back_tuck() {
+    // Sweet-spot push (>= 190 deg) + ARCH + TUCK produces a clean round-off Back Tuck (Backflip),
+    // zero twist, conserved angular momentum, and sticks the landing across frame rates.
+    for side in [-1.0f32, 1.0] {
+        for rate in [30.0f32, 60.0, 120.0] {
+            let f = fly(|t| run_cartwheel_with_push(t, side, 1.01, 0.0, true, true, false), rate, 55.0);
+            println!("[sweet-spot back tuck side={side:+} {rate}fps] {f:.1?}");
+            assert!(!f.fell, "side={side} {rate}fps fell: {f:?}");
+            assert!(f.over > 270.0 && f.over < 440.0, "side={side} {rate}fps over={:.1}: {f:?}", f.over);
+            assert!(f.around.abs() < 45.0, "side={side} {rate}fps should not twist: around={:.1}", f.around);
+            let [least, most] = f.momentum;
+            assert!(most - least < 0.03 * most, "angular momentum not conserved: {least:.2}..{most:.2}");
+            assert_eq!(names(&f), [RecognizedTrick::Backflip], "side={side} {rate}fps: {f:?}");
+        }
+    }
+}
+
+#[test]
+fn late_push_after_rebound_window_triggers_plain_standing_jump() {
+    use game_tricking::push_off::PushPhase;
+
+    // Complete a running cartwheel without pressing push, wait > 0.15s after landing upright,
+    // then press PUSH + ARCH + TUCK: cartwheel momentum is gone, so it must enter normal
+    // `update_push_off` (Gather -> Extend) instead of `CartFullStage` rebound!
+    let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+    let mut d = TrickDetector::new(55.0);
+    let mut t = 0.0f32;
+    let mut landed_at: Option<f32> = None;
+    let mut saw_normal_gather = false;
+    let mut saw_cart_full_after_wait = false;
+    let mut peak_after_late_push = 0.0f32;
+
+    while t < 4.5 {
+        let late_push = landed_at.is_some_and(|l| (l + 0.35..l + 0.50).contains(&t));
+        let input = LimbInput {
+            move_dir: [0.0, if t < 0.72 { 1.0 } else { 0.0 }],
+            torso_roll: if (0.38..1.05).contains(&t) { -1.0 } else { 0.0 },
+            arm_raise: if (0.38..1.05).contains(&t) { -1.0 } else { 0.0 },
+            push_off: late_push,
+            ..Default::default()
+        };
+        let dt = d.time_scale / 60.0;
+        let now = w.step(dt, input);
+        d.update(1.0 / 60.0, dt, &now, &input);
+        t += dt;
+        if landed_at.is_none()
+            && t > 1.1
+            && now.feet_grounded
+            && !now.hands_grounded
+            && !w.cartwheel.active
+            && now.torso_up_dot > 0.75
+        {
+            landed_at = Some(t);
+        }
+        if let Some(l) = landed_at {
+            if t > l + 0.30 {
+                saw_normal_gather |= w.push.phase == PushPhase::Gather;
+                saw_cart_full_after_wait |= w.cartwheel.full != game_tricking::cart_full::CartFullStage::None;
+                peak_after_late_push = peak_after_late_push.max(now.pelvis_pos[1]);
+            }
+        }
+    }
+    println!(
+        "[late push] landed_at={landed_at:?} normal_gather={saw_normal_gather} cart_full_after={saw_cart_full_after_wait} peak={peak_after_late_push:.2}m tricks={:?}",
+        d.completed_history.iter().map(|c| &c.trick).collect::<Vec<_>>()
+    );
+    assert!(landed_at.is_some(), "cartwheel never landed upright");
+    assert!(saw_normal_gather, "late push after rebound window should trigger normal PushPhase::Gather");
+    assert!(!saw_cart_full_after_wait, "late push must NOT trigger cartwheel rebound after window expired");
+    // Normal standing jump peaks around 1.25-1.50m (well below a 1.75m+ cartwheel rebound launch).
+    assert!(peak_after_late_push > 1.15 && peak_after_late_push < 1.62, "unexpected late jump peak: {peak_after_late_push:.2}m");
+}
+
+#[test]
+fn motion_editor_cartwheel_timing_settings_adjust_windows() {
+    use game_tricking::motion_edits::RunEdits;
+
+    // 1. Round-trip CSV serialization for all three new cartwheel timing settings.
+    let csv = "number,cart-full,flip_angle,-45\nnumber,cart-full,rebound_window,0.2\nnumber,cart-full,flip_carry,-20\n";
+    let parsed = RunEdits::parse(csv).expect("parse cartwheel timing edits");
+    let written = parsed.to_csv();
+    let reparsed = RunEdits::parse(&written).expect("reparse formatted edits");
+    assert_eq!(parsed, reparsed);
+
+    // 2. Lowering flip_angle by -45 deg (150 -> 105 deg) allows an early push at t=0.72s to throw Cart-Full!
+    let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+    w.run_edits = parsed;
+    let mut d = TrickDetector::new(55.0);
+    let mut t = 0.0f32;
+    while t < 4.2 {
+        let input = run_cartwheel_with_push(t, -1.0, 0.72, -1.0, true, false, false);
+        let dt = d.time_scale / 60.0;
+        let now = w.step(dt, input);
+        d.update(1.0 / 60.0, dt, &now, &input);
+        t += dt;
+    }
+    let tricks: Vec<_> = d.completed_history.iter().map(|c| c.trick.clone()).collect();
+    println!("[flip_angle=-45] tricks={tricks:?}");
+    assert_eq!(tricks, [RecognizedTrick::CartFull], "lowering flip_angle to 105 deg should allow t=0.72s push to throw CartFull");
+}
+
+
 
 

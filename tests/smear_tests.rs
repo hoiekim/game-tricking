@@ -181,13 +181,41 @@ fn planted_limbs_and_knockdown_suppress_smear_and_doubling() {
     assert_eq!(joint_weight(&pri.joint_weights, RigBone::LeftHand as usize), 0.0);
     assert_eq!(joint_weight(&dbl.joint_weights, RigBone::LeftForearm as usize), 0.0);
     assert_eq!(joint_weight(&dbl.joint_weights, RigBone::LeftHand as usize), 0.0);
-    // Central torso must never cast overlapping 3D doubling echoes
-    assert_eq!(joint_weight(&dbl.joint_weights, RigBone::Pelvis as usize), 0.0);
-    assert_eq!(joint_weight(&dbl.joint_weights, RigBone::Spine as usize), 0.0);
-    assert_eq!(joint_weight(&dbl.joint_weights, RigBone::Chest as usize), 0.0);
+    // Grounded running keeps torso/jacket, upper sleeves, and upper cargo pants 100% solid
+    // so normal running strides never paint alternating smear colors across the character's clothes
+    for &solid_bone in &[
+        RigBone::Pelvis,
+        RigBone::Spine,
+        RigBone::Chest,
+        RigBone::LeftUpperArm,
+        RigBone::RightUpperArm,
+        RigBone::LeftThigh,
+        RigBone::RightThigh,
+    ] {
+        assert_eq!(
+            joint_weight(&pri.joint_weights, solid_bone as usize),
+            0.0,
+            "Grounded running must keep {:?} primary smear at 0.0",
+            solid_bone
+        );
+        assert_eq!(
+            joint_weight(&dbl.joint_weights, solid_bone as usize),
+            0.0,
+            "Grounded running must keep {:?} 3D doubling at 0.0",
+            solid_bone
+        );
+    }
     // Unplanted swinging extremity stays active
     assert!(joint_weight(&pri.joint_weights, RigBone::RightShin as usize) > 0.8);
     assert!(joint_weight(&dbl.joint_weights, RigBone::RightFoot as usize) > 0.8);
+
+    // Airborne / mid-trick re-enables full-body jacket & thigh smears cleanly
+    let mut air_telem = telem.clone();
+    air_telem.feet_grounded = false;
+    let (pri_air, _, _) =
+        compute_character_smear_uniforms(&map, &world, &detector, &air_telem).unwrap();
+    assert!(joint_weight(&pri_air.joint_weights, RigBone::Chest as usize) > 0.4);
+    assert!(joint_weight(&pri_air.joint_weights, RigBone::RightThigh as usize) > 0.5);
 
     // 2. Knocked down suppresses both primary smear and 3D doubling
     world.visual.smear_history.samples[last_idx].is_down = true;

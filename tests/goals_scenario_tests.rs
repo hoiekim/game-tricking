@@ -421,13 +421,13 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
         while t < 5.5 {
             let inp = if t < 0.57 {
                 keys_to_input(&["W"])
-            } else if t < 0.877 {
-                // ONLY 2 keys: bend forward + reach hands down!
+            } else if t < 1.06 {
+                // ONLY 2 keys: bend forward + reach hands down into inverted handstand (>= 155 deg)!
                 keys_to_input(&["I", "O"])
-            } else if t < 1.097 {
-                // ONLY 2 keys: kick leg + push off hands!
+            } else if t < 1.12 {
+                // ONLY 2 keys: kick leg + sweet-spot push off hands!
                 keys_to_input(&["2", "Space"])
-            } else if t < 1.95 {
+            } else if t < 1.90 {
                 // ONLY 2 keys: turn head left + tuck, held until the twist is nearly round
                 keys_to_input(&["Q", "Shift"])
             } else {
@@ -469,11 +469,11 @@ fn test_goal2_human_sequential_cartfull_off_axis_and_anti_single_button() {
         while t < 5.5 {
             let inp = if t < 0.57 {
                 keys_to_input(&["A"])
-            } else if t < 0.877 {
+            } else if t < 1.06 {
                 keys_to_input(&["I", "O"])
-            } else if t < 1.097 {
+            } else if t < 1.12 {
                 keys_to_input(&["2", "Space"])
-            } else if t < 1.95 {
+            } else if t < 1.90 {
                 keys_to_input(&["Q", "Shift"])
             } else {
                 LimbInput::default()

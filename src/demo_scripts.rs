@@ -89,20 +89,20 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 3 (0.72..1.01s): Push on the hands -> down onto BOTH feet -> the jump follows by itself
+                // Phase 3 (0.72..1.01s): Pass through handstand and press sweet-spot push (>= 140 deg, at 0.87s)
                 else if t < 1.010 {
                     LimbInput {
                         move_dir: [0.0, 0.5],
-                        torso_pitch: 0.15,
+                        torso_pitch: if t >= 0.870 { 0.15 } else { 0.0 },
                         torso_roll: -0.6,
-                        kick_left: true,
-                        kick_right: true,
-                        head_turn: -0.90,
-                        push_off: true,
+                        kick_left: t >= 0.870,
+                        kick_right: t >= 0.870,
+                        head_turn: if t >= 0.870 { -0.90 } else { 0.0 },
+                        push_off: t >= 0.870,
                         ..Default::default()
                     }
                 }
-                // Phase 4 (1.01..1.90s): Turn the head and tuck, early: the twist waits for the jump (1.40s)
+                // Phase 4 (1.01..1.90s): Turn the head and tuck for the Full Twist
                 else if t < 1.900 {
                     LimbInput {
                         head_turn: -1.0,
@@ -121,12 +121,12 @@ impl DemoSequence {
     }
 }
 
-/// The cartwheel of the Cart-Full with the same push, and then `keys` alone, held until the body opens.
+/// The cartwheel of the Cart-Full with a sweet-spot push, and then `keys` alone until opening.
 fn after_the_hands(t: f32, keys: LimbInput) -> LimbInput {
     let input = DemoSequence::CartFull.sample_input(t);
     match t {
         t if t < 0.720 => input,
-        t if t < 1.010 => LimbInput { head_turn: 0.0, ..input },
+        t if t < 1.010 => LimbInput { head_turn: 0.0, torso_roll: if t >= 0.870 { 0.0 } else { input.torso_roll }, ..input },
         t if t < 1.900 => keys,
         _ => LimbInput::default(),
     }
@@ -144,14 +144,44 @@ pub fn cart_front_bent(t: f32) -> LimbInput {
     LimbInput { torso_pitch: if keys.arm_tuck && t > 1.010 { 1.0 } else { keys.torso_pitch }, ..keys }
 }
 
+/// Sweet-spot push + ARCH + TUCK: a round-off back tuck out of a cartwheel.
+pub fn cart_back_tuck(t: f32) -> LimbInput {
+    after_the_hands(t, LimbInput { torso_pitch: -1.0, arm_tuck: true, ..Default::default() })
+}
+
 /// Tuck alone after the push: a jump with the knees up.
 pub fn cartwheel_and_tuck(t: f32) -> LimbInput {
     after_the_hands(t, LimbInput { arm_tuck: true, ..Default::default() })
 }
 
-/// Nothing after the push: a jump.
+/// Early push before handstand: a clean blocked jump out of a cartwheel.
 pub fn cartwheel_and_jump(t: f32) -> LimbInput {
-    after_the_hands(t, LimbInput::default())
+    if t < 0.380 {
+        LimbInput {
+            move_dir: [0.0, 1.0],
+            ..Default::default()
+        }
+    } else if t < 0.720 {
+        LimbInput {
+            move_dir: [0.0, 0.9],
+            torso_pitch: 0.65,
+            torso_roll: -1.0,
+            arm_raise: -1.0,
+            ..Default::default()
+        }
+    } else if t < 1.010 {
+        LimbInput {
+            move_dir: [0.0, 0.5],
+            torso_pitch: 0.15,
+            torso_roll: -0.6,
+            kick_left: true,
+            kick_right: true,
+            push_off: true,
+            ..Default::default()
+        }
+    } else {
+        LimbInput::default()
+    }
 }
 
 /// Input over time (s) of one scripted push-off.

@@ -1178,13 +1178,14 @@ let slidersFor = '';
 function showNumbers() {
   const box = $('numbers'), sliders = slidersHere();
   $('numbers-box').hidden = !sliders.length;
-  $('numbers-title').textContent = motion.cycle ? 'Timing and landing' : motion.gait ? 'Taking the turn' : sliders.some(([, n]) => n.name === 'push_strength') ? 'Push' : sliders.some(([, n]) => n.name === 'hand_height') ? 'Hands on the wall' : 'Timing';
+  const hasFlipTiming = sliders.some(([, n]) => n.name === 'flip_angle');
+  $('numbers-title').textContent = motion.cycle ? 'Timing and landing' : motion.gait ? 'Taking the turn' : hasFlipTiming ? 'Push and timing' : sliders.some(([, n]) => n.name === 'push_strength') ? 'Push' : sliders.some(([, n]) => n.name === 'hand_height') ? 'Hands on the wall' : 'Timing';
   const which = `${motion.id} ${motion.moves}`;
   if (slidersFor !== which) {
     slidersFor = which;
     box.replaceChildren(...sliders.map(([set, n, words]) => {
       const label = document.createElement('label'), out = document.createElement('output'), input = document.createElement('input');
-      Object.assign(input, { type: 'range', min: -n.limit, max: n.limit, step: { cm: 0.5, '%': 1, 's': 0.005 }[n.unit] || 0.005, id: `n-${n.name}` });
+      Object.assign(input, { type: 'range', min: -n.limit, max: n.limit, step: { cm: 0.5, '%': 1, 's': 0.005, deg: 5 }[n.unit] || 0.005, id: `n-${n.name}` });
       out.id = `v-${n.name}`;
       let before = null;
       input.oninput = () => { before ??= snapshot(); sets[set].edits.numbers[n.name] = +input.value; changed(); };
@@ -1196,7 +1197,12 @@ function showNumbers() {
   for (const [set, n] of sliders) {
     const v = sets[set].edits.numbers[n.name], g = gaits[gait];
     $(`n-${n.name}`).value = v;
-    const total = motion.cycle && { contact_time: `${g.result.ground_time.toFixed(2)} s`, step_rate: (2 / g.result.cycle_time).toFixed(2) }[n.name];
+    const cartTotal = set === 'cart-full' && {
+      flip_angle: `${Math.min(290, Math.max(90, 140 + v)).toFixed(0)} deg`,
+      rebound_window: `${Math.min(0.5, Math.max(0, 0.15 + v)).toFixed(2)} s`,
+      flip_carry: `${Math.min(95, Math.max(20, 60 + v)).toFixed(0)}%`,
+    }[n.name];
+    const total = (motion.cycle && { contact_time: `${g.result.ground_time.toFixed(2)} s`, step_rate: (2 / g.result.cycle_time).toFixed(2) }[n.name]) || cartTotal;
     $(`v-${n.name}`).textContent = `${v > 0 ? '+' : ''}${v}${n.unit === '%' ? '%' : ` ${n.unit}`}` + (total ? ` (now ${total})` : '');
   }
 }

@@ -64,7 +64,7 @@ fn moves(s: &Scenario) -> Vec<Move> {
         "step-pallet-walk" => vec![Move::StepOver],
         "camera-side-key" => vec![Move::TurnSprint],
         "camera-inverted-back-flip" => vec![Move::BackFlip],
-        "camera-inverted-cart-full" => vec![Move::CartFull],
+        "cart-front" | "cart-front-bent" | "cartwheel-jump" | "camera-inverted-cart-full" => vec![Move::CartFull],
         _ if matches!(s.kind, Kind::Turn { .. } | Kind::Curve { .. }) => {
             vec![if s.id.ends_with("sprint") { Move::TurnSprint } else { Move::TurnJog }]
         }

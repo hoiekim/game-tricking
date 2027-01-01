@@ -99,6 +99,10 @@ fn character_smear_wgsl_preserves_pre_skinning_clip_crown_and_pinhole_guards() {
         code_only.contains("var best_cell = n;"),
         "character_smear.wgsl voronoi_brush_plane must hoist best_id hash outside the 3x3 loop"
     );
+    assert!(
+        code_only.contains("view_pull") && code_only.contains("view_smear") && code_only.contains("is_warm_yellow"),
+        "character_smear.wgsl must gate vertex pull and active_smear on side_view and guard warm yellow against lime-green hue rotation"
+    );
 }
 
 #[test]

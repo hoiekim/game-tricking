@@ -1778,6 +1778,8 @@ impl ParkourWorld {
         let wall_kick = self.can_kick_wall(telem);
         let push_allowed = !hand_vault
             && !hand_plant
+            && !self.cartwheel.active
+            && self.cartwheel.push_waits <= 0.0
             && !self.cartwheel.in_rebound_window()
             && self.takeoff_drive.remaining <= 0.0
             && !self.safety_roll.is_active()

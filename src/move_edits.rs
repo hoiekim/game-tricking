@@ -139,6 +139,9 @@ named! {
     Effort {
         Push "push_strength" "%" "How hard the legs or hands push off";
         WindUp "wind_up" "s" "Time to wind up before the push";
+        FlipAngle "flip_angle" "deg" "Cartwheel angle where push flips instead of blocking";
+        ReboundWindow "rebound_window" "s" "How long after landing the cartwheel rebound lasts";
+        FlipCarry "flip_carry" "%" "Momentum needed after the cartwheel to flip";
         Notice "notice" "%" "How early it sees the fall coming";
         Pace "pace" "%" "How quickly it gets up";
         Sooner "hands_early" "%" "How early the hands come up";
@@ -155,6 +158,9 @@ impl Effort {
     pub fn limit(self) -> f32 {
         match self {
             Effort::Push | Effort::Notice | Effort::Pace | Effort::Sooner => 30.0,
+            Effort::FlipAngle => 90.0,
+            Effort::ReboundWindow => 0.35,
+            Effort::FlipCarry => 35.0,
             Effort::HandHeight | Effort::HandsApart => 25.0,
             Effort::Away => 10.0,
             Effort::WindUp => 0.2,
@@ -179,7 +185,8 @@ impl Move {
             M::AtWall => &[Effort::HandHeight, Effort::HandsApart, Effort::Away],
             M::Brace => &[Effort::Notice],
             _ if self.is_get_up() => &[Effort::Pace],
-            M::CartFull | M::WallKick | M::SpeedVault => &[Effort::Push],
+            M::CartFull => &[Effort::Push, Effort::FlipAngle, Effort::ReboundWindow, Effort::FlipCarry],
+            M::WallKick | M::SpeedVault => &[Effort::Push],
             _ => &[Effort::Push, Effort::WindUp],
         }
     }
@@ -450,6 +457,28 @@ impl ParkourWorld {
 
     pub(crate) fn wind_up_change(&self) -> f32 {
         self.move_clock.now.map_or(0.0, |m| self.run_edits.moves.effort(m.what, Effort::WindUp))
+    }
+
+    /// Cartwheel rotation angle (deg) from which pressing push allows flipping tricks
+    /// instead of forcing a blocked jump.
+    pub(crate) fn cartwheel_flip_angle(&self) -> f32 {
+        (crate::cart_full::DEFAULT_FLIP_ANGLE
+            + self.run_edits.moves.effort(Move::CartFull, Effort::FlipAngle))
+        .clamp(90.0, 290.0)
+    }
+
+    /// How long after both feet land upright out of a cartwheel the rebound jump window stays open (s).
+    pub(crate) fn cartwheel_rebound_window(&self) -> f32 {
+        (crate::cart_full::DEFAULT_REBOUND_WINDOW
+            + self.run_edits.moves.effort(Move::CartFull, Effort::ReboundWindow))
+        .clamp(0.0, 0.50)
+    }
+
+    /// Minimum cartwheel momentum carry share `[0, 1]` required to throw a flip off both feet.
+    pub(crate) fn cartwheel_flip_carry(&self) -> f32 {
+        (crate::cart_full::FLIPS_WITH
+            + 0.01 * self.run_edits.moves.effort(Move::CartFull, Effort::FlipCarry))
+        .clamp(0.20, 0.95)
     }
 
     /// Which move this step belongs to. (Vaults, safety rolls and wall kicks begin where the game

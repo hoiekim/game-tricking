@@ -492,8 +492,12 @@ impl TrickDetector {
         let [flip, twist, backward, sideways] = self.best_flight;
         // (With a full twist it goes over backward. In a cart-front the half turn comes first, and then it goes forward.)
         let full = backward > MOSTLY_BACKWARD && twist >= FULL_AFTER_HANDS_DEG;
+        let back_tuck = backward > MOSTLY_BACKWARD && backward > flip * 0.75 && twist < 130.0;
         let recognized = if self.had_hand_plant && flip >= 210.0 && full {
             Some(RecognizedTrick::CartFull)
+        } else if self.had_hand_plant && flip >= 210.0 && back_tuck {
+            // Round-off back tuck out of a cartwheel (backward somersault without twist).
+            Some(RecognizedTrick::Backflip)
         } else if self.had_hand_plant && flip >= 210.0 && twist >= HALF_AFTER_HANDS_DEG {
             Some(RecognizedTrick::CartFront)
         } else if self.had_hand_plant && flip >= 210.0 && sideways > backward.abs() * 1.15 {
