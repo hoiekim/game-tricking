@@ -103,6 +103,13 @@ fn character_smear_wgsl_preserves_pre_skinning_clip_crown_and_pinhole_guards() {
         code_only.contains("view_pull") && code_only.contains("view_smear") && code_only.contains("is_warm_yellow"),
         "character_smear.wgsl must gate vertex pull and active_smear on side_view and guard warm yellow against lime-green hue rotation"
     );
+    assert!(
+        code_only.contains("clip_world_pos")
+            && code_only.contains("let in_front = dot(world_pos - live_pos, cam_back);")
+            && code_only.contains("position_world_to_clip(clip_world_pos)")
+            && !code_only.contains("is_double_pass && in.smear_bind.y < 1.38"),
+        "character_smear.wgsl must push doubled-limb clip depth strictly along the camera ray behind live_pos without culling double-sided limb silhouettes"
+    );
 }
 
 #[test]

@@ -338,6 +338,9 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
         vec4<f32>(vertex.position, 1.0),
     ).xyz;
 
+    let live_pos = world_pos;
+    var clip_world_pos = world_pos;
+
     var smear_s = 0.0;
     var pull_dist = 0.0;
     var side_view = 0.0;
@@ -369,157 +372,173 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
         let is_front_head = smoothstep(1.42, 1.47, vertex.position.y)
                           * smoothstep(-0.020, 0.030, vertex.position.z);
 
-        // Early-out BEFORE reading any 4x4 delta UBO matrices on planted limbs or front face!
-        if (bone_wt > 0.001 && is_front_head < 0.999) {
-            let wp4 = vec4<f32>(world_pos, 1.0);
-            let min_d = smear.smear_params.y;
+        let wp4 = vec4<f32>(live_pos, 1.0);
+        let min_d = smear.smear_params.y;
 
-            if (is_double_pass) {
-                // ── 3D DOUBLING ("MULTIPLES" / ECHO) PASS ──
-                var p_double = transform_delta_old(j, jw, wp4);
-                let disp_d = world_pos - p_double;
-                let dist_d = length(disp_d);
+        if (is_double_pass) {
+            // ── 3D DOUBLING ("MULTIPLES" / ECHO) PASS ──
+            // Transform ALL vertices continuously onto the capped past-pose shell so triangles
+            // crossing the knee/thigh weight boundary or double_gate threshold never stretch back
+            // into and slice through the live limb.
+            var p_double = transform_delta_old(j, jw, wp4);
+            let disp_d = live_pos - p_double;
+            let dist_d = length(disp_d);
+            let max_d = max(smear.smear_params.z, 0.05);
+            let sc_d = select(1.0, (max_d * tanh(dist_d / max_d)) / dist_d, dist_d > 1e-4);
+            p_double = mix(live_pos, p_double, sc_d);
+            let dist_capped = length(live_pos - p_double);
 
-                if (dist_d > min_d) {
-                    let dir_world = disp_d / dist_d;
-                    let across_raw = cross(dir_world, cam_back);
-                    side_view = clamp(length(across_raw), 0.0, 1.0);
-                    let eff_bone_wt = bone_wt * (1.0 - is_front_head);
-                    let view_double = smoothstep(0.28, 0.56, side_view);
-                    let double_gate = smoothstep(min_d, min_d + 0.11, dist_d) * global_strength * eff_bone_wt * view_double;
-                    if (double_gate >= 0.20) {
-                        var p_dmid = transform_delta_mid(j, jw, wp4);
-                        let max_d = max(smear.smear_params.z, 0.05);
-                        let sc_d = (max_d * tanh(dist_d / max_d)) / dist_d;
-                        p_dmid = mix(world_pos, p_dmid, sc_d);
-                        p_double = mix(world_pos, p_double, sc_d);
-                        let dist_capped = length(world_pos - p_double);
+            var dbl_pos = p_double;
+            if (bone_wt > 0.001 && is_front_head < 0.999 && dist_d > min_d) {
+                let dir_world = disp_d / dist_d;
+                let across_raw = cross(dir_world, cam_back);
+                side_view = clamp(length(across_raw), 0.0, 1.0);
+                let eff_bone_wt = bone_wt * (1.0 - is_front_head);
+                let view_double = smoothstep(0.28, 0.56, side_view);
+                let double_gate = smoothstep(min_d, min_d + 0.11, dist_d) * global_strength * eff_bone_wt * view_double;
 
-                        let fallback_up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(dir_world.y) > 0.90);
-                        across_ws_out = select(
-                            normalize(cross(dir_world, fallback_up)),
-                            normalize(across_raw),
-                            side_view > 0.08,
-                        );
-                        u_origin_out = dot(world_pos - view.world_position, across_ws_out);
+                let fallback_up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(dir_world.y) > 0.90);
+                across_ws_out = select(
+                    normalize(cross(dir_world, fallback_up)),
+                    normalize(across_raw),
+                    side_view > 0.08,
+                );
+                u_origin_out = dot(live_pos - view.world_position, across_ws_out);
 
-                        let n_rot_raw = transform_delta_old(j, jw, vec4<f32>(world_normal, 0.0));
-                        let n_rot = select(normalize(world_normal), normalize(n_rot_raw), length(n_rot_raw) > 1e-4);
-                        let dbl_back = smoothstep(0.05, 0.85, -dot(n_rot, dir_world));
-                        world_pos = mix(p_double, p_dmid, dbl_back * 0.16);
-                        world_normal = n_rot;
-
-                        smear_s = double_gate;
-                        pull_dist = dist_capped;
-                        signed_trail_t = dbl_back;
-                    }
+                let n_rot_raw = transform_delta_old(j, jw, vec4<f32>(world_normal, 0.0));
+                let n_rot = select(normalize(world_normal), normalize(n_rot_raw), length(n_rot_raw) > 1e-4);
+                let dbl_back = smoothstep(0.05, 0.85, -dot(n_rot, dir_world));
+                if (double_gate > 0.02) {
+                    let p_dmid = mix(live_pos, transform_delta_mid(j, jw, wp4), sc_d);
+                    dbl_pos = mix(p_double, p_dmid, dbl_back * 0.16 * smoothstep(0.02, 0.25, double_gate));
                 }
-            } else {
-                // ── PRIMARY PASS: ASYMMETRIC CROWN-SHAPED BIDIRECTIONAL CRAYON SMEAR ──
-                // Read ONLY endpoint deltas first; lazily fetch midpoint delta ONLY on active hemisphere!
-                var p_past_old = transform_delta_old(j, jw, wp4);
-                var p_fut_far  = transform_delta_fut(j, jw, wp4);
+                world_normal = n_rot;
 
-                let disp_past = world_pos - p_past_old;
-                let disp_fut  = p_fut_far - world_pos;
-                let dist_past = length(disp_past);
-                let dist_fut  = length(disp_fut);
-                let disp_tot = disp_past + disp_fut;
-                let tot_len = length(disp_tot);
-                let eff_dist = max(dist_past, dist_fut);
+                smear_s = double_gate;
+                pull_dist = dist_capped;
+                signed_trail_t = dbl_back;
+            }
 
-                if (tot_len > 0.001 && eff_dist > min_d) {
-                    let dir_world = disp_tot / tot_len;
+            world_pos = dbl_pos;
 
-                    // World-space unit axis strictly orthogonal to BOTH motion `dir_world` AND camera forward:
-                    // Locks parallel rainbow crayon bars strictly perpendicular to motion along curved arcs!
-                    let across_raw = cross(dir_world, cam_back);
-                    side_view = clamp(length(across_raw), 0.0, 1.0);
-                    let fallback_up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(dir_world.y) > 0.90);
-                    across_ws_out = select(
-                        normalize(cross(dir_world, fallback_up)),
-                        normalize(across_raw),
-                        side_view > 0.08,
-                    );
-                    u_origin_out = dot(world_pos - view.world_position, across_ws_out);
+            // Perspective-exact clip-depth push behind the live limb & primary smear wake:
+            // Moving strictly along the camera ray from `view.world_position` through `world_pos`
+            // keeps the exact 3D screen-space XY silhouette (zero shrinking/parallax shift) while
+            // guaranteeing the real limb always depth-tests cleanly in front of its darker echo.
+            // `out.world_position` stays at un-pushed `world_pos` so directional shadows stay exact.
+            let in_front = dot(world_pos - live_pos, cam_back);
+            let push_m = clamp(max(in_front + 0.16, 0.04), 0.04, 0.45);
+            let cam_ray = world_pos - view.world_position;
+            let cam_dist = length(cam_ray);
+            let ray_dir = cam_ray / max(cam_dist, 1e-4);
+            let cos_view = max(-dot(ray_dir, cam_back), 0.35);
+            clip_world_pos = world_pos + ray_dir * (push_m / cos_view);
+        } else if (bone_wt > 0.001 && is_front_head < 0.999) {
+            // ── PRIMARY PASS: ASYMMETRIC CROWN-SHAPED BIDIRECTIONAL CRAYON SMEAR ──
+            // Read ONLY endpoint deltas first; lazily fetch midpoint delta ONLY on active hemisphere!
+            var p_past_old = transform_delta_old(j, jw, wp4);
+            var p_fut_far  = transform_delta_fut(j, jw, wp4);
 
-                    // Moderately damp loose waist belt hem so torso flows cleanly into hips without stray spikes
-                    let is_waist_hem = smoothstep(0.85, 0.92, vertex.position.y)
-                                     * (1.0 - smoothstep(1.03, 1.12, vertex.position.y))
-                                     * (1.0 - smoothstep(0.14, 0.21, abs(vertex.position.x)));
-                    let eff_bone_wt = bone_wt * (1.0 - is_front_head) * (1.0 - is_waist_hem * 0.68);
-                    let vel_gate = smoothstep(min_d, min_d + 0.18, eff_dist);
-                    // Suppress pulling clothes directly toward/away from the lens (only stretch visible side wakes!)
-                    let view_pull = smoothstep(0.22, 0.50, side_view);
-                    let speed_gate = vel_gate * global_strength * eff_bone_wt * view_pull;
+            let disp_past = world_pos - p_past_old;
+            let disp_fut  = p_fut_far - world_pos;
+            let dist_past = length(disp_past);
+            let dist_fut  = length(disp_fut);
+            let disp_tot = disp_past + disp_fut;
+            let tot_len = length(disp_tot);
+            let eff_dist = max(dist_past, dist_fut);
 
-                    let n_now = normalize(world_normal);
-                    let signed_dot = dot(n_now, dir_world);
-                    let abs_dot = abs(signed_dot);
-                    let is_future = signed_dot > 0.0;
-                    let side_active = select(dist_past > 1e-4, dist_fut > 1e-4, is_future);
+            if (tot_len > 0.001 && eff_dist > min_d) {
+                let dir_world = disp_tot / tot_len;
 
-                    if (speed_gate > 0.001 && abs_dot > 0.10 && side_active) {
-                        // Lazily fetch ONLY the single active hemisphere's midpoint matrix!
-                        let max_d = max(smear.smear_params.z, 0.05);
-                        var p_ctrl_raw: vec3<f32>;
-                        var p_end_raw: vec3<f32>;
-                        if (is_future) {
-                            let max_d_fut = max_d * 0.36;
-                            let sc_f = (max_d_fut * tanh(dist_fut / max_d_fut)) / dist_fut;
-                            p_ctrl_raw = mix(world_pos, transform_delta_fut_mid(j, jw, wp4), sc_f);
-                            p_end_raw  = mix(world_pos, p_fut_far, sc_f);
-                        } else {
-                            let sc_p = (max_d * tanh(dist_past / max_d)) / dist_past;
-                            p_ctrl_raw = mix(world_pos, transform_delta_mid(j, jw, wp4), sc_p);
-                            p_end_raw  = mix(world_pos, p_past_old, sc_p);
-                        }
+                // World-space unit axis strictly orthogonal to BOTH motion `dir_world` AND camera forward:
+                // Locks parallel rainbow crayon bars strictly perpendicular to motion along curved arcs!
+                let across_raw = cross(dir_world, cam_back);
+                side_view = clamp(length(across_raw), 0.0, 1.0);
+                let fallback_up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(dir_world.y) > 0.90);
+                across_ws_out = select(
+                    normalize(cross(dir_world, fallback_up)),
+                    normalize(across_raw),
+                    side_view > 0.08,
+                );
+                u_origin_out = dot(world_pos - view.world_position, across_ws_out);
 
-                        let h0 = smoothstep(0.10, 0.90, abs_dot);
-                        let hemi = h0 * mix(0.92, 1.0, h0);
-                        let trail_mag = hemi * vel_gate;
-                        signed_trail_t = select(-trail_mag, trail_mag, is_future);
-                        smear_s = clamp(hemi * speed_gate, 0.0, 1.0);
+                // Moderately damp loose waist belt hem so torso flows cleanly into hips without stray spikes
+                let is_waist_hem = smoothstep(0.85, 0.92, vertex.position.y)
+                                 * (1.0 - smoothstep(1.03, 1.12, vertex.position.y))
+                                 * (1.0 - smoothstep(0.14, 0.21, abs(vertex.position.x)));
+                let eff_bone_wt = bone_wt * (1.0 - is_front_head) * (1.0 - is_waist_hem * 0.68);
+                let vel_gate = smoothstep(min_d, min_d + 0.18, eff_dist);
+                // Suppress pulling clothes directly toward/away from the lens (only stretch visible side wakes!)
+                let view_pull = smoothstep(0.22, 0.50, side_view);
+                let speed_gate = vel_gate * global_strength * eff_bone_wt * view_pull;
 
-                        // Front/back-invariant 1D LIMB-AXIS CHISEL-TIP CRAYON CROWN profile
-                        let is_arm_zone = smoothstep(0.18, 0.24, abs(vertex.position.x))
-                                        * smoothstep(0.65, 0.80, vertex.position.y)
-                                        * (1.0 - smoothstep(1.38, 1.46, vertex.position.y));
-                        let side_phase = select(0.0, 0.37, vertex.position.x < 0.0);
-                        let limb_axis = mix(
-                            vertex.position.y,
-                            abs(vertex.position.x) * 0.65 + vertex.position.y * 0.75,
-                            is_arm_zone,
-                        ) + side_phase;
-                        let peak_a = 1.0 - abs(2.0 * noise1(limb_axis * 8.0 + 1.3) - 1.0);
-                        let peak_b = 1.0 - abs(2.0 * noise1(limb_axis * 13.5 + 7.9) - 1.0);
-                        let raw_peak = max(peak_a, peak_b * 0.82);
-                        let spire = mix(raw_peak * sqrt(raw_peak), smoothstep(0.24, 0.72, raw_peak), 0.55);
-                        let crown_mult = select(mix(0.08, 1.54, spire), mix(0.18, 0.82, spire), is_future);
+                let n_now = normalize(world_normal);
+                let signed_dot = dot(n_now, dir_world);
+                let abs_dot = abs(signed_dot);
+                let is_future = signed_dot > 0.0;
+                let side_active = select(dist_past > 1e-4, dist_fut > 1e-4, is_future);
 
-                        let p_ctrl = mix(world_pos, p_ctrl_raw, crown_mult);
-                        let p_end  = mix(world_pos, p_end_raw, crown_mult);
-
-                        // Curved quadratic Bezier trajectory with irregular crown-bar reach
-                        let u1 = 1.0 - smear_s;
-                        var p_smeared = u1 * u1 * world_pos
-                                      + 2.0 * u1 * smear_s * p_ctrl
-                                      + smear_s * smear_s * p_end;
-                        pull_dist = length(p_smeared - world_pos);
-
-                        // Gentle blunt-pastel taper (keeps sturdy chisel-tip wax bar width)
-                        let n_rad_raw = n_now - dir_world * dot(n_now, dir_world);
-                        let has_rad = length(n_rad_raw) > 1e-3;
-                        let n_rad = select(n_now, normalize(n_rad_raw), has_rad);
-                        let taper_amt = trail_mag * trail_mag * min(pull_dist * 0.24, 0.038);
-                        if (has_rad) {
-                            p_smeared -= n_rad * taper_amt;
-                        }
-                        world_pos = p_smeared;
-
-                        // Rotate smeared normal smoothly toward cross-motion radial normal
-                        world_normal = normalize(mix(n_now, n_rad, smoothstep(0.04, 0.34, trail_mag) * 0.88));
+                if (speed_gate > 0.001 && abs_dot > 0.10 && side_active) {
+                    // Lazily fetch ONLY the single active hemisphere's midpoint matrix!
+                    let max_d = max(smear.smear_params.z, 0.05);
+                    var p_ctrl_raw: vec3<f32>;
+                    var p_end_raw: vec3<f32>;
+                    if (is_future) {
+                        let max_d_fut = max_d * 0.36;
+                        let sc_f = (max_d_fut * tanh(dist_fut / max_d_fut)) / dist_fut;
+                        p_ctrl_raw = mix(world_pos, transform_delta_fut_mid(j, jw, wp4), sc_f);
+                        p_end_raw  = mix(world_pos, p_fut_far, sc_f);
+                    } else {
+                        let sc_p = (max_d * tanh(dist_past / max_d)) / dist_past;
+                        p_ctrl_raw = mix(world_pos, transform_delta_mid(j, jw, wp4), sc_p);
+                        p_end_raw  = mix(world_pos, p_past_old, sc_p);
                     }
+
+                    let h0 = smoothstep(0.10, 0.90, abs_dot);
+                    let hemi = h0 * mix(0.92, 1.0, h0);
+                    let trail_mag = hemi * vel_gate;
+                    signed_trail_t = select(-trail_mag, trail_mag, is_future);
+                    smear_s = clamp(hemi * speed_gate, 0.0, 1.0);
+
+                    // Front/back-invariant 1D LIMB-AXIS CHISEL-TIP CRAYON CROWN profile
+                    let is_arm_zone = smoothstep(0.18, 0.24, abs(vertex.position.x))
+                                    * smoothstep(0.65, 0.80, vertex.position.y)
+                                    * (1.0 - smoothstep(1.38, 1.46, vertex.position.y));
+                    let side_phase = select(0.0, 0.37, vertex.position.x < 0.0);
+                    let limb_axis = mix(
+                        vertex.position.y,
+                        abs(vertex.position.x) * 0.65 + vertex.position.y * 0.75,
+                        is_arm_zone,
+                    ) + side_phase;
+                    let peak_a = 1.0 - abs(2.0 * noise1(limb_axis * 8.0 + 1.3) - 1.0);
+                    let peak_b = 1.0 - abs(2.0 * noise1(limb_axis * 13.5 + 7.9) - 1.0);
+                    let raw_peak = max(peak_a, peak_b * 0.82);
+                    let spire = mix(raw_peak * sqrt(raw_peak), smoothstep(0.24, 0.72, raw_peak), 0.55);
+                    let crown_mult = select(mix(0.08, 1.54, spire), mix(0.18, 0.82, spire), is_future);
+
+                    let p_ctrl = mix(world_pos, p_ctrl_raw, crown_mult);
+                    let p_end  = mix(world_pos, p_end_raw, crown_mult);
+
+                    // Curved quadratic Bezier trajectory with irregular crown-bar reach
+                    let u1 = 1.0 - smear_s;
+                    var p_smeared = u1 * u1 * world_pos
+                                  + 2.0 * u1 * smear_s * p_ctrl
+                                  + smear_s * smear_s * p_end;
+                    pull_dist = length(p_smeared - world_pos);
+
+                    // Gentle blunt-pastel taper (keeps sturdy chisel-tip wax bar width)
+                    let n_rad_raw = n_now - dir_world * dot(n_now, dir_world);
+                    let has_rad = length(n_rad_raw) > 1e-3;
+                    let n_rad = select(n_now, normalize(n_rad_raw), has_rad);
+                    let taper_amt = trail_mag * trail_mag * min(pull_dist * 0.24, 0.038);
+                    if (has_rad) {
+                        p_smeared -= n_rad * taper_amt;
+                    }
+                    world_pos = p_smeared;
+                    clip_world_pos = world_pos;
+
+                    // Rotate smeared normal smoothly toward cross-motion radial normal
+                    world_normal = normalize(mix(n_now, n_rad, smoothstep(0.04, 0.34, trail_mag) * 0.88));
                 }
             }
         }
@@ -527,7 +546,7 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
 #endif
 
     out.world_position = vec4<f32>(world_pos, 1.0);
-    out.position = position_world_to_clip(world_pos);
+    out.position = position_world_to_clip(clip_world_pos);
     out.world_normal = world_normal;
 
 #ifdef VERTEX_UVS_A
