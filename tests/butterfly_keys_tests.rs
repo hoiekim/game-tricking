@@ -211,3 +211,43 @@ fn the_leg_it_jumped_off_folds_under_the_hips() {
     let [_, below, seat] = near_leg(Play { tuck: NEVER, ..IN_TIME }, false, 0.84);
     assert!(below < 0.10 || seat > 0.55, "it folds without the tuck");
 }
+
+/// How often a foot comes off the floor again after both have been down (`None` when it falls).
+fn steps_after_landing(play: Play) -> Option<u32> {
+    let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+    let (mut down, mut steps) = ([false; 2], 0);
+    for i in 0..((play.run_up + 3.2) * play.rate) as usize {
+        let since = i as f32 / play.rate - play.run_up;
+        let now = w.step(1.0 / play.rate, play.keys(since));
+        if now.fall_phase.is_down() {
+            return None;
+        }
+        if w.push.launched || since < 0.9 {
+            continue;
+        }
+        for (down, foot) in down.iter_mut().zip([now.left_foot_pos, now.right_foot_pos]) {
+            let gap = foot[1] - now.ground_y;
+            steps += u32::from(*down && gap > 0.13);
+            *down = if *down { gap <= 0.13 } else { gap < 0.07 };
+        }
+    }
+    Some(steps)
+}
+
+/// Opened at the right moment the body lands on its feet and stays there. Opened too soon it still has to step after
+/// itself or falls.
+#[test]
+fn good_timing_lands_without_a_stumble() {
+    let steady = |open: f32| {
+        let all: Vec<_> = PACES
+            .iter()
+            .flat_map(|&(_, pace, run_up)| [0.0, 0.11, 0.22, 0.33, 0.44].map(|later| Play { pace, run_up: run_up + later, head: [0.0, open], tuck: [0.14, open], ..IN_TIME }))
+            .map(steps_after_landing)
+            .collect();
+        let steady = all.iter().filter(|s| **s == Some(0)).count() as f32 / all.len() as f32;
+        println!("[butterfly twist] let go at {open:.2} s: {:.0}% stand where they landed", 100.0 * steady);
+        steady
+    };
+    let [soon, good] = [0.86, 0.97].map(steady);
+    assert!(good > 0.85 && soon < good - 0.3, "{soon:.2} {good:.2}");
+}

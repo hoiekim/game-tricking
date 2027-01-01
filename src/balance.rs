@@ -926,7 +926,7 @@ impl ParkourWorld {
             }
         }
         let out = self.under_soles(stop, None).map_or(0.5, |u| u.1);
-        let out_of_balance = self.fight().out_of_balance;
+        let out_of_balance = self.fight().out_of_balance + self.butterfly_waits();
         let r = &mut self.recovery;
         let k = (dt / 0.10).min(1.0);
         r.trouble += ((out * 4.0 + lean * 1.2 + m.spin.norm() * 0.2).min(1.0) - r.trouble) * k;

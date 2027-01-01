@@ -81,12 +81,12 @@ const SPOT: [f32; 3] = [0.43, 0.65, 0.1];
 /// Until this moment the back foot stands, then it swings up (s).
 const LIFTS: f32 = -0.27;
 /// Speed that the push works towards: up, and along (m/s). Each from standing, and how much more out of a full run.
-const JUMPS: [[f32; 2]; 2] = [[3.81, 0.16], [0.52, 0.70]];
+const JUMPS: [[f32; 2]; 2] = [[3.82, 0.16], [0.52, 0.70]];
 /// The push lasts until the hips are this high (m), and at most this long (s).
 pub(crate) const PUSHES: [f32; 2] = [0.95, 0.185];
 /// Angular momentum that the push works towards (kg m²/s): over backward, round the vertical, and rolling to
 /// the outside. About as much as a person has, and the same whatever the tuck does.
-const SPIN: [f32; 3] = [-43.0, 31.8, 8.9];
+const SPIN: [f32; 3] = [-45.3, 31.9, 7.7];
 /// The line of the push passes the center of mass at most this far off (m). The trunk is level by now, so the
 /// foot stands well to the side of the center of mass and has a much longer lever than under an upright body.
 pub(crate) const LEVER: f32 = 0.284;
@@ -100,30 +100,38 @@ const FLIGHT: f32 = 0.602;
 /// share and keeps them there for as long as it is held. Let go of, the body opens from that one on, at this share of
 /// the person's pace.
 const THROWN: f32 = 0.22;
-const HOLDS: f32 = 0.764;
-const OPENS_FROM: f32 = 0.736;
-const OPENS: f32 = 0.946;
+const HOLDS: f32 = 0.756;
+const OPENS_FROM: f32 = 0.799;
+const OPENS: f32 = 0.782;
 /// The arms take this long to come in and to fly out again (s), out so far from where they land towards where they were
 /// thrown (1), and a bit past it.
 const ARMS_IN: f32 = 0.0286;
-const ARMS_OUT: f32 = 0.0236;
-const ARMS_FLY_OUT: f32 = 1.07;
+const ARMS_OUT: f32 = 0.0148;
+const ARMS_FLY_OUT: f32 = 1.19;
 /// With the head straight again, the tuck holds them in front of the chest, as at this share of the flight.
 const ARMS_CROSSED: f32 = 0.50;
 /// The leg it jumped off folds with the tuck, the knee well below the hips and the heel close to the seat: where hip x y z
 /// and knee aim (degrees, as in the table).
-const NEAR_LEG_FOLDED: [f32; 4] = [60.2, 31.6, 1.4, -127.0];
-/// The other leg is that much further forward than in the table while the tuck is held, and that much further up behind
-/// (degrees) from so long after it was let go of (s).
-const FAR_LEG: [f32; 2] = [3.5, -12.0];
-const FAR_LEG_BACK: f32 = 0.10;
+const NEAR_LEG_FOLDED: [f32; 4] = [56.5, 39.0, 1.1, -125.7];
+/// The other leg is that much further forward than in the table while the tuck is held (degrees).
+const FAR_LEG_WRAPPED: f32 = 6.7;
+/// So much further than in the table it reaches for the floor, in full so long after the tuck was let go of (s): the back
+/// straightens, the leg it jumped off turns in hip x y z and knee, and the other one goes back (degrees). It puts the foot where
+/// it can take the rest of the turn out of the body.
+const REACHES: [f32; 6] = [14.9, -12.7, 1.1, 9.7, -19.2, -2.3];
+const REACHES_IN: f32 = 0.10;
 /// How long it takes to fold and to open again (s).
-const LEG_IN: f32 = 0.112;
-const LEG_OUT: f32 = 0.057;
+const LEG_IN: f32 = 0.079;
+const LEG_OUT: f32 = 0.025;
 /// Legs that have had less time than this to open (s) are not under the body when the floor comes.
 const READY: f32 = 0.03;
 /// After the landing the trunk may stay this far over (rad), and is up after so long (s).
-const BENT: [f32; 2] = [0.376, 0.245];
+const BENT: [f32; 2] = [0.675, 0.438];
+/// The hips come up that much lower at first (m), for so long (s).
+const SINKS: [f32; 2] = [0.020, 0.644];
+/// While it comes up, the point where the body can be stopped may be this much further outside the soles (m) than after
+/// another landing before it takes a step: the turn that is left still brings it back over them.
+const WAITS: f32 = 0.154;
 /// Bent over that much more is not a stumble yet.
 const MORE_BENT: f32 = 1.055;
 /// Arms and back let go of their pose after this long (s).
@@ -283,8 +291,11 @@ impl ParkourWorld {
             for (joint, aim) in v[14..18].iter_mut().zip(NEAR_LEG_FOLDED) {
                 *joint += (aim - *joint) * folded;
             }
-            let back = (self.butterfly.open.unwrap_or(0.0) / FAR_LEG_BACK).min(1.0);
-            v[18] += FAR_LEG[0] * folded + FAR_LEG[1] * back;
+            v[18] += FAR_LEG_WRAPPED * folded;
+            let down = (self.butterfly.open.unwrap_or(0.0) / REACHES_IN).min(1.0);
+            for (joint, more) in [0, 14, 15, 16, 17, 18].into_iter().zip(REACHES) {
+                v[joint] += more * down;
+            }
         }
         let start = if self.push.phase == PushPhase::Gather { (self.push.time / EASES_IN[1]).min(1.0) } else { 1.0 };
         let mirrored = self.butterfly_side() < 0.0;
@@ -389,7 +400,7 @@ impl ParkourWorld {
         if ahead.xz().norm() > 0.3 {
             self.facing_yaw = (-ahead.x).atan2(-ahead.z);
         }
-        let over = self.butterfly.down > BENT[1].max(LETS_GO)
+        let over = self.butterfly.down > BENT[1].max(SINKS[1]).max(LETS_GO)
             || self.fall.phase.is_down()
             || self.cartwheel.active
             || self.safety_roll.is_active()
@@ -428,7 +439,7 @@ impl ParkourWorld {
         self.butterfly_stays_wrapped().then_some([HIPS, 2.0 * HIPS.sqrt()])
     }
 
-    /// Which way is up for the trunk after the landing: over the way it already leans.
+    /// Which way is up for the trunk after the landing, over the way it already leans, and how much lower the hips stay.
     pub(crate) fn butterfly_landing(&self) -> Option<(V, f32)> {
         if !self.butterfly.lands() {
             return None;
@@ -436,7 +447,12 @@ impl ParkourWorld {
         let up = self.rigid_body_set[self.part_handle(BodyPart::Torso)].rotation() * V::y();
         let ahead = vector![up.x, 0.0, up.z].try_normalize(0.05).unwrap_or(V::zeros());
         let lean = BENT[0] * fades(self.butterfly.down, BENT[1]);
-        Some((V::y() * lean.cos() + ahead * lean.sin(), 0.0))
+        Some((V::y() * lean.cos() + ahead * lean.sin(), SINKS[0] * fades(self.butterfly.down, SINKS[1])))
+    }
+
+    /// How much longer it waits with a step after the landing (m, see `Fight::out_of_balance`).
+    pub(crate) fn butterfly_waits(&self) -> f32 {
+        if self.butterfly.lands() { WAITS } else { 0.0 }
     }
 
     /// How far the trunk tips past the bend it lands with, whichever way that bend points.
