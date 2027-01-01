@@ -919,11 +919,22 @@ impl ParkourWorld {
         // The spot to stop at moves while the foot is on its way, and the foot follows it.
         for i in 0..2 {
             if let (Foot::Swinging(a, _, t, d), None) = (self.recovery.feet[i], self.recovery.gathering) {
-                if t < 0.85 {
-                    let (to, ..) = self.plan_step(&m, stop, i, Some((1.0 - t) * d));
+                if t < 0.85 || self.butterfly_on_one_foot() {
+                    let (to, ..) = self.plan_step(&m, stop, i, Some((1.0 - t).max(0.0) * d));
+                    let to = self.butterfly_within_reach(i, to);
                     self.recovery.feet[i] = Foot::Swinging(a, to, t, d);
                 }
             }
+        }
+        // Out of a butterfly twist the second foot comes down while the body turns on over the first.
+        if let Some((side, time)) = self.butterfly_second_foot() {
+            let (to, ..) = self.plan_step(&m, stop, side, Some(time));
+            let to = self.butterfly_within_reach(side, to);
+            self.recovery.steps = 1;
+            self.butterfly_puts_down(side);
+            self.recovery.tidy = true;
+            self.recovery.stepped = side;
+            self.start_swing(side, to, time);
         }
         let out = self.under_soles(stop, None).map_or(0.5, |u| u.1);
         let out_of_balance = self.fight().out_of_balance + self.butterfly_waits();
@@ -969,6 +980,7 @@ impl ParkourWorld {
         // Whoever has tripped at a run and taken the rotation out with the next step runs it off.
         let (most_lean, least_height) = if self.collisions.catches_itself() { AFTER_A_TRIP } else { (RUN_ON[1], 0.68) };
         if planted > 0
+            && !self.butterfly_on_one_foot()
             && ahead > RUN_ON[0]
             && self.way_is_clear(&m)
             && ahead > 0.6 * flat(m.vel).norm()
@@ -986,7 +998,7 @@ impl ParkourWorld {
             && pelvis_y - m.floor > 0.80;
         // Feet side by side, or standing long enough that the last short steps are ordinary ones.
         let calm = still && out < 0.02 && planted == 2 && !spread && m.spin.norm() < 1.2 && (flat(m.vel) - want_vel).norm() < 0.7;
-        let standing = still && out < out_of_balance && m.spin.norm() < 0.8 && (flat(m.vel) - want_vel).norm() < 0.9;
+        let standing = still && !self.butterfly_on_one_foot() && out < out_of_balance && m.spin.norm() < 0.8 && (flat(m.vel) - want_vel).norm() < 0.9;
         let after_hit = self.stands_after_all(time, still, m.spin.norm(), flat(m.vel).norm());
         let standing = standing || after_hit;
         self.recovery.upright = if standing { self.recovery.upright + dt } else { 0.0 };
@@ -1152,6 +1164,7 @@ impl ParkourWorld {
                         Foot::Loose => return None,
                     };
                     let long = leg_reach[(gone.dot(&way) <= 0.0 && self.recovery.steps > 0) as usize];
+                    let long = self.butterfly_keeps_low().map_or(long, |[reach, _]| long.min(reach));
                     Some((long.powi(2) - gone.norm_squared()).max(0.09).sqrt())
                 })
                 .fold(9.0, f32::min);
@@ -1180,6 +1193,7 @@ impl ParkourWorld {
             let strength = strength * self.collisions.tense();
             // (A leg that springs up under a step would lift both feet off the floor.)
             let Fight { rise, rise_damping, .. } = if self.recovery.steps > 0 { *self.fight() } else { THROWN };
+            let rise = self.butterfly_keeps_low().map_or(rise, |[_, gently]| rise.min(gently));
             let rise = (target - height).clamp(-0.1, rise);
             let push = (mass * (g + STAND_UP[0] * rise - rise_damping * m.vel.y)).clamp(0.0, strength);
             // Pressing beyond the point to stop at brings the body back.
@@ -1288,7 +1302,8 @@ impl ParkourWorld {
         // Soles grip a little against turning on the spot.
         if planted > 0 {
             // Two feet apart hold much more than one.
-            let grip = FRICTION * self.ground_assist_force[1] * if planted == 2 { 0.12 } else { 0.05 };
+            let [one, both] = self.butterfly_pivots().unwrap_or([0.05, 0.12]);
+            let grip = FRICTION * self.ground_assist_force[1] * if planted == 2 { both } else { one };
             let turn = self.cart_full_turns_back();
             let faces = self.turns_to_step(&m);
             let grip = if faces != 0.0 { grip.max(TURNS[2]) } else { grip };
@@ -1353,6 +1368,18 @@ impl ParkourWorld {
                 _ => self.hip_velocity(i) * MOTOR_LAG,
             };
             (hip[i], knee[i]) = self.leg_to(i, target - lead);
+            // The second foot out of a butterfly twist swings round with the body, from up behind down to its spot.
+            if let Some((up, bent)) = self.butterfly_leg_behind(i) {
+                let (to, t) = match self.recovery.feet[i] {
+                    Foot::Swinging(_, to, t, _) => (to, t),
+                    Foot::Loose => (target, self.recovery.steps.min(1) as f32),
+                    Foot::Planted(_) => (target, 1.0),
+                };
+                let (down, straight) = self.leg_to(i, to - lead);
+                let s = smooth(t.min(1.0));
+                hip[i] = std::array::from_fn(|k| up[k] + (down[k] - up[k]) * s);
+                knee[i] = bent + (straight - bent) * s;
+            }
         }
         let rot = self.rigid_body_set[torso_h].position().rotation;
         let up = rot.inverse() * toward;

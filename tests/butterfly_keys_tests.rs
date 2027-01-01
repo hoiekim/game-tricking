@@ -251,3 +251,57 @@ fn good_timing_lands_without_a_stumble() {
     let [soon, good] = [0.86, 0.97].map(steady);
     assert!(good > 0.85 && soon < good - 0.3, "{soon:.2} {good:.2}");
 }
+
+/// The landing foot by foot: how long after the first one the second foot is down (s), how far the chest has turned on by then
+/// (degrees), the share of the turn round the vertical that the body still has then, and the share a second after the landing.
+fn turns_on(play: Play, right: bool) -> Option<[f32; 4]> {
+    let side = if right { -1.0 } else { 1.0 };
+    let mut w = ParkourWorld::new_runway_at(vector![0.0, 0.94, 0.0]);
+    let (mut first, mut second) = (None::<(f32, usize, f32)>, None);
+    let (mut line, mut turned) = (None::<Vector<Real>>, 0.0);
+    for i in 0..((play.run_up + 3.2) * play.rate) as usize {
+        let since = i as f32 / play.rate - play.run_up;
+        let k = play.keys(since);
+        let now = w.step(1.0 / play.rate, LimbInput { head_turn: -side * k.head_turn.abs(), ..k });
+        if now.fall_phase.is_down() {
+            return None;
+        }
+        if w.push.launched || since < 0.9 {
+            continue;
+        }
+        let spin = now.total_angular_momentum[1] * side;
+        let down = [now.left_foot_pos, now.right_foot_pos].map(|f| f[1] - now.ground_y < 0.05);
+        let Some((at, foot, had)) = first else {
+            first = down.iter().position(|d| *d).map(|foot| (since, foot, spin));
+            continue;
+        };
+        let chest = rapier3d::na::UnitQuaternion::from_quaternion(rapier3d::na::Quaternion::from(w.part_pose(BodyPart::Torso).rotation)) * Vector::x();
+        let chest = vector![chest.x, 0.0, chest.z];
+        if let Some(last) = line.replace(chest) {
+            turned += last.cross(&chest).y.atan2(last.dot(&chest)).to_degrees() * side;
+        }
+        if second.is_none() && down[1 - foot] {
+            second = Some([since - at, turned, spin / had]);
+        }
+        if let (Some([late, turned, share]), true) = (second, since > at + 1.0) {
+            return Some([late, turned, share, spin.abs() / had]);
+        }
+    }
+    None
+}
+
+/// The foot it jumped off comes down first, and the body turns on over it until the second foot is down. The floor takes the
+/// rest of the turn out through both.
+#[test]
+fn the_body_turns_on_from_the_first_foot_to_the_second() {
+    for right in [false, true] {
+        for (pace, stick, run_up) in PACES {
+            let play = Play { pace: stick, run_up, head: [0.0, 0.97], tuck: [0.14, 0.97], ..IN_TIME };
+            let [late, turned, share, left] = turns_on(play, right).expect("it falls");
+            println!("[butterfly twist] {pace}, right {right}: second foot {late:.2} s later, {turned:.0} degrees on, with {share:.2} of the turn, {left:.2} a second later");
+            assert!((0.13..0.30).contains(&late), "{pace}, right {right}: the second foot is down {late:.2} s later");
+            assert!(turned > 50.0, "{pace}, right {right}: it has turned on by {turned:.0} degrees");
+            assert!(share > 0.4 && left < 0.15, "{pace}, right {right}: {share:.2} of the turn is left, then {left:.2}");
+        }
+    }
+}

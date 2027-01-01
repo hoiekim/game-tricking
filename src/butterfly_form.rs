@@ -44,8 +44,8 @@ const BUTTERFLY: &[Row] = &[
     (-0.35, [-100.,  -40.,   -5.], 0.74, [ -35.,  -15.,   -5.,    -5.,    5.,    0.,    65.,  -10.,  -30.,   20.,    40.,  -10.,   20.,   20.,   100.,   35.,   15.,  -80.,    95.,  -35.,    0.,  -75.]),
     (-0.25, [-104.,  -44.,   25.], 0.74, [ -35.,  -15.,   10.,     0.,   15.,    5.,    78.,   20.,  -89.,   59.,    25.,   15.,   30.,   35.,   120.,   30.,   15.,  -80.,    90.,  -30.,  -10.,  -70.]),
     (-0.15, [ -83.,  -64.,   50.], 0.82, [ -30.,  -10.,   30.,    20.,   20.,   10.,    92.,   35.,  -93.,  164.,   -20.,   30.,   15.,   10.,   115.,   25.,    0.,  -60.,    50.,  -40.,  -15.,  -30.]),
-    (-0.05, [ -57.,  -42.,   70.], 0.92, [   0.,   15.,   20.,    25.,   10.,    5.,   -27.,   10., -115.,  130.,   -20.,   -5.,   60.,    0.,    85.,   30.,  -15.,  -45.,   -15.,  -40.,   15.,  -25.]),
-    ( 0.02, [ -27.,  -61.,   76.], 0.98, [   0.,   20.,   15.,    15.,    0.,    0.,   -15.,   20.,  -80.,   10.,     5.,  -25.,   85.,    5.,    85.,   35.,    0.,  -25.,   -20.,  -10.,    0.,  -10.]),
+    (-0.05, [ -56.,  -52.,   75.], 0.92, [   0.,   15.,   20.,    25.,   10.,    5.,   -27.,   10., -115.,  130.,   -20.,   -5.,   60.,    0.,    85.,   30.,  -15.,  -45.,   -15.,  -40.,   15.,  -25.]),
+    ( 0.02, [ -25.,  -78.,   85.], 0.98, [   0.,   20.,   15.,    15.,    0.,    0.,   -15.,   20.,  -80.,   10.,     5.,  -25.,   85.,    5.,    85.,   35.,    0.,  -25.,   -20.,  -10.,    0.,  -10.]),
     ( 0.15, [   0.,    0.,    0.], 0.00, [   0.,   20.,   10.,    15.,  -10.,    0.,    20.,   20.,  -40.,   20.,    10.,    0.,   75.,   25.,    55.,   30.,    0.,  -25.,   -10.,  -20.,    0.,  -15.]),
     ( 0.30, [   0.,    0.,    0.], 0.00, [ -20.,   15.,   10.,   -20.,   10.,   -5.,    50.,  -20.,  -40.,   40.,     5.,   10.,   55.,   65.,    65.,   50.,   15.,  -40.,    -5.,    0.,    0.,   -5.]),
     ( 0.50, [   0.,    0.,    0.], 0.00, [ -25.,    0.,    0.,   -30.,   40.,    0.,    90.,  -50.,  -70.,   85.,   -15.,   20.,   40.,  110.,   100.,   45.,   30.,  -90.,    -5.,    0.,   10.,    0.]),
@@ -81,12 +81,12 @@ const SPOT: [f32; 3] = [0.43, 0.65, 0.1];
 /// Until this moment the back foot stands, then it swings up (s).
 const LIFTS: f32 = -0.27;
 /// Speed that the push works towards: up, and along (m/s). Each from standing, and how much more out of a full run.
-const JUMPS: [[f32; 2]; 2] = [[3.82, 0.16], [0.52, 0.70]];
+const JUMPS: [[f32; 2]; 2] = [[3.84, 0.16], [0.52, 0.70]];
 /// The push lasts until the hips are this high (m), and at most this long (s).
 pub(crate) const PUSHES: [f32; 2] = [0.95, 0.185];
 /// Angular momentum that the push works towards (kg m²/s): over backward, round the vertical, and rolling to
 /// the outside. About as much as a person has, and the same whatever the tuck does.
-const SPIN: [f32; 3] = [-45.3, 31.9, 7.7];
+const SPIN: [f32; 3] = [-34.6, 35.9, 8.8];
 /// The line of the push passes the center of mass at most this far off (m). The trunk is level by now, so the
 /// foot stands well to the side of the center of mass and has a much longer lever than under an upright body.
 pub(crate) const LEVER: f32 = 0.284;
@@ -95,43 +95,55 @@ const HIPS: f32 = 22560.0;
 /// The table's row for toe-off.
 const OFF: f32 = 0.02;
 /// How long the person's flight takes in the game (s).
-const FLIGHT: f32 = 0.602;
+const FLIGHT: f32 = 0.616;
 /// Without the tuck the legs stay as they were thrown, as at this share of the flight. The tuck takes them on to this
 /// share and keeps them there for as long as it is held. Let go of, the body opens from that one on, at this share of
 /// the person's pace.
 const THROWN: f32 = 0.22;
-const HOLDS: f32 = 0.756;
-const OPENS_FROM: f32 = 0.799;
-const OPENS: f32 = 0.782;
+const HOLDS: f32 = 0.784;
+const OPENS_FROM: f32 = 0.725;
+const OPENS: f32 = 1.15;
 /// The arms take this long to come in and to fly out again (s), out so far from where they land towards where they were
 /// thrown (1), and a bit past it.
 const ARMS_IN: f32 = 0.0286;
-const ARMS_OUT: f32 = 0.0148;
-const ARMS_FLY_OUT: f32 = 1.19;
+const ARMS_OUT: f32 = 0.0252;
+const ARMS_FLY_OUT: f32 = 1.026;
 /// With the head straight again, the tuck holds them in front of the chest, as at this share of the flight.
 const ARMS_CROSSED: f32 = 0.50;
 /// The leg it jumped off folds with the tuck, the knee well below the hips and the heel close to the seat: where hip x y z
 /// and knee aim (degrees, as in the table).
-const NEAR_LEG_FOLDED: [f32; 4] = [56.5, 39.0, 1.1, -125.7];
-/// The other leg is that much further forward than in the table while the tuck is held (degrees).
-const FAR_LEG_WRAPPED: f32 = 6.7;
+const NEAR_LEG_FOLDED: [f32; 4] = [55.1, 37.1, -1.4, -124.1];
+/// The other leg is that much further forward than in the table while the tuck is held (degrees, back if negative).
+const FAR_LEG_WRAPPED: f32 = -3.0;
 /// So much further than in the table it reaches for the floor, in full so long after the tuck was let go of (s): the back
 /// straightens, the leg it jumped off turns in hip x y z and knee, and the other one goes back (degrees). It puts the foot where
 /// it can take the rest of the turn out of the body.
-const REACHES: [f32; 6] = [14.9, -12.7, 1.1, 9.7, -19.2, -2.3];
+const REACHES: [f32; 6] = [9.8, -10.8, 4.0, 13.5, -36.0, -7.1];
 const REACHES_IN: f32 = 0.10;
 /// How long it takes to fold and to open again (s).
-const LEG_IN: f32 = 0.079;
-const LEG_OUT: f32 = 0.025;
+const LEG_IN: f32 = 0.0525;
+const LEG_OUT: f32 = 0.0312;
 /// Legs that have had less time than this to open (s) are not under the body when the floor comes.
 const READY: f32 = 0.03;
 /// After the landing the trunk may stay this far over (rad), and is up after so long (s).
-const BENT: [f32; 2] = [0.675, 0.438];
+const BENT: [f32; 2] = [0.496, 0.437];
 /// The hips come up that much lower at first (m), for so long (s).
-const SINKS: [f32; 2] = [0.020, 0.644];
+const SINKS: [f32; 2] = [0.024, 0.664];
 /// While it comes up, the point where the body can be stopped may be this much further outside the soles (m) than after
 /// another landing before it takes a step: the turn that is left still brings it back over them.
-const WAITS: f32 = 0.154;
+const WAITS: f32 = 0.118;
+/// The first foot down is the one it jumped off. The other one comes down this long after it (s), while the body turns on
+/// over the first.
+const SECOND: f32 = 0.228;
+/// Until then it stays so much further up behind than in the table: hip x, hip z and knee (degrees).
+const BEHIND: [f32; 3] = [-13.3, 11.8, -86.9];
+/// A shoe turns on the ball of the foot. It holds against the turn with this share of its friction on one foot, and on both.
+const PIVOTS: [f32; 2] = [0.029, 0.054];
+/// How far from under its hip the second foot may come down (m): ahead, behind, and out to its side from and to.
+const STRIDE: [f32; 4] = [0.042, 0.059, 0.059, 0.153];
+/// Until it stands, the hips stay within this length of leg from the soles and come up no harder than from so far below (m,
+/// see `Fight::leg_reach` and `Fight::rise`). Stretched out, it would hop round.
+const LEGS: [f32; 2] = [0.841, 0.352];
 /// Bent over that much more is not a stumble yet.
 const MORE_BENT: f32 = 1.055;
 /// Arms and back let go of their pose after this long (s).
@@ -453,6 +465,53 @@ impl ParkourWorld {
     /// How much longer it waits with a step after the landing (m, see `Fight::out_of_balance`).
     pub(crate) fn butterfly_waits(&self) -> f32 {
         if self.butterfly.lands() { WAITS } else { 0.0 }
+    }
+
+    /// The first foot is down and the other one is still up behind: it is this one's turn, and it takes so long (s).
+    pub(crate) fn butterfly_second_foot(&self) -> Option<(usize, f32)> {
+        let far = usize::from(!self.butterfly.right);
+        let r = &self.recovery;
+        (self.butterfly.lands() && r.steps == 0 && r.planted(1 - far).is_some() && r.planted(far).is_none()).then_some((far, SECOND))
+    }
+
+    /// It does not stand yet while the second foot is still to come.
+    pub(crate) fn butterfly_on_one_foot(&self) -> bool {
+        self.butterfly.lands() && self.recovery.planted(usize::from(!self.butterfly.right)).is_none()
+    }
+
+    /// The body turns too fast for a spot on the floor: the second foot comes down where the leg gets to as it turns along,
+    /// on its own side of the body.
+    pub(crate) fn butterfly_within_reach(&self, side: usize, to: V) -> V {
+        if !self.butterfly.lands() || self.recovery.steps > self.recovery.put_down {
+            return to;
+        }
+        let under = self.hip(side);
+        let (sin, cos) = self.facing_yaw.sin_cos();
+        let (ahead, right) = (vector![-sin, 0.0, -cos], vector![cos, 0.0, -sin]);
+        let out = if side == 0 { -1.0 } else { 1.0 };
+        let way = to - under;
+        let on = ahead * way.dot(&ahead).clamp(-STRIDE[1], STRIDE[0]) + right * out * (way.dot(&right) * out).clamp(STRIDE[2], STRIDE[3]);
+        vector![under.x + on.x, to.y, under.z + on.z]
+    }
+
+    /// Hip and knee of the leg that is still up behind, as it came down (rad), if this is that leg.
+    pub(crate) fn butterfly_leg_behind(&self, side: usize) -> Option<([f32; 3], f32)> {
+        let far = usize::from(!self.butterfly.right);
+        (self.butterfly.lands() && side == far && self.recovery.steps == self.recovery.put_down).then(|| {
+            let v = joints(1.0).map(f32::to_radians);
+            let out = if self.butterfly.right { -1.0 } else { 1.0 };
+            ([v[18] + (REACHES[5] + BEHIND[0]).to_radians(), v[19] * out, (v[20] + BEHIND[1].to_radians()) * out], v[21] + BEHIND[2].to_radians())
+        })
+    }
+
+    /// How far the legs reach after the landing, and how hard they stretch (see [`LEGS`]).
+    pub(crate) fn butterfly_keeps_low(&self) -> Option<[f32; 2]> {
+        self.butterfly.lands().then_some(LEGS)
+    }
+
+    /// How hard the soles hold against the turn (share of their friction), on one foot and on both.
+    pub(crate) fn butterfly_pivots(&self) -> Option<[f32; 2]> {
+        self.butterfly.lands().then_some(PIVOTS)
     }
 
     /// How far the trunk tips past the bend it lands with, whichever way that bend points.
