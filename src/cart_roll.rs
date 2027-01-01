@@ -21,7 +21,7 @@ const TOO_FAR: f32 = 390.0;
 const LEAVES_AT: f32 = 382.0;
 /// It has further to go round than a side flip out of a run, which tips over its foot before the push: this many times the
 /// turn from just past upright, and so much less for every degree further.
-const TURNS_MORE: f32 = 1.6;
+const TURNS_MORE: f32 = 1.45;
 const LESS_TO_GO: f32 = 0.013;
 /// Speed along the way that is left then (m/s).
 const ALONG: f32 = 1.0;
@@ -90,7 +90,7 @@ impl ParkourWorld {
     /// the trunk turned this far (deg).
     fn spin_to_come_round(&self, turned: f32) -> f32 {
         let up = self.jump_with(self.cartwheel.carry).min(self.side_style.rise);
-        self.side_flip_turn_size(up) * (TURNS_MORE - LESS_TO_GO * (turned - 363.0)).clamp(1.25, 1.75)
+        self.side_flip_turn_size(up) * (TURNS_MORE - LESS_TO_GO * (turned - 363.0)).clamp(1.20, 1.55)
     }
 
     /// The leg straightens under the body, which goes on turning over it.
