@@ -407,7 +407,8 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
 
                 let n_rot_raw = transform_delta_old(j, jw, vec4<f32>(world_normal, 0.0));
                 let n_rot = select(normalize(world_normal), normalize(n_rot_raw), length(n_rot_raw) > 1e-4);
-                let dbl_back = smoothstep(0.05, 0.85, -dot(n_rot, dir_world));
+                let dbl_cam_keep = 1.0 - smoothstep(0.48, 0.80, abs(dot(n_rot, cam_back)));
+                let dbl_back = smoothstep(0.05, 0.85, -dot(n_rot, dir_world)) * dbl_cam_keep;
                 if (double_gate > 0.02) {
                     let p_dmid = mix(live_pos, transform_delta_mid(j, jw, wp4), sc_d);
                     dbl_pos = mix(p_double, p_dmid, dbl_back * 0.16 * smoothstep(0.02, 0.25, double_gate));
@@ -477,8 +478,14 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                 let abs_dot = abs(signed_dot);
                 let is_future = signed_dot > 0.0;
                 let side_active = select(dist_past > 1e-4, dist_fut > 1e-4, is_future);
+                // Keep camera-facing front/back anatomical surfaces (including pant folds/pockets)
+                // anchored solidly on the real limb so smear stretching & cutouts never open
+                // see-through gaps through the middle of a leg; full smear launches off the
+                // trailing/leading silhouette edges (cam_align < 0.45).
+                let cam_align = abs(dot(n_now, cam_back));
+                let silhouette_pull = 1.0 - smoothstep(0.32, 0.72, cam_align);
 
-                if (speed_gate > 0.001 && abs_dot > 0.10 && side_active) {
+                if (speed_gate > 0.001 && abs_dot > 0.10 && side_active && silhouette_pull > 0.001) {
                     // Lazily fetch ONLY the single active hemisphere's midpoint matrix!
                     let max_d = max(smear.smear_params.z, 0.05);
                     var p_ctrl_raw: vec3<f32>;
@@ -496,9 +503,9 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
 
                     let h0 = smoothstep(0.10, 0.90, abs_dot);
                     let hemi = h0 * mix(0.92, 1.0, h0);
-                    let trail_mag = hemi * vel_gate;
+                    let trail_mag = hemi * vel_gate * silhouette_pull;
                     signed_trail_t = select(-trail_mag, trail_mag, is_future);
-                    smear_s = clamp(hemi * speed_gate, 0.0, 1.0);
+                    smear_s = clamp(hemi * speed_gate * silhouette_pull, 0.0, 1.0);
 
                     // Front/back-invariant 1D LIMB-AXIS CHISEL-TIP CRAYON CROWN profile
                     let is_arm_zone = smoothstep(0.18, 0.24, abs(vertex.position.x))
@@ -671,16 +678,17 @@ fn fragment(
             // Pinhole-free inner limb core (`pull_dist < 0.11m` & `trail_t < 0.50/0.56`) stays 100% solid
             // and skips ALL paper-tooth/noise ALU! Outer wake carves coarse crayon bars & opaque crumbs.
             let is_hand = abs(in.smear_bind.x) > 0.215 && in.smear_bind.y > 0.70 && in.smear_bind.y < 0.96;
+            let is_hip_zone = in.smear_bind.y > 0.68 && in.smear_bind.y < 1.02;
             let is_core_torso = in.smear_bind.y > 0.78 && in.smear_bind.y <= 1.40 && abs(in.smear_bind.x) < 0.17;
             let is_head_region = in.smear_bind.y > 1.40;
             let is_body_or_head = is_core_torso || is_head_region;
-            let min_cut_dist = select(0.075, 0.095, is_body_or_head);
+            let min_cut_dist = select(select(0.145, 0.155, is_body_or_head), 0.22, is_hip_zone);
             let base_cut_t = select(0.50, 0.56, is_body_or_head);
             let min_cut_t = select(base_cut_t, max(base_cut_t, 0.68), is_future);
             let side_gate = select(0.42, 0.52, is_body_or_head);
 
-            let stretch_lo = select(0.10, 0.14, is_body_or_head);
-            let stretch_hi = select(0.24, 0.30, is_body_or_head);
+            let stretch_lo = select(select(0.16, 0.19, is_body_or_head), 0.24, is_hip_zone);
+            let stretch_hi = select(select(0.32, 0.36, is_body_or_head), 0.42, is_hip_zone);
             let wake_reach = smoothstep(stretch_lo, stretch_hi, pull_dist);
             let eff_trail_t = max(trail_t, wake_reach * 0.92);
 

@@ -107,8 +107,10 @@ fn character_smear_wgsl_preserves_pre_skinning_clip_crown_and_pinhole_guards() {
         code_only.contains("clip_world_pos")
             && code_only.contains("let in_front = dot(world_pos - live_pos, cam_back);")
             && code_only.contains("position_world_to_clip(clip_world_pos)")
-            && !code_only.contains("is_double_pass && in.smear_bind.y < 1.38"),
-        "character_smear.wgsl must push doubled-limb clip depth strictly along the camera ray behind live_pos without culling double-sided limb silhouettes"
+            && !code_only.contains("is_double_pass && in.smear_bind.y < 1.38")
+            && code_only.contains("silhouette_pull")
+            && code_only.contains("dbl_cam_keep"),
+        "character_smear.wgsl must push doubled-limb clip depth strictly along the camera ray behind live_pos without culling double-sided limb silhouettes, and anchor camera-facing limb cores against see-through cutout holes"
     );
 }
 
