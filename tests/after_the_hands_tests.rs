@@ -16,17 +16,17 @@ struct Held {
     tap: Option<(f32, f32)>,
 }
 
-const NOTHING: Held = Held { head: 0.0, tuck: false, bend: false, from: 0.075, tap: None };
+const NOTHING: Held = Held { head: 0.0, tuck: false, bend: false, from: 0.115, tap: None };
 const TAP: Held = Held { tap: Some((0.12, 0.12)), tuck: true, ..NOTHING };
-const PUSHED: f32 = 0.925;
+const PUSHED: f32 = 0.885;
 
 /// A run into a cartwheel to one side (-1 `J`, 1 `L`), a tap on `Space`, and then the keys.
 fn keys(t: f32, side: f32, held: Held) -> LimbInput {
     let on_hands = (0.38..0.77).contains(&t);
     let since = t - PUSHED;
     let (head, after) = match held.tap {
-        Some((long, gap)) => (held.from..held.from + long, held.from + long + gap..0.97),
-        None => (held.from..0.97, held.from..0.97),
+        Some((long, gap)) => (held.from..held.from + long, held.from + long + gap..1.015),
+        None => (held.from..1.015, held.from..1.015),
     };
     let after = after.contains(&since);
     LimbInput {
@@ -512,10 +512,12 @@ fn replay(play: Keys, rate: f32) -> (f32, f32, bool) {
         d.update(real, sim, &now, &i);
         over |= now.torso_up_dot < -0.8;
         fell |= now.fall_phase.is_down();
-        if over && !w.cartwheel.full_flight && high == 0.0 {
+        let jumped = w.cartwheel.full_flight
+            || (over && !w.cartwheel.active && !now.feet_grounded && !now.hands_grounded && now.pelvis_pos[1] > 1.05);
+        if over && !jumped && high == 0.0 {
             low = low.min(now.pelvis_pos[1]);
         }
-        if w.cartwheel.full_flight {
+        if jumped {
             high = high.max(now.pelvis_pos[1]);
         }
     }

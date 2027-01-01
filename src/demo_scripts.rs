@@ -89,16 +89,16 @@ impl DemoSequence {
                         ..Default::default()
                     }
                 }
-                // Phase 3 (0.72..1.01s): Pass through handstand and press sweet-spot push (>= 140 deg, at 0.87s)
+                // Phase 3 (0.72..1.01s): Pass through handstand and press sweet-spot push (at vertical 180 deg, t=0.92s)
                 else if t < 1.010 {
                     LimbInput {
                         move_dir: [0.0, 0.5],
-                        torso_pitch: if t >= 0.870 { 0.15 } else { 0.0 },
+                        torso_pitch: if t >= 0.920 { 0.15 } else { 0.0 },
                         torso_roll: -0.6,
-                        kick_left: t >= 0.870,
-                        kick_right: t >= 0.870,
-                        head_turn: if t >= 0.870 { -0.90 } else { 0.0 },
-                        push_off: t >= 0.870,
+                        kick_left: t >= 0.920,
+                        kick_right: t >= 0.920,
+                        head_turn: if t >= 0.920 { -0.90 } else { 0.0 },
+                        push_off: t >= 0.920,
                         ..Default::default()
                     }
                 }
@@ -126,7 +126,7 @@ fn after_the_hands(t: f32, keys: LimbInput) -> LimbInput {
     let input = DemoSequence::CartFull.sample_input(t);
     match t {
         t if t < 0.720 => input,
-        t if t < 1.010 => LimbInput { head_turn: 0.0, torso_roll: if t >= 0.870 { 0.0 } else { input.torso_roll }, ..input },
+        t if t < 1.010 => LimbInput { head_turn: 0.0, torso_roll: if t >= 0.920 { 0.0 } else { input.torso_roll }, ..input },
         t if t < 1.900 => keys,
         _ => LimbInput::default(),
     }

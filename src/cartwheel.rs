@@ -317,13 +317,13 @@ impl ParkourWorld {
             if self.cartwheel.inverted && !self.cartwheel.landed_rebound {
                 let both_feet = telem.feet_grounded
                     && self.foot_support().clearance.iter().all(|c| *c <= 0.08);
-                if both_feet && telem.torso_up_dot > 0.60 {
+                if both_feet && telem.torso_up_dot > 0.86 {
                     if self.cartwheel.rebound_timer > 0.0 || self.cartwheel.active {
                         self.cartwheel.rebound_timer = self.cartwheel_rebound_window();
                     }
                     self.cartwheel.landed_rebound = true;
                     self.cartwheel.clear_entry();
-                } else if !self.cartwheel.active && self.cartwheel.rebound_timer <= 0.0 && telem.torso_up_dot > 0.60 {
+                } else if !self.cartwheel.active && self.cartwheel.rebound_timer <= 0.0 && telem.torso_up_dot > 0.86 {
                     self.cartwheel.landed_rebound = true;
                 }
             }
@@ -920,15 +920,15 @@ impl ParkourWorld {
         {
             let window = self.cartwheel_rebound_window();
             if window > 0.0 {
-                self.cartwheel.rebound_timer = self.cartwheel.rebound_timer.max(window);
+                self.cartwheel.rebound_timer = self.cartwheel.rebound_timer.max(0.45);
             }
             let both_feet = telem.feet_grounded
                 && self.foot_support().clearance.iter().all(|c| *c <= 0.08);
-            if both_feet && telem.torso_up_dot > 0.60 {
+            if both_feet && telem.torso_up_dot > 0.86 {
                 self.cartwheel.rebound_timer = window;
                 self.cartwheel.landed_rebound = true;
                 self.cartwheel.clear_entry();
-            } else if finishing_cartwheel && telem.feet_grounded && telem.torso_up_dot > 0.60 {
+            } else if finishing_cartwheel && telem.feet_grounded && telem.torso_up_dot > 0.86 {
                 self.cartwheel.clear_entry();
             }
         }

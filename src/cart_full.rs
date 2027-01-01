@@ -57,7 +57,7 @@ const TOES_REACH: f32 = 0.09;
 /// How much of a turn over and of a twist the feet get out of the floor.
 const TURN_OVER: f32 = 0.1403;
 /// The same for a back tuck out of a cartwheel (tighter ball earlier, zero twist, vertical block).
-const TURN_OVER_BACK: f32 = 0.104;
+const TURN_OVER_BACK: f32 = 0.102;
 const BACK_ALONG: f32 = 0.25;
 /// Target trunk angle (deg) at touchdown when opening out of a cartwheel back tuck, rise time before tucking (s),
 /// and minimum time before touchdown (s) to begin opening so the legs fully extend before impact.
@@ -174,7 +174,7 @@ const CLOSES_IN: f32 = 30.0;
 const RUN_CLOSES_FROM: f32 = 173.5;
 /// Each leg closes this fast at most (rad/s) and slows down by this much (rad/s2) to stop this far out (rad, out of a run
 /// and from standing), so that the legs come together side by side and don't swing past each other.
-const CLOSING: f32 = 11.0;
+const CLOSING: f32 = 9.0;
 const CLOSING_STOPS: f32 = 103.0;
 const CLOSED: [f32; 2] = [0.09, 0.2];
 /// A body that wheels on over its feet turns no faster than this on the hands (deg/s).
@@ -575,9 +575,9 @@ impl Wheel {
 /// In the air with the twist, by the share of the flight: both legs alike all the way.
 const AIR: &[(f32, [f32; 2])] = &[
     (0.0, [0.05, -0.10]),
-    (0.34, [0.23, -1.27]),
-    (0.37, [0.30, -1.89]),
-    (0.74, [1.48, -2.27]),
+    (0.37, [0.21, -1.18]),
+    (0.42, [0.30, -1.86]),
+    (0.73, [1.48, -2.27]),
     (1.0, [1.48, -2.27]),
 ];
 /// The same out of a cartwheel with the back bent.
@@ -1789,11 +1789,13 @@ impl ParkourWorld {
         let m = |a: f32, b: f32| a + (b - a) * w;
         pose.target_torso_up = [up.x, up.y, up.z];
         pose.target_pelvis_height -= low;
-        let squat = (low / 0.55).clamp(0.0, 1.0) * (t / 0.16).clamp(0.0, 1.0);
-        pose.l_hip[0] = pose.l_hip[0].max(0.30 * squat);
-        pose.r_hip[0] = pose.r_hip[0].max(0.30 * squat);
-        pose.l_knee_x = pose.l_knee_x.min(-0.40 * squat);
-        pose.r_knee_x = pose.r_knee_x.min(-0.40 * squat);
+        if self.cartwheel.thrown < 0.5 {
+            let squat = (low / 0.55).clamp(0.0, 1.0) * (t / 0.16).clamp(0.0, 1.0);
+            pose.l_hip[0] = pose.l_hip[0].max(0.30 * squat);
+            pose.r_hip[0] = pose.r_hip[0].max(0.30 * squat);
+            pose.l_knee_x = pose.l_knee_x.min(-0.40 * squat);
+            pose.r_knee_x = pose.r_knee_x.min(-0.40 * squat);
+        }
         (pose.spine[0], pose.neck[0]) = (m(pose.spine[0], k.spine), m(pose.neck[0], LANDING_NECK));
         let (l, r) = (landed_arm(k.arm, -1.0), landed_arm(k.arm, 1.0));
         pose.l_shoulder = std::array::from_fn(|a| m(pose.l_shoulder[a], l[a]));
