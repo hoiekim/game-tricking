@@ -530,7 +530,13 @@ pub fn setup_rigged_character_system(
                 // Spawn paired 3D doubling ("multiples" / echo) mesh sharing the exact live 21-bone SkinnedMesh!
                 // Uses negative smear_params.w to activate opaque drybrush-carved echo mode in character_smear.wgsl.
                 if let Some(skinned) = skinned_opt {
-                    let mut double_mat_val = character_smear_pbr_mat(std_mat);
+                    // Doubled echo always uses the lightweight pastel fast path, so strip unused
+                    // normal/MR/AO textures to eliminate 3 texture fetches + TBN math per echo pixel!
+                    let mut double_std = std_mat;
+                    double_std.normal_map_texture = None;
+                    double_std.metallic_roughness_texture = None;
+                    double_std.occlusion_texture = None;
+                    let mut double_mat_val = character_smear_pbr_mat(double_std);
                     double_mat_val.extension.smear.smear_params = Vec4::new(0.0, 0.17, 0.30, -1.0);
                     let double_mat = smear_materials.add(double_mat_val);
                     rig.double_materials.push(double_mat.clone());
@@ -1714,14 +1720,29 @@ fn update_character_smear_uniforms(
         return false;
     };
 
+    let primary_active = primary_uniform.smear_params.x > 0.001;
     for handle in &rig.smear_materials {
+        if !primary_active
+            && smear_materials
+                .get(handle)
+                .is_some_and(|m| m.extension.smear.smear_params.x <= 0.001)
+        {
+            continue;
+        }
         if let Some(mat) = smear_materials.get_mut(handle) {
-            mat.extension.smear = primary_uniform.clone();
+            mat.extension.smear = primary_uniform;
         }
     }
     for handle in &rig.double_materials {
+        if !double_active
+            && smear_materials
+                .get(handle)
+                .is_some_and(|m| m.extension.smear.smear_params.x <= 0.001)
+        {
+            continue;
+        }
         if let Some(mat) = smear_materials.get_mut(handle) {
-            mat.extension.smear = double_uniform.clone();
+            mat.extension.smear = double_uniform;
         }
     }
     double_active

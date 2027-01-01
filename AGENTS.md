@@ -13,8 +13,9 @@ Load the relevant skill before making changes:
 | **`video-to-motion-reference`** | Turning real footage or BVH mocap of a person doing a trick into a 3D reference under `motion_guard/person/`, checking `"Unlike a real person"`, or inspecting stick figures picture-by-picture beside real people. |
 | **`stride-character-rig`** | Swapping, editing, or re-rigging `assets/models/character_rigged.glb` (21-bone `RigBone` contract, GLB validation, extreme-pose skinning checks, `assets/mocap/get_up.csv` re-bake). |
 | **`stride-lookdev-and-camera`** | Editing `assets/shaders/painterly_toon.wgsl`, `assets/shaders/painterly_post.wgsl`, `src/shaders.rs`, `src/environment.rs`, camera systems (`chase_camera.rs`, `camera_room.rs`, `inversion_camera.rs`), or checking WebGL2 WASM parity. |
-| **`stride-stylized-vfx-smear`** | Editing or auditing 21-bone opaque 3D skinned-mesh wax-crayon / oil-pastel smears, smudged color mixing, shadow-honest pastel shading, Arcane-style 3D doubling ("multiples"), or slow-motion `FullBodySmearHistory` (`character_smear.wgsl`, `src/character.rs`, `src/physics.rs`). |
+| **`stride-stylized-vfx-smear`** | Editing or auditing 21-bone opaque 3D skinned-mesh texture-driven variable-width rainbow wax-crayon smears, asymmetric blunt crown wakes, Arcane-style 3D doubling ("multiples"), or slow-motion `FullBodySmearHistory` (`character_smear.wgsl`, `src/character.rs`, `src/physics.rs`). |
 | **`stride-perf-and-webgl-ui`** | Investigating FPS drops, enforcing GPU/shader/shadow/mesh budgets, or modifying responsive HUD scaling, independent UI button sizing, touch controls, or WebGL2 canvas auto-fit (`index.html`, `src/hud.rs`, `src/touch_controls.rs`, `src/main.rs`). |
+| **`stride-showcase-doc`** | Capturing headless Vulkan stills and H.264 gameplay videos, staging media into the artifact directory, and authoring carousel-based visual showcase docs (`stride_<feature>_showcase.md`) with Before/After comparisons and verification frames. |
 
 ## Non-Negotiable Rules
 

@@ -85,6 +85,20 @@ fn character_smear_wgsl_preserves_pre_skinning_clip_crown_and_pinhole_guards() {
         src.contains("fn cold_press_paper_tooth") && src.contains("fn smudged_pastel_albedo"),
         "character_smear.wgsl must preserve ultra-coarse cold-press paper tooth and 3D smudged color mixing"
     );
+
+    let code_only = strip_line_comments(&src);
+    assert!(
+        !code_only.contains("pow("),
+        "character_smear.wgsl must stay pow()-free (use sqrt/squaring) for WebGL2 fillrate"
+    );
+    assert!(
+        code_only.contains("fn transform_delta_old") && code_only.contains("full_pastel_fast"),
+        "character_smear.wgsl must keep zero-mat4-spill vertex delta helpers and fast-path Voronoi/gouache skip on full smear/double pixels"
+    );
+    assert!(
+        code_only.contains("var best_cell = n;"),
+        "character_smear.wgsl voronoi_brush_plane must hoist best_id hash outside the 3x3 loop"
+    );
 }
 
 #[test]
