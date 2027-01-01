@@ -1484,7 +1484,9 @@ pub fn compute_character_smear_uniforms(
             // valleys hug the sleek anatomical limb (~2 cm) while 3-5 bold spires shoot ~51 cm!
             (0.028_f32, 0.064_f32, 0.010_f32, 0.022_f32, 0.062_f32, 0.33_f32, 1.0_f32, 1.0_f32)
         } else {
-            (0.022_f32, 0.048_f32, 0.008_f32, 0.018_f32, 0.11_f32, 0.28_f32, 0.92_f32, 1.0_f32)
+            // Plain grounded locomotion: keep solid clothes clean during walks/jogs and reserve
+            // crisp kinetic wakes/echoes for fast-whipping distal shins, feet, and forearms.
+            (0.022_f32, 0.048_f32, 0.008_f32, 0.018_f32, 0.18_f32, 0.24_f32, 0.80_f32, 1.0_f32)
         };
 
     // 3D Doubling ("multiples" / echo) timing & gating: activates ONLY on high-velocity
@@ -1498,7 +1500,7 @@ pub fn compute_character_smear_uniforms(
         } else if expressive {
             (0.034_f32, 0.060_f32, 0.16_f32, 0.32_f32, 1.0_f32)
         } else {
-            (0.028_f32, 0.048_f32, 0.21_f32, 0.26_f32, 0.85_f32)
+            (0.028_f32, 0.048_f32, 0.26_f32, 0.26_f32, 0.78_f32)
         };
 
     // Sample a short lookback (~16 ms, ~2 Rapier 120 Hz steps) to infer clean instantaneous velocity
@@ -1585,64 +1587,67 @@ pub fn compute_character_smear_uniforms(
         }
 
         let [l_hand_p, r_hand_p, l_foot_p, r_foot_p] = now_snap.planted;
+        let grounded_run = !expressive && !in_roll;
         // Dramatic yet anatomically crisp full-body crown-smear hierarchy:
-        // - Distal shins/forearms carry bold 3-5 tooth crown spires with deep clean valleys
-        // - Thighs/torso/head stay disciplined so peak spins keep both legs & head readable
-        // - Hands stay cohesive gouache fists; planted hands & feet remain rock-solid on the ground
-        let hand_cap = if in_roll { 0.30 } else { 0.38 };
-        let arm_cap = if in_roll { 0.52 } else { 0.80 };
-        let foot_cap = if in_roll { 0.46 } else { 0.64 };
-        let toe_cap = if in_roll { 0.18 } else { 0.24 };
+        // - During aerial tricks/jumps/rolls, full body (jacket, thighs, arms, shins, head) smears
+        // - During plain grounded running, torso/jacket/upper sleeves/thighs stay 100% solid clothes
+        //   so running strides never paint alternating smear colors across the jacket or cargo pants
+        // - Planted hands & feet always remain rock-solid on the ground
+        let hand_cap = if in_roll { 0.30 } else if grounded_run { 0.32 } else { 0.38 };
+        let arm_cap = if in_roll { 0.52 } else if grounded_run { 0.62 } else { 0.80 };
+        let foot_cap = if in_roll { 0.46 } else if grounded_run { 0.60 } else { 0.64 };
+        let toe_cap = if in_roll { 0.18 } else if grounded_run { 0.22 } else { 0.24 };
+        let shin_cap = if grounded_run { 0.85 } else { 0.92 };
         let w = match bone {
-            RigBone::Pelvis => if in_roll { 0.28 } else { 0.40 },
-            RigBone::Spine => if in_roll { 0.30 } else { 0.48 },
-            RigBone::Chest => if in_roll { 0.34 } else { 0.56 },
-            RigBone::Neck => 0.34,
-            RigBone::Head => 0.38,
-            RigBone::LeftClavicle => if in_roll { 0.38 } else { 0.56 },
-            RigBone::LeftUpperArm => if l_hand_p { 0.04 } else { arm_cap * 0.82 },
+            RigBone::Pelvis => if grounded_run { 0.0 } else if in_roll { 0.28 } else { 0.40 },
+            RigBone::Spine => if grounded_run { 0.0 } else if in_roll { 0.30 } else { 0.48 },
+            RigBone::Chest => if grounded_run { 0.0 } else if in_roll { 0.34 } else { 0.56 },
+            RigBone::Neck => if grounded_run { 0.0 } else { 0.34 },
+            RigBone::Head => if grounded_run { 0.0 } else { 0.38 },
+            RigBone::LeftClavicle => if grounded_run { 0.0 } else if in_roll { 0.38 } else { 0.56 },
+            RigBone::LeftUpperArm => if l_hand_p || grounded_run { 0.0 } else { arm_cap * 0.82 },
             RigBone::LeftForearm => if l_hand_p { 0.0 } else { arm_cap },
             RigBone::LeftHand => if l_hand_p { 0.0 } else { hand_cap },
-            RigBone::RightClavicle => if in_roll { 0.38 } else { 0.56 },
-            RigBone::RightUpperArm => if r_hand_p { 0.04 } else { arm_cap * 0.82 },
+            RigBone::RightClavicle => if grounded_run { 0.0 } else if in_roll { 0.38 } else { 0.56 },
+            RigBone::RightUpperArm => if r_hand_p || grounded_run { 0.0 } else { arm_cap * 0.82 },
             RigBone::RightForearm => if r_hand_p { 0.0 } else { arm_cap },
             RigBone::RightHand => if r_hand_p { 0.0 } else { hand_cap },
-            RigBone::LeftThigh => if l_foot_p { 0.04 } else { 0.64 },
-            RigBone::LeftShin => if l_foot_p { 0.0 } else { 0.92 },
+            RigBone::LeftThigh => if l_foot_p || grounded_run { 0.0 } else { 0.64 },
+            RigBone::LeftShin => if l_foot_p { 0.0 } else { shin_cap },
             RigBone::LeftFoot => if l_foot_p { 0.0 } else { foot_cap },
             RigBone::LeftToe => if l_foot_p { 0.0 } else { toe_cap },
-            RigBone::RightThigh => if r_foot_p { 0.04 } else { 0.64 },
-            RigBone::RightShin => if r_foot_p { 0.0 } else { 0.92 },
+            RigBone::RightThigh => if r_foot_p || grounded_run { 0.0 } else { 0.64 },
+            RigBone::RightShin => if r_foot_p { 0.0 } else { shin_cap },
             RigBone::RightFoot => if r_foot_p { 0.0 } else { foot_cap },
             RigBone::RightToe => if r_foot_p { 0.0 } else { toe_cap },
         };
         weights_flat[skin_idx] = w;
 
         // Per-bone 3D doubling weights: strong on fast-separating extremities (hands, forearms,
-        // upper arms, shins, sneakers, kicking thighs, flying hair), clean zero on central torso
-        // & planted limbs so the primary jacket/belly never gets cluttered by overlapping torso echoes!
+        // shins, sneakers, and during tricks/rolls: upper arms, thighs, flying hair), clean zero on
+        // central torso, planted limbs, and grounded-run thighs/sleeves so clothes stay uncluttered!
         let dw = match bone {
             RigBone::Pelvis => 0.0,
             RigBone::Spine => 0.0,
             RigBone::Chest => 0.0,
             RigBone::Neck => 0.0,
-            RigBone::Head => 0.68, // front eyes/nose/mouth suppressed 99% in WGSL so only hair doubles!
+            RigBone::Head => if grounded_run { 0.0 } else { 0.68 }, // front face suppressed 99% in WGSL
             RigBone::LeftClavicle => 0.0,
-            RigBone::LeftUpperArm => if l_hand_p { 0.0 } else { 0.70 },
-            RigBone::LeftForearm => if l_hand_p { 0.0 } else { 0.90 },
-            RigBone::LeftHand => if l_hand_p { 0.0 } else { 0.84 },
+            RigBone::LeftUpperArm => if l_hand_p || grounded_run { 0.0 } else { 0.70 },
+            RigBone::LeftForearm => if l_hand_p { 0.0 } else if grounded_run { 0.72 } else { 0.90 },
+            RigBone::LeftHand => if l_hand_p { 0.0 } else if grounded_run { 0.68 } else { 0.84 },
             RigBone::RightClavicle => 0.0,
-            RigBone::RightUpperArm => if r_hand_p { 0.0 } else { 0.70 },
-            RigBone::RightForearm => if r_hand_p { 0.0 } else { 0.90 },
-            RigBone::RightHand => if r_hand_p { 0.0 } else { 0.84 },
-            RigBone::LeftThigh => if l_foot_p { 0.0 } else { 0.52 },
-            RigBone::LeftShin => if l_foot_p { 0.0 } else { 0.96 },
-            RigBone::LeftFoot => if l_foot_p { 0.0 } else { 0.96 },
-            RigBone::LeftToe => if l_foot_p { 0.0 } else { 0.88 },
-            RigBone::RightThigh => if r_foot_p { 0.0 } else { 0.52 },
-            RigBone::RightShin => if r_foot_p { 0.0 } else { 0.96 },
-            RigBone::RightFoot => if r_foot_p { 0.0 } else { 0.96 },
-            RigBone::RightToe => if r_foot_p { 0.0 } else { 0.88 },
+            RigBone::RightUpperArm => if r_hand_p || grounded_run { 0.0 } else { 0.70 },
+            RigBone::RightForearm => if r_hand_p { 0.0 } else if grounded_run { 0.72 } else { 0.90 },
+            RigBone::RightHand => if r_hand_p { 0.0 } else if grounded_run { 0.68 } else { 0.84 },
+            RigBone::LeftThigh => if l_foot_p || grounded_run { 0.0 } else { 0.52 },
+            RigBone::LeftShin => if l_foot_p { 0.0 } else if grounded_run { 0.88 } else { 0.96 },
+            RigBone::LeftFoot => if l_foot_p { 0.0 } else if grounded_run { 0.90 } else { 0.96 },
+            RigBone::LeftToe => if l_foot_p { 0.0 } else if grounded_run { 0.82 } else { 0.88 },
+            RigBone::RightThigh => if r_foot_p || grounded_run { 0.0 } else { 0.52 },
+            RigBone::RightShin => if r_foot_p { 0.0 } else if grounded_run { 0.88 } else { 0.96 },
+            RigBone::RightFoot => if r_foot_p { 0.0 } else if grounded_run { 0.90 } else { 0.96 },
+            RigBone::RightToe => if r_foot_p { 0.0 } else if grounded_run { 0.82 } else { 0.88 },
         };
         double_weights_flat[skin_idx] = dw;
     }

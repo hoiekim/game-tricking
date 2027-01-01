@@ -171,17 +171,23 @@ fn smudged_pastel_albedo(tex_albedo: vec3<f32>, rainbow_t: f32) -> vec3<f32> {
     let base_p = tex_albedo + dark_lift;
     let base_luma = dot(base_p, vec3<f32>(0.2126, 0.7152, 0.0722));
 
-    // Preserve neutral whites/charcoals cleanly while enriching saturated garment pigments like oil pastel
+    // Preserve neutral whites/charcoals cleanly while gently enriching saturated garment pigments
     let chroma = max(base_p.r, max(base_p.g, base_p.b)) - min(base_p.r, min(base_p.g, base_p.b));
-    let sat_boost = mix(1.02, 1.18, smoothstep(0.04, 0.24, chroma));
+    let sat_boost = mix(1.00, 1.10, smoothstep(0.05, 0.26, chroma));
     let vivid = max(mix(vec3<f32>(base_luma), base_p, sat_boost), vec3<f32>(0.0));
 
-    // Analogous perpendicular rainbow hue swing (deep true base -> +22 deg bright/warm) + value/temp step
-    let angle = mix(-0.02, 0.38, rainbow_t);
+    // Analogous perpendicular rainbow hue swing anchored symmetrically around the true texture color
+    // (guards warm golden-yellow garments from rotating into neon chartreuse/green at rainbow_t = 1!)
+    let is_warm_yellow = smoothstep(0.18, 0.45, base_p.r)
+                       * smoothstep(0.12, 0.35, base_p.g)
+                       * (1.0 - smoothstep(0.10, 0.26, base_p.b));
+    let angle_lo = mix(-0.12, -0.22, is_warm_yellow);
+    let angle_hi = mix( 0.26,  0.05, is_warm_yellow);
+    let angle = mix(angle_lo, angle_hi, rainbow_t);
     let hue_shifted = rotate_hue_rgb(vivid, angle);
-    let band_val = mix(0.74, 1.18, rainbow_t);
-    let band_temp = mix(vec3<f32>(0.96, 0.94, 1.02), vec3<f32>(1.08, 1.03, 0.92), rainbow_t);
-    return clamp(hue_shifted * band_val * band_temp, vec3<f32>(0.0), vec3<f32>(1.35));
+    let band_val = mix(0.84, 1.10, rainbow_t);
+    let band_temp = mix(vec3<f32>(0.97, 0.95, 1.02), vec3<f32>(1.05, 1.01, 0.94), rainbow_t);
+    return clamp(hue_shifted * band_val * band_temp, vec3<f32>(0.0), vec3<f32>(1.25));
 }
 
 fn voronoi_brush_plane(uv: vec2<f32>) -> vec3<f32> {
@@ -375,19 +381,20 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                 let dist_d = length(disp_d);
 
                 if (dist_d > min_d) {
+                    let dir_world = disp_d / dist_d;
+                    let across_raw = cross(dir_world, cam_back);
+                    side_view = clamp(length(across_raw), 0.0, 1.0);
                     let eff_bone_wt = bone_wt * (1.0 - is_front_head);
-                    let double_gate = smoothstep(min_d, min_d + 0.11, dist_d) * global_strength * eff_bone_wt;
+                    let view_double = smoothstep(0.28, 0.56, side_view);
+                    let double_gate = smoothstep(min_d, min_d + 0.11, dist_d) * global_strength * eff_bone_wt * view_double;
                     if (double_gate >= 0.20) {
                         var p_dmid = transform_delta_mid(j, jw, wp4);
-                        let dir_world = disp_d / dist_d;
                         let max_d = max(smear.smear_params.z, 0.05);
                         let sc_d = (max_d * tanh(dist_d / max_d)) / dist_d;
                         p_dmid = mix(world_pos, p_dmid, sc_d);
                         p_double = mix(world_pos, p_double, sc_d);
                         let dist_capped = length(world_pos - p_double);
 
-                        let across_raw = cross(dir_world, cam_back);
-                        side_view = clamp(length(across_raw), 0.0, 1.0);
                         let fallback_up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(dir_world.y) > 0.90);
                         across_ws_out = select(
                             normalize(cross(dir_world, fallback_up)),
@@ -424,14 +431,6 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                 if (tot_len > 0.001 && eff_dist > min_d) {
                     let dir_world = disp_tot / tot_len;
 
-                    // Moderately damp loose waist belt hem so torso flows cleanly into hips without stray spikes
-                    let is_waist_hem = smoothstep(0.85, 0.92, vertex.position.y)
-                                     * (1.0 - smoothstep(1.03, 1.12, vertex.position.y))
-                                     * (1.0 - smoothstep(0.14, 0.21, abs(vertex.position.x)));
-                    let eff_bone_wt = bone_wt * (1.0 - is_front_head) * (1.0 - is_waist_hem * 0.68);
-                    let vel_gate = smoothstep(min_d, min_d + 0.18, eff_dist);
-                    let speed_gate = vel_gate * global_strength * eff_bone_wt;
-
                     // World-space unit axis strictly orthogonal to BOTH motion `dir_world` AND camera forward:
                     // Locks parallel rainbow crayon bars strictly perpendicular to motion along curved arcs!
                     let across_raw = cross(dir_world, cam_back);
@@ -443,6 +442,16 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                         side_view > 0.08,
                     );
                     u_origin_out = dot(world_pos - view.world_position, across_ws_out);
+
+                    // Moderately damp loose waist belt hem so torso flows cleanly into hips without stray spikes
+                    let is_waist_hem = smoothstep(0.85, 0.92, vertex.position.y)
+                                     * (1.0 - smoothstep(1.03, 1.12, vertex.position.y))
+                                     * (1.0 - smoothstep(0.14, 0.21, abs(vertex.position.x)));
+                    let eff_bone_wt = bone_wt * (1.0 - is_front_head) * (1.0 - is_waist_hem * 0.68);
+                    let vel_gate = smoothstep(min_d, min_d + 0.18, eff_dist);
+                    // Suppress pulling clothes directly toward/away from the lens (only stretch visible side wakes!)
+                    let view_pull = smoothstep(0.22, 0.50, side_view);
+                    let speed_gate = vel_gate * global_strength * eff_bone_wt * view_pull;
 
                     let n_now = normalize(world_normal);
                     let signed_dot = dot(n_now, dir_world);
@@ -626,7 +635,12 @@ fn fragment(
         active_smear = clamp(smear_s, 0.40, 1.0);
     } else {
         // ── PRIMARY PASS: VARIABLE-WIDTH RAINBOW-BANDED ULTRA-COARSE CRAYON ──
-        active_smear = smoothstep(0.035, 0.14, trail_t) * smoothstep(0.014, 0.048, pull_dist);
+        // Keep un-stretched solid clothes and camera-aligned surfaces 100% native PBR gouache;
+        // activate rainbow crayon pigment ONLY on genuinely stretched side-profile motion wakes!
+        let view_smear = smoothstep(0.28, 0.56, side_view);
+        active_smear = smoothstep(0.18, 0.44, trail_t)
+                     * smoothstep(0.055, 0.145, pull_dist)
+                     * view_smear;
 
         if (active_smear > 0.001) {
             // Compute variable-width perpendicular rainbow band ONLY on active smear pixels!
@@ -763,11 +777,13 @@ fn fragment(
         }
         let sun_t = smoothstep(0.10, 0.85, shadow_factor);
         let light_env = mix(
-            vec3<f32>(0.62, 0.65, 0.78),
-            vec3<f32>(1.04, 1.00, 0.94),
+            vec3<f32>(0.38, 0.40, 0.52),
+            vec3<f32>(1.00, 0.96, 0.90),
             sun_t,
         );
-        let shadow_honest_pastel = true_albedo * light_env;
+        let true_luma = dot(true_albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let shadow_lift = toon.shadow_tint.rgb * (0.042 * smoothstep(0.03, 0.22, true_luma)) * (1.0 - sun_t);
+        let shadow_honest_pastel = true_albedo * light_env + shadow_lift;
         stylized = select(
             shadow_honest_pastel,
             shadow_honest_pastel * vec3<f32>(0.92, 0.94, 1.03),
@@ -847,13 +863,14 @@ fn fragment(
 
         if (active_smear > 0.001) {
             let shadow_factor = clamp(lum / max(albedo_lum, 0.14), 0.22, 1.25);
-            let sun_t = smoothstep(0.20, 0.78, shadow_factor);
+            let sun_t = smoothstep(0.30, 0.82, shadow_factor);
             let light_env = mix(
-                vec3<f32>(0.62, 0.65, 0.78),
-                vec3<f32>(1.04, 1.00, 0.94),
+                vec3<f32>(0.38, 0.40, 0.52),
+                vec3<f32>(1.00, 0.96, 0.90),
                 sun_t,
             );
-            let shadow_honest_pastel = true_albedo * light_env;
+            let shadow_lift = toon.shadow_tint.rgb * (0.042 * smoothstep(0.03, 0.22, albedo_lum)) * (1.0 - sun_t);
+            let shadow_honest_pastel = true_albedo * light_env + shadow_lift;
             let grain_guard = 1.0 - is_face_bind * 0.95;
             stylized = mix(stylized, shadow_honest_pastel, active_smear * 0.98 * grain_guard);
         }
