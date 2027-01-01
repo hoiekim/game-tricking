@@ -2,10 +2,18 @@ use std::path::PathBuf;
 
 use bevy::{
     asset::AssetMetaCheck,
+    core_pipeline::{core_3d::Camera3dDepthLoadOp, tonemapping::Tonemapping},
     input::mouse::MouseMotion,
     pbr::{DirectionalLightShadowMap, MaterialPlugin},
     prelude::*,
-    render::view::screenshot::{save_to_disk, Screenshot},
+    render::{
+        camera::{CameraOutputMode, CameraProjection, ClearColorConfig},
+        render_resource::TextureUsages,
+        view::{
+            screenshot::{save_to_disk, Screenshot},
+            RenderLayers,
+        },
+    },
 };
 #[cfg(not(target_arch = "wasm32"))]
 use bevy::core_pipeline::bloom::Bloom;
@@ -20,6 +28,10 @@ use game_tricking::{
     chase_camera::{ChaseCamera, Motion, PAN_PER_NECK},
     demo_scripts::{DemoSequence, INVERSION_CASES, PushScript, RoomCase, PUSH_CASES, ROOM_CASES},
     environment::{animate_dust_motes_system, spawn_warehouse_environment},
+    environment_smear::{
+        EnvSmearInput, EnvSmearTracker, EnvTemporalSmearPlugin, EnvTemporalSmearSettings,
+        CHARACTER_RENDER_LAYER, ENV_RENDER_LAYER,
+    },
     falling::FallPhase,
     far_shadow::bake_static_far_shadow_system,
     hud::{
@@ -175,6 +187,9 @@ struct CaptureDemoConfig {
 
 #[derive(Component)]
 struct MainCamera;
+
+#[derive(Component)]
+struct CharacterCamera;
 
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
@@ -333,9 +348,11 @@ fn main() {
                 }),
             MaterialPlugin::<PainterlyMaterial>::default(),
             MaterialPlugin::<CharacterSmearMaterial>::default(),
+            EnvTemporalSmearPlugin,
             game_tricking::painterly_post::PainterlyPostPlugin,
         ))
         .init_resource::<KeyboardMoveState>()
+        .init_resource::<EnvSmearTracker>()
         .add_systems(
             Startup,
             (
@@ -359,6 +376,7 @@ fn main() {
                 simulation_and_input_system,
                 sync_visuals_and_hud_system,
                 camera_follow_system,
+                update_environment_smear_system,
                 capture_demo_driver_system,
             )
                 .chain(),
@@ -367,40 +385,80 @@ fn main() {
 }
 
 fn setup_camera(mut commands: Commands) {
-    let cam = commands
+    let initial_tf =
+        Transform::from_xyz(3.2, 2.2, 4.8).looking_at(Vec3::new(0.0, 1.3, -1.0), Vec3::Y);
+    let initial_proj = Projection::Perspective(PerspectiveProjection {
+        fov: 64.0_f32.to_radians(),
+        ..default()
+    });
+    let fog = DistanceFog {
+        color: Color::srgb(0.68, 0.75, 0.84),
+        falloff: FogFalloff::Linear {
+            start: 46.0,
+            end: 150.0,
+        },
+        ..default()
+    };
+    let use_hdr = !cfg!(target_arch = "wasm32");
+
+    // Camera 0 (EnvCamera): renders ONLY warehouse environment (layer 0), applies the O(N)
+    // screen-space temporal smear pass using hardware depth reprojection into the shared
+    // ViewTarget, and preserves depth for Camera 1 without double-tonemapping or upscaling.
+    commands.spawn((
+        Camera3d {
+            depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING)
+                .into(),
+            ..default()
+        },
+        initial_proj.clone(),
+        Camera {
+            order: 0,
+            hdr: use_hdr,
+            clear_color: ClearColorConfig::Default,
+            output_mode: CameraOutputMode::Skip,
+            ..default()
+        },
+        Tonemapping::None,
+        Msaa::Off,
+        RenderLayers::layer(ENV_RENDER_LAYER),
+        EnvTemporalSmearSettings::default(),
+        fog.clone(),
+        initial_tf,
+        MainCamera,
+    ));
+
+    // Camera 1 (CharacterCamera): shares the exact ViewTarget (ClearColorConfig::None) and
+    // ViewDepthTexture (Camera3dDepthLoadOp::Load) so the character + 21-bone 3D wax-crayon
+    // smear + 3D doubling draw cleanly ON TOP of the smeared environment with full 3D depth
+    // occlusion, followed by Bloom, Tonemapping, PainterlyPost (Kuwahara), and crisp 2D HUD.
+    let char_cam = commands
         .spawn((
-            Camera3d::default(),
-            Projection::Perspective(PerspectiveProjection {
-                fov: 64.0_f32.to_radians(),
+            Camera3d {
+                depth_load_op: Camera3dDepthLoadOp::Load,
                 ..default()
-            }),
+            },
+            initial_proj,
             Camera {
-                hdr: !cfg!(target_arch = "wasm32"),
+                order: 1,
+                hdr: use_hdr,
+                clear_color: ClearColorConfig::None,
                 ..default()
             },
-            DistanceFog {
-                color: Color::srgb(0.68, 0.75, 0.84),
-                falloff: FogFalloff::Linear {
-                    start: 46.0,
-                    end: 150.0,
-                },
-                ..default()
-            },
+            Msaa::Off,
+            RenderLayers::layer(CHARACTER_RENDER_LAYER),
+            IsDefaultUiCamera,
             game_tricking::painterly_post::PainterlyPostSettings::default(),
-            Transform::from_xyz(3.2, 2.2, 4.8).looking_at(Vec3::new(0.0, 1.3, -1.0), Vec3::Y),
-            MainCamera,
+            fog,
+            initial_tf,
+            CharacterCamera,
         ))
         .id();
 
     #[cfg(not(target_arch = "wasm32"))]
-    commands.entity(cam).insert(Bloom {
+    commands.entity(char_cam).insert(Bloom {
         intensity: 0.07,
         ..default()
     });
-
-    // Disable MSAA on WebGL2 for crisp, glitch-free rendering across mobile Safari & Android Chrome
-    #[cfg(target_arch = "wasm32")]
-    commands.entity(cam).insert(Msaa::Off);
 }
 
 fn read_keyboard_limb_input(
@@ -1153,6 +1211,88 @@ fn camera_follow_system(
     if let Projection::Perspective(ref mut p_proj) = *proj {
         p_proj.fov = rig.current_fov_deg.to_radians();
     }
+}
+
+fn update_environment_smear_system(
+    time: Res<Time>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    touch: Res<TouchControlState>,
+    hud_state: Res<HudState>,
+    sim: Res<SimState>,
+    capture: Res<CaptureDemoConfig>,
+    mut tracker: ResMut<EnvSmearTracker>,
+    mut env_cam_q: Query<(&Transform, &Projection, &mut EnvTemporalSmearSettings), With<MainCamera>>,
+    mut char_cam_q: Query<(&mut Transform, &mut Projection), (With<CharacterCamera>, Without<MainCamera>)>,
+) {
+    let Ok((env_tf, env_proj, mut smear_settings)) = env_cam_q.get_single_mut() else {
+        return;
+    };
+
+    // Keep CharacterCamera 100% locked to EnvCamera's Transform and dynamic FOV Projection
+    // so layer-1 character + smear composites with pixel-exact 3D depth occlusion over layer 0.
+    if let Ok((mut char_tf, mut char_proj)) = char_cam_q.get_single_mut() {
+        *char_tf = *env_tf;
+        *char_proj = env_proj.clone();
+    }
+
+    let is_capturing = capture.output_dir.is_some();
+    let is_review = capture.inversion_review.is_some();
+    let is_demo_video = is_capturing && capture.mode == CaptureMode::DemoVideo && !is_review;
+    let is_steer_video = is_capturing && capture.mode == CaptureMode::SteerVideo;
+    let is_tour_video = is_capturing && capture.mode == CaptureMode::TourVideo;
+    let is_frozen_still_capture =
+        is_capturing && matches!(capture.mode, CaptureMode::Demo | CaptureMode::Scenarios);
+
+    let real_dt = if is_review {
+        1.0 / INVERSION_REVIEW_FPS
+    } else if is_demo_video || is_tour_video {
+        1.0 / 24.0
+    } else if is_steer_video {
+        1.0 / STEER_FPS
+    } else {
+        time.delta_secs().clamp(0.001, 1.0 / 30.0)
+    };
+
+    let force_reset = if is_frozen_still_capture {
+        true
+    } else if is_review {
+        capture.clip_frame < 2
+    } else if is_demo_video {
+        matches!(capture.stage, 0 | 1 | 70 | 71 | 144 | 145)
+    } else if is_steer_video {
+        steer_clip(capture.stage, capture.obstacles.as_deref()).1 <= 1
+    } else if is_tour_video {
+        capture.stage % 28 == 0
+    } else {
+        false
+    };
+
+    let is_manual_orbit = !hud_state.show_config_modal
+        && (mouse_buttons.pressed(MouseButton::Right)
+            || mouse_buttons.pressed(MouseButton::Middle)
+            || (!touch.visible
+                && !hud_state.pointer_over_ui
+                && mouse_buttons.pressed(MouseButton::Left)));
+
+    let aspect_ratio = match env_proj {
+        Projection::Perspective(p) => p.aspect_ratio,
+        _ => 16.0 / 9.0,
+    };
+    let clip_from_world = env_proj.get_clip_from_view() * env_tf.compute_matrix().inverse();
+    let mode = tracker.mode();
+    *smear_settings = tracker.step(EnvSmearInput {
+        cam_pos: env_tf.translation,
+        cam_rot: env_tf.rotation,
+        clip_from_world,
+        aspect_ratio,
+        real_dt,
+        sim_time_scale: sim.detector.time_scale,
+        is_mid_trick: sim.detector.is_mid_trick(),
+        is_airborne: !sim.telemetry.feet_grounded,
+        is_manual_orbit,
+        force_reset,
+        mode,
+    });
 }
 
 fn sample_scenario_stage_input(stage: usize, t: f32, pre: &PhysicsTelemetry) -> LimbInput {

@@ -5,11 +5,12 @@ use bevy::{
         mesh::{skinning::SkinnedMesh, Indices},
         render_asset::RenderAssetUsages,
         render_resource::PrimitiveTopology,
-        view::NoFrustumCulling,
+        view::{NoFrustumCulling, RenderLayers},
     },
 };
 
 use crate::{
+    environment_smear::CHARACTER_RENDER_LAYER,
     falling::FallPhase,
     physics::{BodyPart, BodyPoseSnapshot, ParkourWorld, PhysicsTelemetry},
     shaders::{
@@ -363,6 +364,7 @@ pub fn spawn_parkour_character(
         Transform::from_xyz(0.0, 0.015, 0.0)
             .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
         ContactShadow,
+        RenderLayers::layer(CHARACTER_RENDER_LAYER),
     ));
 
     commands.insert_resource(CharacterSkeletonRig::default());
@@ -525,7 +527,10 @@ pub fn setup_rigged_character_system(
                 commands
                     .entity(entity)
                     .remove::<MeshMaterial3d<StandardMaterial>>()
-                    .insert(MeshMaterial3d(char_mat));
+                    .insert((
+                        MeshMaterial3d(char_mat),
+                        RenderLayers::layer(CHARACTER_RENDER_LAYER),
+                    ));
 
                 // Spawn paired 3D doubling ("multiples" / echo) mesh sharing the exact live 21-bone SkinnedMesh!
                 // Uses negative smear_params.w to activate opaque drybrush-carved echo mode in character_smear.wgsl.
@@ -551,6 +556,7 @@ pub fn setup_rigged_character_system(
                             Visibility::Hidden,
                             NoFrustumCulling,
                             NotShadowCaster,
+                            RenderLayers::layer(CHARACTER_RENDER_LAYER),
                         ))
                         .id();
                     rig.double_entities.push(double_ent);
@@ -1838,6 +1844,7 @@ pub fn update_motion_trails(
                     .with_rotation(Quat::from_rotation_x(-1.35) * Quat::from_rotation_z(a))
                     .with_scale(Vec3::splat(0.65)),
                 NotShadowCaster,
+                RenderLayers::layer(CHARACTER_RENDER_LAYER),
                 VfxParticle {
                     vel: Vec3::new(a.cos() * spd, 0.32 * intensity, a.sin() * spd),
                     age: 0.0,
@@ -1867,6 +1874,7 @@ pub fn update_motion_trails(
                     .with_rotation(Quat::from_rotation_x(-1.38) * Quat::from_rotation_z(a))
                     .with_scale(Vec3::splat(0.55)),
                 NotShadowCaster,
+                RenderLayers::layer(CHARACTER_RENDER_LAYER),
                 VfxParticle {
                     vel: Vec3::new(a.cos() * 0.95, 0.18, a.sin() * 0.95),
                     age: 0.0,
@@ -1896,6 +1904,7 @@ pub fn update_motion_trails(
                 MeshMaterial3d(assets.spark_mat.clone()),
                 Transform::from_translation(origin).with_scale(Vec3::splat(0.45)),
                 NotShadowCaster,
+                RenderLayers::layer(CHARACTER_RENDER_LAYER),
                 VfxParticle {
                     vel: wn * 2.8 + spread,
                     age: 0.0,

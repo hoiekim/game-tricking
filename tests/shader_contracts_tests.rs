@@ -43,6 +43,49 @@ fn painterly_toon_wgsl_preserves_triplanar_zero_weight_axis_skip() {
 }
 
 #[test]
+fn env_temporal_smear_wgsl_keeps_on_memory_zero_transcendentals_and_thresholds() {
+    let src = read_repo_file("assets/shaders/env_temporal_smear.wgsl");
+    let code = strip_line_comments(&src);
+
+    assert!(
+        !code.contains("pow("),
+        "env_temporal_smear.wgsl must stay pow()-free (use fast_cbrt/sqrt) for WebGL2 fillrate"
+    );
+    assert!(
+        !code.contains("exp("),
+        "env_temporal_smear.wgsl must stay exp()-free (exponential decay is computed once per frame on CPU)"
+    );
+
+    let tap_count = code.matches("textureSampleLevel(").count() + code.matches("textureSample(").count();
+    assert!(
+        tap_count <= 4,
+        "env_temporal_smear.wgsl should keep compact loop/sample call sites (<=4 textureSampleLevel sites), found {tap_count}"
+    );
+
+    assert!(
+        code.contains("@location(0) display_color") && code.contains("@location(1) history_color"),
+        "env_temporal_smear.wgsl must use MRT dual output to update display and O(N) history in a single pass"
+    );
+    assert!(
+        code.contains("reset_flag > 0.5 || a_store <= 0.001"),
+        "env_temporal_smear.wgsl must include a uniform idle/slow-scene/reset fast-path returning exact current color"
+    );
+    assert!(
+        code.contains("texture_depth_2d")
+            && code.contains("fn reproject_pixel_velocity")
+            && code.contains("prev_clip_from_curr_clip")
+            && code.contains("fn linear_to_oklab")
+            && code.contains("fn blend_oklab_chroma_preserved")
+            && code.contains("vel_thresh"),
+        "env_temporal_smear.wgsl must compute true per-pixel velocity from hardware depth reprojection with OKLab chroma preservation and per-pixel speed threshold"
+    );
+    assert!(
+        !code.contains("bristle_streak_field"),
+        "env_temporal_smear.wgsl must NOT overlay hardcoded stripe/noise streak patterns; streaks must follow real pixel motion"
+    );
+}
+
+#[test]
 fn character_smear_wgsl_preserves_pre_skinning_clip_crown_and_pinhole_guards() {
     let src = read_repo_file("assets/shaders/character_smear.wgsl");
 

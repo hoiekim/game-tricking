@@ -9,6 +9,7 @@ pub mod chase_camera;
 pub mod collisions;
 pub mod demo_scripts;
 pub mod environment;
+pub mod environment_smear;
 pub mod falling;
 pub mod far_shadow;
 pub mod flip_form;

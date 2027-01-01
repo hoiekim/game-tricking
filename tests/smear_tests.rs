@@ -272,3 +272,221 @@ fn teleport_or_reset_clears_smear_history_so_mesh_never_stretches() {
         pred_pelvis.y
     );
 }
+
+#[test]
+fn env_temporal_smear_thresholds_framerate_invariance_slowmo_and_cut_flush() {
+    use game_tricking::environment_smear::{
+        EnvSmearInput, EnvSmearMode, EnvSmearTracker, ENV_SMEAR_MAX_TAU_SECS,
+    };
+
+    let mut tracker = EnvSmearTracker::default();
+
+    let aspect_ratio = 16.0 / 9.0;
+    let proj = Mat4::perspective_infinite_reverse_rh(64.0_f32.to_radians(), aspect_ratio, 0.1);
+    let make_vp = |p: Vec3, r: Quat| proj * Transform::from_translation(p).with_rotation(r).compute_matrix().inverse();
+
+    // 1. Stationary / calm walk (< 2.2 m/s slow-scene threshold) stays strictly reset with 0 retention
+    let mut pos = Vec3::new(0.0, 2.0, 4.0);
+    for _ in 0..12 {
+        pos.z -= 1.4 * (1.0 / 60.0);
+        let s = tracker.step(EnvSmearInput {
+            cam_pos: pos,
+            cam_rot: Quat::IDENTITY,
+            clip_from_world: make_vp(pos, Quat::IDENTITY),
+            aspect_ratio,
+            real_dt: 1.0 / 60.0,
+            sim_time_scale: 1.0,
+            is_mid_trick: false,
+            is_airborne: false,
+            is_manual_orbit: false,
+            force_reset: false,
+            mode: EnvSmearMode::ChromaOkLab,
+        });
+        assert_eq!(
+            s.params0.x, 0.0,
+            "Slow-changing scene (< ENV_SMEAR_SPEED_MIN) must keep history retention strictly 0.0"
+        );
+        assert_eq!(
+            s.params0.y, 0.0,
+            "Slow-changing scene must keep display mix strictly 0.0"
+        );
+        assert!(
+            s.params1.z > 0.5,
+            "Slow-changing scene must keep reset_flag=1.0 so history stays fresh"
+        );
+        assert_eq!(s.prev_clip_from_curr_clip, Mat4::IDENTITY);
+    }
+
+    // 2. Fast sprint (~6.5 m/s) activates strong O(N) temporal retention & parallax-accurate reprojection
+    let mut sprint_s = Default::default();
+    for _ in 0..25 {
+        pos.z -= 6.5 * (1.0 / 60.0);
+        sprint_s = tracker.step(EnvSmearInput {
+            cam_pos: pos,
+            cam_rot: Quat::IDENTITY,
+            clip_from_world: make_vp(pos, Quat::IDENTITY),
+            aspect_ratio,
+            real_dt: 1.0 / 60.0,
+            sim_time_scale: 1.0,
+            is_mid_trick: false,
+            is_airborne: false,
+            is_manual_orbit: false,
+            force_reset: false,
+            mode: EnvSmearMode::ChromaOkLab,
+        });
+    }
+    assert!(
+        sprint_s.params0.x > 0.65 && sprint_s.params0.y > 0.42 && sprint_s.params1.z == 0.0,
+        "Full sprint must drive strong O(N) temporal smear, got params0={:?}, params1={:?}",
+        sprint_s.params0,
+        sprint_s.params1
+    );
+    // Verify true 3D depth parallax: a close off-center point (z=2.5m, d=0.1/2.5=0.04) must move
+    // MUCH faster in screen NDC than a far point at the same NDC (z=25m, d=0.1/25=0.004)!
+    let near_curr = Vec4::new(0.5, 0.0, 0.1 / 2.5, 1.0);
+    let near_prev = sprint_s.prev_clip_from_curr_clip * near_curr;
+    let near_vel = (0.5 - near_prev.x / near_prev.w).abs();
+    let far_curr = Vec4::new(0.5, 0.0, 0.1 / 25.0, 1.0);
+    let far_prev = sprint_s.prev_clip_from_curr_clip * far_curr;
+    let far_vel = (0.5 - far_prev.x / far_prev.w).abs();
+    assert!(
+        near_vel > far_vel * 5.0 && near_vel > 0.01,
+        "Reprojection must produce true 3D parallax (near_vel={near_vel:.5} >> far_vel={far_vel:.5})"
+    );
+
+    // 3. Continuous-time framerate independence: 60 fps vs 24 fps retention matches exp(-dt / tau)
+    let mut t24 = EnvSmearTracker::default();
+    let mut p24 = Vec3::new(0.0, 2.0, 4.0);
+    let mut s24 = Default::default();
+    for _ in 0..16 {
+        p24.z -= 6.5 * (1.0 / 24.0);
+        s24 = t24.step(EnvSmearInput {
+            cam_pos: p24,
+            cam_rot: Quat::IDENTITY,
+            clip_from_world: make_vp(p24, Quat::IDENTITY),
+            aspect_ratio,
+            real_dt: 1.0 / 24.0,
+            sim_time_scale: 1.0,
+            is_mid_trick: false,
+            is_airborne: false,
+            is_manual_orbit: false,
+            force_reset: false,
+            mode: EnvSmearMode::ChromaOkLab,
+        });
+    }
+    let expected_60 = (-(1.0 / 60.0) / ENV_SMEAR_MAX_TAU_SECS).exp();
+    let expected_24 = (-(1.0 / 24.0) / ENV_SMEAR_MAX_TAU_SECS).exp();
+    assert!(
+        (sprint_s.params0.x - expected_60).abs() < 0.05 && (s24.params0.x - expected_24).abs() < 0.05,
+        "Continuous-time decay must stay framerate-independent: 60fps={:.3} (exp {:.3}), 24fps={:.3} (exp {:.3})",
+        sprint_s.params0.x,
+        expected_60,
+        s24.params0.x,
+        expected_24
+    );
+    assert_eq!(s24.params0.w, EnvSmearMode::ChromaOkLab.as_f32());
+
+    // 4. Slow-motion mid-trick invariance: 0.25x slow-mo tracking preserves strong coherent smear
+    let mut slow_tracker = EnvSmearTracker::default();
+    let mut slow_pos = Vec3::new(0.0, 2.0, 4.0);
+    let mut slow_s = Default::default();
+    for _ in 0..25 {
+        slow_pos.z -= 6.0 * 0.25 * (1.0 / 60.0);
+        slow_s = slow_tracker.step(EnvSmearInput {
+            cam_pos: slow_pos,
+            cam_rot: Quat::IDENTITY,
+            clip_from_world: make_vp(slow_pos, Quat::IDENTITY),
+            aspect_ratio,
+            real_dt: 1.0 / 60.0,
+            sim_time_scale: 0.25,
+            is_mid_trick: true,
+            is_airborne: true,
+            is_manual_orbit: false,
+            force_reset: false,
+            mode: EnvSmearMode::OkLabEma,
+        });
+    }
+    assert!(
+        slow_s.params0.x > 0.78 && slow_s.params0.y > 0.42 && slow_s.params1.z == 0.0,
+        "0.25x slow-mo mid-trick tracking must preserve cohesive temporal smear, got {:?} {:?}",
+        slow_s.params0,
+        slow_s.params1
+    );
+
+    // 5. Camera cut / teleport (> 1.8m jump) flushes history immediately
+    let cut_pos = pos + Vec3::new(12.0, 0.0, 0.0);
+    let cut_s = tracker.step(EnvSmearInput {
+        cam_pos: cut_pos,
+        cam_rot: Quat::IDENTITY,
+        clip_from_world: make_vp(cut_pos, Quat::IDENTITY),
+        aspect_ratio,
+        real_dt: 1.0 / 60.0,
+        sim_time_scale: 1.0,
+        is_mid_trick: false,
+        is_airborne: false,
+        is_manual_orbit: false,
+        force_reset: false,
+        mode: EnvSmearMode::LinearEma,
+    });
+    assert_eq!(cut_s.params0.x, 0.0, "Camera cut must zero retention");
+    assert!(cut_s.params1.z > 0.5, "Camera cut must set reset_flag=1.0 to flush history");
+
+    // 6. Gentle camera drift (< 0.30 rad/s) stays zeroed, while fast whip-pan (~2.2 rad/s) triggers smear
+    let mut rot_tracker = EnvSmearTracker::default();
+    let mut yaw = 0.0_f32;
+    let mut gentle_s = Default::default();
+    for _ in 0..15 {
+        yaw += 0.22 * (1.0 / 60.0);
+        let rot = Quat::from_rotation_y(yaw);
+        gentle_s = rot_tracker.step(EnvSmearInput {
+            cam_pos: Vec3::new(0.0, 2.0, 4.0),
+            cam_rot: rot,
+            clip_from_world: make_vp(Vec3::new(0.0, 2.0, 4.0), rot),
+            aspect_ratio,
+            real_dt: 1.0 / 60.0,
+            sim_time_scale: 1.0,
+            is_mid_trick: false,
+            is_airborne: false,
+            is_manual_orbit: false,
+            force_reset: false,
+            mode: EnvSmearMode::ChromaOkLab,
+        });
+    }
+    assert_eq!(
+        gentle_s.params0.x, 0.0,
+        "Gentle rotation (< 0.30 rad/s) must stay below slow-scene threshold"
+    );
+
+    let mut whip_s = Default::default();
+    for _ in 0..20 {
+        yaw += 2.2 * (1.0 / 60.0);
+        let rot = Quat::from_rotation_y(yaw);
+        whip_s = rot_tracker.step(EnvSmearInput {
+            cam_pos: Vec3::new(0.0, 2.0, 4.0),
+            cam_rot: rot,
+            clip_from_world: make_vp(Vec3::new(0.0, 2.0, 4.0), rot),
+            aspect_ratio,
+            real_dt: 1.0 / 60.0,
+            sim_time_scale: 1.0,
+            is_mid_trick: false,
+            is_airborne: false,
+            is_manual_orbit: true,
+            force_reset: false,
+            mode: EnvSmearMode::ChromaOkLab,
+        });
+    }
+    assert!(
+        whip_s.params0.x > 0.58 && whip_s.params0.y > 0.35 && whip_s.params1.z == 0.0,
+        "Fast whip-pan must activate rotational temporal smear, got {:?} {:?}",
+        whip_s.params0,
+        whip_s.params1
+    );
+    // Even infinite sky (depth_z = 0.0) reprojects cleanly under camera rotation with finite velocity!
+    let sky_prev = whip_s.prev_clip_from_curr_clip * Vec4::new(0.0, 0.0, 0.0, 1.0);
+    assert!(
+        sky_prev.w > 0.5 && (sky_prev.x / sky_prev.w).abs() > 0.02,
+        "Whip-pan reprojection must rotate infinite sky cleanly, got {:?}",
+        sky_prev
+    );
+}
+

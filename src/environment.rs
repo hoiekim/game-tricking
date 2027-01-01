@@ -1,14 +1,21 @@
 use bevy::{
     pbr::{CascadeShadowConfigBuilder, NotShadowCaster},
     prelude::*,
-    render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology},
+    render::{
+        mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology,
+        view::RenderLayers,
+    },
 };
 
-use crate::shaders::{
-    create_caution_ramp_texture, create_corrugated_container_texture, create_graffiti_wall_texture,
-    create_industrial_concrete_texture, create_painterly_sky_texture, create_soft_sunbeam_texture,
-    create_warehouse_floor_texture, create_weathered_brick_wall_texture,
-    create_wood_pallet_texture, painterly_mat, painterly_mat_tinted, PainterlyMaterial,
+use crate::{
+    environment_smear::{CHARACTER_RENDER_LAYER, ENV_RENDER_LAYER},
+    shaders::{
+        create_caution_ramp_texture, create_corrugated_container_texture,
+        create_graffiti_wall_texture, create_industrial_concrete_texture,
+        create_painterly_sky_texture, create_soft_sunbeam_texture,
+        create_warehouse_floor_texture, create_weathered_brick_wall_texture,
+        create_wood_pallet_texture, painterly_mat, painterly_mat_tinted, PainterlyMaterial,
+    },
 };
 
 /// Outer playable bounds of the 9-zone warehouse complex (78 m x 82 m = 6,396 m², ~10.9x original).
@@ -2121,6 +2128,7 @@ pub fn spawn_warehouse_environment(
                 amp: Vec3::new(0.32, 0.24, 0.28),
             },
             NotShadowCaster,
+            RenderLayers::layer(CHARACTER_RENDER_LAYER),
         ));
     }
 
@@ -2131,6 +2139,8 @@ pub fn spawn_warehouse_environment(
         color: Color::srgb(0.62, 0.72, 0.86),
         brightness: 440.0,
     });
+
+    let both_layers = RenderLayers::from_layers(&[ENV_RENDER_LAYER, CHARACTER_RENDER_LAYER]);
 
     // Dramatic angled golden afternoon sun streaming through tall factory windows & skylights!
     commands.spawn((
@@ -2162,6 +2172,7 @@ pub fn spawn_warehouse_environment(
         }
         .build(),
         Transform::from_xyz(26.0, 34.0, 14.0).looking_at(Vec3::new(-4.0, 0.0, -14.0), Vec3::Y),
+        both_layers.clone(),
     ));
 
     // Subtle regional fill lights giving each architectural wing warm industrial lamp / sky atmosphere
@@ -2190,6 +2201,7 @@ pub fn spawn_warehouse_environment(
                 ..default()
             },
             Transform::from_translation(pos),
+            both_layers.clone(),
         ));
     }
 }
