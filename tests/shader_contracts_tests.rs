@@ -115,16 +115,19 @@ fn character_smear_wgsl_preserves_pre_skinning_clip_crown_and_pinhole_guards() {
         "character_smear.wgsl triplanar_brush_field must skip <0.05 weight axes"
     );
     assert!(
-        src.contains("let limb_axis"),
-        "character_smear.wgsl must use front/back-invariant 1D limb_axis crown spire profile"
+        src.contains("let limb_axis") && src.contains("tooth_carved") && src.contains("crown_mult"),
+        "character_smear.wgsl must preserve front/back-invariant 1D limb_axis intensified crown spire profile"
     );
     assert!(
         src.contains("fwidth(u_screen)"),
         "character_smear.wgsl must compute Nyquist-safe fwidth(u_screen) in uniform control flow"
     );
     assert!(
-        src.contains("select(0.50, 0.56, is_body_or_head)"),
-        "character_smear.wgsl must keep inner 50..56% core solid to prevent interior pant pinholes"
+        src.contains("let base_cut_t = 0.52;")
+            && !src.contains("is_waist_hem")
+            && !src.contains("is_hip_zone")
+            && !src.contains("is_body_or_head"),
+        "character_smear.wgsl must keep inner 52% core solid uniformly across all body parts with zero hardcoded body-part smear/cutout constants"
     );
     assert!(
         src.contains("!is_front") && src.contains("is_face_bind") && src.contains("is_front_torso_bind"),

@@ -1470,44 +1470,48 @@ fn snapshot_bone_world_mat(snap: &BodyPoseSnapshot, bone: RigBone) -> Mat4 {
 pub fn compute_character_smear_uniforms(
     skin_joint_to_bone: &[Option<RigBone>; 24],
     world: &ParkourWorld,
-    detector: &TrickDetector,
+    _detector: &TrickDetector,
     telem: &PhysicsTelemetry,
 ) -> Option<(CharacterSmearUniform, CharacterSmearUniform, bool)> {
     let history = &world.visual.smear_history;
     let now_snap = history.latest().copied()?;
 
-    let expressive = detector.is_mid_trick() || !telem.feet_grounded;
-    let in_roll = world.safety_roll.is_active();
-    // Future direction is intentionally much shorter (~34-36% of past) so motion momentum reads
-    // forward with a bold crown-shaped past wake and a taut, short leading stroke.
+    let smoothstep = |edge0: f32, edge1: f32, x: f32| -> f32 {
+        let t = ((x - edge0) / (edge1 - edge0).max(1e-5)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+
+    // Unified simulation-time lookback windows (no body-part or gait-state overrides!):
+    // Future lead stays ~34% of past wake so motion momentum reads forward with a bold
+    // intensified crown-shaped past wake and a taut, short leading stroke.
     let (age_mid, age_old, age_fut_mid, age_fut_far, min_dist, max_dist, global_strength, bristle_scale) =
         if now_snap.is_down {
             (0.020_f32, 0.044_f32, 0.0_f32, 0.0_f32, 0.35_f32, 0.25_f32, 0.0_f32, 1.0_f32)
-        } else if in_roll {
-            (0.024_f32, 0.052_f32, 0.009_f32, 0.019_f32, 0.075_f32, 0.26_f32, 0.88_f32, 1.0_f32)
-        } else if expressive {
-            // Disciplined base reach (0.33 m) with 1D limb-axis crown spires (0.06x..1.56x):
-            // valleys hug the sleek anatomical limb (~2 cm) while 3-5 bold spires shoot ~51 cm!
-            (0.028_f32, 0.064_f32, 0.010_f32, 0.022_f32, 0.062_f32, 0.33_f32, 1.0_f32, 1.0_f32)
         } else {
-            // Plain grounded locomotion: keep solid clothes clean during walks/jogs and reserve
-            // crisp kinetic wakes/echoes for fast-whipping distal shins, feet, and forearms.
-            (0.022_f32, 0.048_f32, 0.008_f32, 0.018_f32, 0.18_f32, 0.24_f32, 0.80_f32, 1.0_f32)
+            // 0.36 m base displacement cap paired with 0.03x..2.25x crown spires keeps valleys tight
+            // (~1 cm) while king spires reach boldly (~0.70-0.78 m) without over-elongated needle spears.
+            (0.028_f32, 0.064_f32, 0.010_f32, 0.022_f32, 0.075_f32, 0.36_f32, 1.0_f32, 1.0_f32)
         };
 
-    // 3D Doubling ("multiples" / echo) timing & gating: activates ONLY on high-velocity
-    // extremities & flying hair so stationary poses, planted limbs, and central torso stay clean
-    // while fast whips, kicks, hands, and sneakers cast an unmistakable Arcane second silhouette!
+    // Unified 3D Doubling ("multiples" / echo) timing window: purely velocity-derived per bone
+    // so any body part exceeding high translational/whip speed casts a crisp Arcane 3D double.
     let (age_dmid, age_double, double_min_d, double_max_d, double_base_strength) =
         if now_snap.is_down {
             (0.028_f32, 0.052_f32, 0.35_f32, 0.22_f32, 0.0_f32)
-        } else if in_roll {
-            (0.028_f32, 0.050_f32, 0.18_f32, 0.24_f32, 0.80_f32)
-        } else if expressive {
-            (0.034_f32, 0.060_f32, 0.16_f32, 0.32_f32, 1.0_f32)
         } else {
-            (0.028_f32, 0.048_f32, 0.26_f32, 0.26_f32, 0.78_f32)
+            (0.034_f32, 0.060_f32, 0.16_f32, 0.34_f32, 1.0_f32)
         };
+
+    // Universal velocity thresholds applied identically to ALL 21 bones (zero body-part constants!):
+    // - Primary smear ramps from 4.0 m/s (quiet idle/walk/planted limbs stay 0.0) to 8.2 m/s (full 1.0)
+    // - 3D doubling ramps from 4.6 m/s to 8.5 m/s with lower angular lever so pure in-place spins
+    //   don't self-overlap while fast-translating/whipping limbs & flying heads cast crisp doubles
+    const SMEAR_VEL_LO: f32 = 4.0;
+    const SMEAR_VEL_HI: f32 = 8.2;
+    const SMEAR_ANG_LEVER: f32 = 0.22;
+    const DOUBLE_VEL_LO: f32 = 4.6;
+    const DOUBLE_VEL_HI: f32 = 8.5;
+    const DOUBLE_ANG_LEVER: f32 = 0.08;
 
     // Sample a short lookback (~16 ms, ~2 Rapier 120 Hz steps) to infer clean instantaneous velocity
     let vel_snap = history.sample_at_age(0.016_f32).unwrap_or(now_snap);
@@ -1516,6 +1520,8 @@ pub fn compute_character_smear_uniforms(
     let old_snap = history.sample_at_age(age_old).unwrap_or(mid_snap);
     let dmid_snap = history.sample_at_age(age_dmid).unwrap_or(mid_snap);
     let double_snap = history.sample_at_age(age_double).unwrap_or(dmid_snap);
+    let dt_old = (now_snap.sim_time - old_snap.sim_time).max(0.0);
+    let dt_dbl = (now_snap.sim_time - double_snap.sim_time).max(0.0);
 
     let mut delta_mid = [Mat4::IDENTITY; 24];
     let mut delta_old = [Mat4::IDENTITY; 24];
@@ -1526,6 +1532,8 @@ pub fn compute_character_smear_uniforms(
     let mut delta_dmid = [Mat4::IDENTITY; 24];
     let mut delta_double = [Mat4::IDENTITY; 24];
     let mut double_weights_flat = [0.0_f32; 24];
+    let mut max_smear_weight = 0.0_f32;
+    let mut max_double_weight = 0.0_f32;
     let mut max_smear_disp = 0.0_f32;
     let mut max_double_disp = 0.0_f32;
 
@@ -1546,15 +1554,18 @@ pub fn compute_character_smear_uniforms(
 
         let (_, rot_now_b, pos_now_b) = w_now.to_scale_rotation_translation();
         let (_, rot_old_b, pos_old_b) = w_old.to_scale_rotation_translation();
-        let (_, _, pos_dbl_b) = w_double.to_scale_rotation_translation();
-        let bone_smear_disp =
-            pos_now_b.distance(pos_old_b) + rot_now_b.angle_between(rot_old_b) * 0.65;
+        let (_, rot_dbl_b, pos_dbl_b) = w_double.to_scale_rotation_translation();
+
+        let past_lin_d = pos_now_b.distance(pos_old_b);
+        let past_ang = rot_now_b.angle_between(rot_old_b);
+        let bone_smear_disp = past_lin_d + past_ang * 0.65;
         if bone_smear_disp > max_smear_disp {
             max_smear_disp = bone_smear_disp;
         }
-        let bone_dbl_disp = pos_now_b.distance(pos_dbl_b);
-        if bone_dbl_disp > max_double_disp {
-            max_double_disp = bone_dbl_disp;
+        let dbl_lin_d = pos_now_b.distance(pos_dbl_b);
+        let dbl_ang = rot_now_b.angle_between(rot_dbl_b);
+        if dbl_lin_d > max_double_disp {
+            max_double_disp = dbl_lin_d;
         }
 
         if actual_dt > 1e-4 && age_fut_far > 1e-4 {
@@ -1592,70 +1603,29 @@ pub fn compute_character_smear_uniforms(
             delta_fut[skin_idx] = predict_mat(age_fut_far) * inv_now;
         }
 
-        let [l_hand_p, r_hand_p, l_foot_p, r_foot_p] = now_snap.planted;
-        let grounded_run = !expressive && !in_roll;
-        // Dramatic yet anatomically crisp full-body crown-smear hierarchy:
-        // - During aerial tricks/jumps/rolls, full body (jacket, thighs, arms, shins, head) smears
-        // - During plain grounded running, torso/jacket/upper sleeves/thighs stay 100% solid clothes
-        //   so running strides never paint alternating smear colors across the jacket or cargo pants
-        // - Planted hands & feet always remain rock-solid on the ground
-        let hand_cap = if in_roll { 0.30 } else if grounded_run { 0.32 } else { 0.38 };
-        let arm_cap = if in_roll { 0.52 } else if grounded_run { 0.62 } else { 0.80 };
-        let foot_cap = if in_roll { 0.46 } else if grounded_run { 0.60 } else { 0.64 };
-        let toe_cap = if in_roll { 0.18 } else if grounded_run { 0.22 } else { 0.24 };
-        let shin_cap = if grounded_run { 0.85 } else { 0.92 };
-        let w = match bone {
-            RigBone::Pelvis => if grounded_run { 0.0 } else if in_roll { 0.28 } else { 0.40 },
-            RigBone::Spine => if grounded_run { 0.0 } else if in_roll { 0.30 } else { 0.48 },
-            RigBone::Chest => if grounded_run { 0.0 } else if in_roll { 0.34 } else { 0.56 },
-            RigBone::Neck => if grounded_run { 0.0 } else { 0.34 },
-            RigBone::Head => if grounded_run { 0.0 } else { 0.38 },
-            RigBone::LeftClavicle => if grounded_run { 0.0 } else if in_roll { 0.38 } else { 0.56 },
-            RigBone::LeftUpperArm => if l_hand_p || grounded_run { 0.0 } else { arm_cap * 0.82 },
-            RigBone::LeftForearm => if l_hand_p { 0.0 } else { arm_cap },
-            RigBone::LeftHand => if l_hand_p { 0.0 } else { hand_cap },
-            RigBone::RightClavicle => if grounded_run { 0.0 } else if in_roll { 0.38 } else { 0.56 },
-            RigBone::RightUpperArm => if r_hand_p || grounded_run { 0.0 } else { arm_cap * 0.82 },
-            RigBone::RightForearm => if r_hand_p { 0.0 } else { arm_cap },
-            RigBone::RightHand => if r_hand_p { 0.0 } else { hand_cap },
-            RigBone::LeftThigh => if l_foot_p || grounded_run { 0.0 } else { 0.64 },
-            RigBone::LeftShin => if l_foot_p { 0.0 } else { shin_cap },
-            RigBone::LeftFoot => if l_foot_p { 0.0 } else { foot_cap },
-            RigBone::LeftToe => if l_foot_p { 0.0 } else { toe_cap },
-            RigBone::RightThigh => if r_foot_p || grounded_run { 0.0 } else { 0.64 },
-            RigBone::RightShin => if r_foot_p { 0.0 } else { shin_cap },
-            RigBone::RightFoot => if r_foot_p { 0.0 } else { foot_cap },
-            RigBone::RightToe => if r_foot_p { 0.0 } else { toe_cap },
+        // Purely velocity-derived per-bone smear and 3D doubling weights:
+        // identical kinematic formula across every bone in the rig (no per-body-part constants!).
+        let bone_speed = if dt_old > 1e-4 {
+            (past_lin_d + past_ang * SMEAR_ANG_LEVER) / dt_old
+        } else {
+            0.0
         };
+        let w = smoothstep(SMEAR_VEL_LO, SMEAR_VEL_HI, bone_speed);
         weights_flat[skin_idx] = w;
+        if w > max_smear_weight {
+            max_smear_weight = w;
+        }
 
-        // Per-bone 3D doubling weights: strong on fast-separating extremities (hands, forearms,
-        // shins, sneakers, and during tricks/rolls: upper arms, thighs, flying hair), clean zero on
-        // central torso, planted limbs, and grounded-run thighs/sleeves so clothes stay uncluttered!
-        let dw = match bone {
-            RigBone::Pelvis => 0.0,
-            RigBone::Spine => 0.0,
-            RigBone::Chest => 0.0,
-            RigBone::Neck => 0.0,
-            RigBone::Head => if grounded_run { 0.0 } else { 0.68 }, // front face suppressed 99% in WGSL
-            RigBone::LeftClavicle => 0.0,
-            RigBone::LeftUpperArm => if l_hand_p || grounded_run { 0.0 } else { 0.70 },
-            RigBone::LeftForearm => if l_hand_p { 0.0 } else if grounded_run { 0.72 } else { 0.90 },
-            RigBone::LeftHand => if l_hand_p { 0.0 } else if grounded_run { 0.68 } else { 0.84 },
-            RigBone::RightClavicle => 0.0,
-            RigBone::RightUpperArm => if r_hand_p || grounded_run { 0.0 } else { 0.70 },
-            RigBone::RightForearm => if r_hand_p { 0.0 } else if grounded_run { 0.72 } else { 0.90 },
-            RigBone::RightHand => if r_hand_p { 0.0 } else if grounded_run { 0.68 } else { 0.84 },
-            RigBone::LeftThigh => if l_foot_p || grounded_run { 0.0 } else { 0.52 },
-            RigBone::LeftShin => if l_foot_p { 0.0 } else if grounded_run { 0.88 } else { 0.96 },
-            RigBone::LeftFoot => if l_foot_p { 0.0 } else if grounded_run { 0.90 } else { 0.96 },
-            RigBone::LeftToe => if l_foot_p { 0.0 } else if grounded_run { 0.82 } else { 0.88 },
-            RigBone::RightThigh => if r_foot_p || grounded_run { 0.0 } else { 0.52 },
-            RigBone::RightShin => if r_foot_p { 0.0 } else if grounded_run { 0.88 } else { 0.96 },
-            RigBone::RightFoot => if r_foot_p { 0.0 } else if grounded_run { 0.90 } else { 0.96 },
-            RigBone::RightToe => if r_foot_p { 0.0 } else if grounded_run { 0.82 } else { 0.88 },
+        let dbl_speed = if dt_dbl > 1e-4 {
+            (dbl_lin_d + dbl_ang * DOUBLE_ANG_LEVER) / dt_dbl
+        } else {
+            0.0
         };
+        let dw = smoothstep(DOUBLE_VEL_LO, DOUBLE_VEL_HI, dbl_speed);
         double_weights_flat[skin_idx] = dw;
+        if dw > max_double_weight {
+            max_double_weight = dw;
+        }
     }
 
     let joint_weights: [Vec4; 6] = std::array::from_fn(|g| {
@@ -1675,9 +1645,9 @@ pub fn compute_character_smear_uniforms(
         )
     });
 
-    // Gate primary smear to 0.0 while completely stationary/idle so character_smear.wgsl
+    // Gate primary smear to 0.0 when no bone exceeds the velocity threshold so character_smear.wgsl
     // skips 4-matrix Bezier & crown-spire vertex work with zero visual change.
-    let eff_global_strength = if max_smear_disp < min_dist * 0.55 {
+    let eff_global_strength = if max_smear_weight <= 0.001 || max_smear_disp < min_dist * 0.55 {
         0.0
     } else {
         global_strength
@@ -1691,8 +1661,8 @@ pub fn compute_character_smear_uniforms(
         joint_weights,
     };
 
-    // Uniform fast-path clip when idle/stationary so idle frames incur zero double-pass raster cost
-    let double_strength = if max_double_disp < double_min_d * 0.65 {
+    // Uniform fast-path clip when no bone exceeds the doubling velocity threshold
+    let double_strength = if max_double_weight <= 0.001 || max_double_disp < double_min_d * 0.65 {
         0.0
     } else {
         double_base_strength

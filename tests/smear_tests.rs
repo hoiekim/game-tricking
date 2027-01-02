@@ -158,69 +158,93 @@ fn slow_motion_corkscrew_spin_matches_normal_speed_smear_and_doubling() {
 }
 
 #[test]
-fn planted_limbs_and_knockdown_suppress_smear_and_doubling() {
-    let mut world = ParkourWorld::new_runway_at(Vector3::new(0.0, 0.94, 0.0));
-    let detector = TrickDetector::new(1.0);
-    let run_input = LimbInput {
-        move_dir: [0.0, 1.0],
-        ..Default::default()
-    };
-    let mut telem = world.compute_telemetry();
-    for _ in 0..30 {
-        telem = world.step(1.0 / 60.0, run_input);
-    }
-
+fn smear_and_doubling_weights_are_purely_velocity_derived_with_zero_body_part_constants() {
     let map = canonical_skin_map();
 
-    // 1. Force left hand planted & right foot swinging on latest snapshot
-    let last_idx = world.visual.smear_history.len - 1;
-    world.visual.smear_history.samples[last_idx].planted = [true, false, false, false];
-    let (pri, dbl, _) = compute_character_smear_uniforms(&map, &world, &detector, &telem).unwrap();
+    // 1. Synthetic equal-velocity invariance test:
+    // Move EVERY rigid body forward by the exact same translation (8.0 m/s over 64 ms = 0.512 m).
+    // If there are zero hardcoded per-body-part constants, EVERY bone (Pelvis, Chest, Head,
+    // Hands, Feet, Shins, Toes, Thighs, Arms) must receive the EXACT same primary & doubling weight!
+    let mut world = ParkourWorld::new_runway_at(Vector3::new(0.0, 0.94, 0.0));
+    let mut snap_a = BodyPoseSnapshot::default();
+    snap_a.sim_time = 1.000;
+    snap_a.planted = [false; 4];
+    let mut snap_b = BodyPoseSnapshot::default();
+    snap_b.sim_time = 1.064;
+    snap_b.planted = [false; 4];
+    for p in &mut snap_b.parts {
+        p.translation[2] = -0.512; // 8.0 m/s uniform velocity on every body part
+    }
+    world.visual.smear_history.clear();
+    world.visual.smear_history.push(snap_a);
+    world.visual.smear_history.push(snap_b);
 
-    assert_eq!(joint_weight(&pri.joint_weights, RigBone::LeftForearm as usize), 0.0);
-    assert_eq!(joint_weight(&pri.joint_weights, RigBone::LeftHand as usize), 0.0);
-    assert_eq!(joint_weight(&dbl.joint_weights, RigBone::LeftForearm as usize), 0.0);
-    assert_eq!(joint_weight(&dbl.joint_weights, RigBone::LeftHand as usize), 0.0);
-    // Grounded running keeps torso/jacket, upper sleeves, and upper cargo pants 100% solid
-    // so normal running strides never paint alternating smear colors across the character's clothes
-    for &solid_bone in &[
-        RigBone::Pelvis,
-        RigBone::Spine,
-        RigBone::Chest,
-        RigBone::LeftUpperArm,
-        RigBone::RightUpperArm,
-        RigBone::LeftThigh,
-        RigBone::RightThigh,
-    ] {
-        assert_eq!(
-            joint_weight(&pri.joint_weights, solid_bone as usize),
-            0.0,
-            "Grounded running must keep {:?} primary smear at 0.0",
-            solid_bone
+    let detector = TrickDetector::new(1.0);
+    let telem = world.compute_telemetry();
+    let (pri_eq, dbl_eq, dbl_eq_on) =
+        compute_character_smear_uniforms(&map, &world, &detector, &telem).unwrap();
+    assert!(pri_eq.smear_params.x > 0.5, "8 m/s motion must enable primary smear");
+    assert!(dbl_eq_on, "8 m/s motion must enable 3D doubling");
+
+    let ref_w = joint_weight(&pri_eq.joint_weights, RigBone::Pelvis as usize);
+    let ref_dw = joint_weight(&dbl_eq.joint_weights, RigBone::Pelvis as usize);
+    assert!(ref_w > 0.75, "8 m/s should produce strong primary weight, got {ref_w}");
+    assert!(ref_dw > 0.85, "8 m/s should produce strong doubling weight, got {ref_dw}");
+
+    for &bone in RigBone::ALL.iter() {
+        let w = joint_weight(&pri_eq.joint_weights, bone as usize);
+        let dw = joint_weight(&dbl_eq.joint_weights, bone as usize);
+        assert!(
+            (w - ref_w).abs() < 1e-4,
+            "Bone {:?} primary weight ({w}) differed from Pelvis ({ref_w}) at identical 8 m/s velocity!",
+            bone
         );
-        assert_eq!(
-            joint_weight(&dbl.joint_weights, solid_bone as usize),
-            0.0,
-            "Grounded running must keep {:?} 3D doubling at 0.0",
-            solid_bone
+        assert!(
+            (dw - ref_dw).abs() < 1e-4,
+            "Bone {:?} double weight ({dw}) differed from Pelvis ({ref_dw}) at identical 8 m/s velocity!",
+            bone
         );
     }
-    // Unplanted swinging extremity stays active
-    assert!(joint_weight(&pri.joint_weights, RigBone::RightShin as usize) > 0.8);
-    assert!(joint_weight(&dbl.joint_weights, RigBone::RightFoot as usize) > 0.8);
 
-    // Airborne / mid-trick re-enables full-body jacket & thigh smears cleanly
-    let mut air_telem = telem.clone();
-    air_telem.feet_grounded = false;
-    let (pri_air, _, _) =
-        compute_character_smear_uniforms(&map, &world, &detector, &air_telem).unwrap();
-    assert!(joint_weight(&pri_air.joint_weights, RigBone::Chest as usize) > 0.4);
-    assert!(joint_weight(&pri_air.joint_weights, RigBone::RightThigh as usize) > 0.5);
+    // 2. Real physics CartFull handplant: planted hands have low physical velocity (< 4.2 m/s) -> 0.0,
+    // while whipping overhead RightShin/RightFoot have high physical velocity (> 9.5 m/s) -> > 0.85!
+    let mut cart_world = ParkourWorld::new_runway_at(Vector3::new(0.0, 0.94, 0.0));
+    let mut cart_det = TrickDetector::new(1.0);
+    let mut cart_telem = cart_world.compute_telemetry();
+    let mut t = 0.0_f32;
+    while t + 1e-5 < 0.85 {
+        let dt = (1.0 / 60.0_f32).min(0.85 - t);
+        let input = DemoSequence::CartFull.sample_input(t);
+        cart_telem = cart_world.step(dt, input);
+        cart_det.update(1.0 / 60.0, dt, &cart_telem, &input);
+        t += dt;
+    }
+    let (pri, dbl, _) =
+        compute_character_smear_uniforms(&map, &cart_world, &cart_det, &cart_telem).unwrap();
+    assert_eq!(
+        joint_weight(&pri.joint_weights, RigBone::LeftHand as usize),
+        0.0,
+        "Planted LeftHand has low physical velocity and must stay 0.0 purely from velocity"
+    );
+    assert_eq!(
+        joint_weight(&dbl.joint_weights, RigBone::LeftHand as usize),
+        0.0,
+        "Planted LeftHand must stay 0.0 in 3D doubling purely from velocity"
+    );
+    assert!(
+        joint_weight(&pri.joint_weights, RigBone::RightShin as usize) > 0.85,
+        "Fast-whipping overhead RightShin must reach high primary weight from velocity"
+    );
+    assert!(
+        joint_weight(&dbl.joint_weights, RigBone::RightFoot as usize) > 0.85,
+        "Fast-whipping overhead RightFoot must reach high 3D doubling weight from velocity"
+    );
 
-    // 2. Knocked down suppresses both primary smear and 3D doubling
-    world.visual.smear_history.samples[last_idx].is_down = true;
+    // 3. Knocked down suppresses both primary smear and 3D doubling
+    let last_idx = cart_world.visual.smear_history.len - 1;
+    cart_world.visual.smear_history.samples[last_idx].is_down = true;
     let (pri_down, dbl_down, dbl_down_active) =
-        compute_character_smear_uniforms(&map, &world, &detector, &telem).unwrap();
+        compute_character_smear_uniforms(&map, &cart_world, &cart_det, &cart_telem).unwrap();
     assert_eq!(pri_down.smear_params.x, 0.0);
     assert_eq!(dbl_down.smear_params.x, 0.0);
     assert!(!dbl_down_active);
@@ -489,4 +513,6 @@ fn env_temporal_smear_thresholds_framerate_invariance_slowmo_and_cut_flush() {
         sky_prev
     );
 }
+
+
 

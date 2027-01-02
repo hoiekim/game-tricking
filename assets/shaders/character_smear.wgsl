@@ -268,6 +268,33 @@ fn transform_delta_fut_mid(j: vec4<u32>, jw: vec4<f32>, v4: vec4<f32>) -> vec3<f
     return acc;
 }
 
+/// Front/back-invariant 1D limb-axis intensified crown spire profile in [0, 1].
+/// Carves deep valleys (~0.03x) alternating with sturdy, chunky king spires & secondary crown teeth
+/// so fast-moving limbs and spinning torsos form an unmistakable crown silhouette without needle-spears.
+fn crown_spire_profile(bind_pos: vec3<f32>) -> f32 {
+    let is_arm_zone = smoothstep(0.18, 0.24, abs(bind_pos.x))
+                    * smoothstep(0.65, 0.80, bind_pos.y)
+                    * (1.0 - smoothstep(1.38, 1.46, bind_pos.y));
+    let side_phase = select(0.0, 0.37, bind_pos.x < 0.0);
+    let limb_axis = mix(
+        bind_pos.y,
+        abs(bind_pos.x) * 0.65 + bind_pos.y * 0.75,
+        is_arm_zone,
+    ) + side_phase;
+    // ~9.5 crown teeth/meter (~10.5 cm pitch) with gentle organic warp -> 4..5 chunky, sculptural
+    // crown spires along every fast-moving thigh, shin, forearm, or spinning torso.
+    let tooth_u = limb_axis * 9.5 + 0.32 * sin(limb_axis * 3.7 + 1.1);
+    let tooth_cell = floor(tooth_u);
+    let tooth_f = fract(tooth_u);
+    let tooth_tri = 1.0 - abs(2.0 * tooth_f - 1.0);
+    // Deeply carved valleys with sturdy sculptural crown teeth (100% zero-pow!)
+    let tooth_carved = tooth_tri * smoothstep(0.14, 0.74, tooth_tri);
+    let tooth_rand = hash11(tooth_cell * 19.7 + 3.1);
+    let is_king = fract(tooth_cell * 0.5) < 0.25;
+    let tooth_height = clamp(mix(0.45, 0.84, tooth_rand) + select(0.0, 0.22, is_king), 0.45, 1.00);
+    return tooth_carved * tooth_height;
+}
+
 fn compress_sunlight(c: vec3<f32>, knee: f32) -> vec3<f32> {
     let peak = max(c.r, max(c.g, c.b));
     if (peak <= knee) {
@@ -480,12 +507,9 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                 );
                 u_origin_out = dot(world_pos - view.world_position, across_ws_out);
 
-                // Moderately damp loose waist belt hem so torso flows cleanly into hips without stray spikes
-                let is_waist_hem = smoothstep(0.85, 0.92, vertex.position.y)
-                                 * (1.0 - smoothstep(1.03, 1.12, vertex.position.y))
-                                 * (1.0 - smoothstep(0.14, 0.21, abs(vertex.position.x)));
-                let eff_bone_wt = bone_wt * (1.0 - is_front_head) * (1.0 - is_waist_hem * 0.68);
-                let vel_gate = smoothstep(min_d, min_d + 0.18, eff_dist);
+                // Purely velocity-derived smear weight (zero body-part damping constants; only protect live front face!)
+                let eff_bone_wt = bone_wt * (1.0 - is_front_head);
+                let vel_gate = smoothstep(min_d, min_d + 0.24, eff_dist);
                 // Suppress pulling clothes directly toward/away from the lens (only stretch visible side wakes!)
                 let view_pull = smoothstep(0.22, 0.50, side_view);
                 let speed_gate = vel_gate * global_strength * eff_bone_wt * view_pull;
@@ -502,7 +526,7 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                 let cam_align = abs(dot(n_now, cam_back));
                 let silhouette_pull = 1.0 - smoothstep(0.32, 0.72, cam_align);
 
-                if (speed_gate > 0.001 && abs_dot > 0.10 && side_active && silhouette_pull > 0.001) {
+                if (speed_gate > 0.001 && abs_dot > 0.08 && side_active && silhouette_pull > 0.001) {
                     // Lazily fetch ONLY the single active hemisphere's midpoint matrix!
                     let max_d = max(smear.smear_params.z, 0.05);
                     var p_ctrl_raw: vec3<f32>;
@@ -518,43 +542,32 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                         p_end_raw  = mix(world_pos, p_past_old, sc_p);
                     }
 
-                    let h0 = smoothstep(0.10, 0.90, abs_dot);
-                    let hemi = h0 * mix(0.92, 1.0, h0);
+                    let h0 = smoothstep(0.08, 0.80, abs_dot);
+                    let hemi = mix(h0, sqrt(h0), 0.50);
                     let trail_mag = hemi * vel_gate * silhouette_pull;
                     signed_trail_t = select(-trail_mag, trail_mag, is_future);
                     smear_s = clamp(hemi * speed_gate * silhouette_pull, 0.0, 1.0);
 
-                    // Front/back-invariant 1D LIMB-AXIS CHISEL-TIP CRAYON CROWN profile
-                    let is_arm_zone = smoothstep(0.18, 0.24, abs(vertex.position.x))
-                                    * smoothstep(0.65, 0.80, vertex.position.y)
-                                    * (1.0 - smoothstep(1.38, 1.46, vertex.position.y));
-                    let side_phase = select(0.0, 0.37, vertex.position.x < 0.0);
-                    let limb_axis = mix(
-                        vertex.position.y,
-                        abs(vertex.position.x) * 0.65 + vertex.position.y * 0.75,
-                        is_arm_zone,
-                    ) + side_phase;
-                    let peak_a = 1.0 - abs(2.0 * noise1(limb_axis * 8.0 + 1.3) - 1.0);
-                    let peak_b = 1.0 - abs(2.0 * noise1(limb_axis * 13.5 + 7.9) - 1.0);
-                    let raw_peak = max(peak_a, peak_b * 0.82);
-                    let spire = mix(raw_peak * sqrt(raw_peak), smoothstep(0.24, 0.72, raw_peak), 0.55);
-                    let crown_mult = select(mix(0.08, 1.54, spire), mix(0.18, 0.82, spire), is_future);
+                    // Intensified 1D limb-axis crown spires: deep valleys hug the limb (0.03x)
+                    // while alternating king spires & secondary crown teeth erupt boldly (up to 2.25x)!
+                    let spire = crown_spire_profile(vertex.position);
+                    let crown_mult = select(mix(0.03, 2.25, spire), mix(0.05, 0.85, spire), is_future);
 
                     let p_ctrl = mix(world_pos, p_ctrl_raw, crown_mult);
                     let p_end  = mix(world_pos, p_end_raw, crown_mult);
 
-                    // Curved quadratic Bezier trajectory with irregular crown-bar reach
+                    // Curved quadratic Bezier trajectory with dramatic crown-spire reach
                     let u1 = 1.0 - smear_s;
                     var p_smeared = u1 * u1 * world_pos
                                   + 2.0 * u1 * smear_s * p_ctrl
                                   + smear_s * smear_s * p_end;
                     pull_dist = length(p_smeared - world_pos);
 
-                    // Gentle blunt-pastel taper (keeps sturdy chisel-tip wax bar width)
+                    // Gentle chisel-tip crown taper (keeps sturdy wax-crayon bar thickness, never needle-thin)
                     let n_rad_raw = n_now - dir_world * dot(n_now, dir_world);
                     let has_rad = length(n_rad_raw) > 1e-3;
                     let n_rad = select(n_now, normalize(n_rad_raw), has_rad);
-                    let taper_amt = trail_mag * trail_mag * min(pull_dist * 0.24, 0.038);
+                    let taper_amt = trail_mag * trail_mag * min(pull_dist * 0.18, 0.036);
                     if (has_rad) {
                         p_smeared -= n_rad * taper_amt;
                     }
@@ -656,19 +669,20 @@ fn fragment(
         let back_fade = smoothstep(0.18, 0.84, trail_t);
         if (back_fade > 0.02) {
             let screen_tooth = cold_press_paper_tooth(in.position.xy);
-            let bar_warp = (screen_tooth - 0.5) * 0.28;
+            let bar_warp = (screen_tooth - 0.5) * 0.24;
             let bar_f = fract(x_band + bar_warp);
             let bar_jitter = hash11(bar_id * 17.3 + 4.1);
             let bar_core = smoothstep(0.14, 0.26, bar_f) * (1.0 - smoothstep(0.74, 0.86, bar_f));
             let f_chip = 24.0 * freq;
             let chip_w = 1.0 - smoothstep(0.28, 0.52, f_chip * du);
             let chip = mix(0.5, 1.0 - abs(2.0 * noise1(u_screen * f_chip + 11.3) - 1.0), chip_w);
-            let groove = clamp(bar_core * (0.80 + 0.20 * chip), 0.0, 1.0);
 
-            let bar_reach = mix(0.52, 1.00, bar_jitter);
+            let bar_reach = mix(0.58, 1.00, bar_jitter);
             let local_fade = smoothstep(0.0, bar_reach, back_fade);
-            let peak_crumb = smoothstep(0.72, 0.88, screen_tooth) * (1.0 - local_fade * 0.65) * 0.28;
-            let pressure = (1.0 - local_fade * 0.96) * groove + peak_crumb;
+            // Open dry-paper skip channels strictly toward the outer trailing edge (zero interior slits!)
+            let bar_floor = mix(0.86, 0.14, smoothstep(0.25, 0.88, local_fade));
+            let groove = mix(bar_floor, 1.0, clamp(bar_core * (0.82 + 0.18 * chip), 0.0, 1.0));
+            let pressure = (1.0 - local_fade * 0.98) * groove;
             if (pressure < screen_tooth) {
                 discard;
             }
@@ -690,26 +704,23 @@ fn fragment(
             let bar_id = floor(x_band);
             rainbow_t = 1.0 - abs(2.0 * fract(bar_id / 6.0) - 1.0);
 
-            // Pinhole-free inner limb core (`pull_dist < 0.11m` & `trail_t < 0.50/0.56`) stays 100% solid
-            // and skips ALL paper-tooth/noise ALU! Outer wake carves coarse crayon bars & opaque crumbs.
-            let is_hand = abs(in.smear_bind.x) > 0.215 && in.smear_bind.y > 0.70 && in.smear_bind.y < 0.96;
-            let is_hip_zone = in.smear_bind.y > 0.68 && in.smear_bind.y < 1.02;
-            let is_core_torso = in.smear_bind.y > 0.78 && in.smear_bind.y <= 1.40 && abs(in.smear_bind.x) < 0.17;
-            let is_head_region = in.smear_bind.y > 1.40;
-            let is_body_or_head = is_core_torso || is_head_region;
-            let min_cut_dist = select(select(0.145, 0.155, is_body_or_head), 0.22, is_hip_zone);
-            let base_cut_t = select(0.50, 0.56, is_body_or_head);
+            // Pinhole-free inner limb core (`pull_dist < 0.14m` & `trail_t < 0.52`) stays 100% solid
+            // uniformly across all body parts (zero body-part zone constants!) and skips ALL noise ALU.
+            // Outer wake carves cohesive dry-brush crown tips monotonically inward from the edge
+            // (zero interior Swiss-cheese slits and zero detached floating confetti shards!).
+            let min_cut_dist = 0.14;
+            let base_cut_t = 0.52;
             let min_cut_t = select(base_cut_t, max(base_cut_t, 0.68), is_future);
-            let side_gate = select(0.42, 0.52, is_body_or_head);
+            let side_gate = 0.44;
 
-            let stretch_lo = select(select(0.16, 0.19, is_body_or_head), 0.24, is_hip_zone);
-            let stretch_hi = select(select(0.32, 0.36, is_body_or_head), 0.42, is_hip_zone);
+            let stretch_lo = 0.24;
+            let stretch_hi = 0.72;
             let wake_reach = smoothstep(stretch_lo, stretch_hi, pull_dist);
             let eff_trail_t = max(trail_t, wake_reach * 0.92);
 
-            if (!is_hand && is_face_bind < 0.05 && side_view > side_gate && pull_dist > min_cut_dist && eff_trail_t > min_cut_t) {
+            if (is_face_bind < 0.05 && side_view > side_gate && pull_dist > min_cut_dist && eff_trail_t > min_cut_t) {
                 let screen_tooth = cold_press_paper_tooth(in.position.xy);
-                let bar_warp = (screen_tooth - 0.5) * 0.28;
+                let bar_warp = (screen_tooth - 0.5) * 0.24;
                 let bar_f = fract(x_band + bar_warp);
                 let bar_len_rand = hash11(bar_id * 17.3 + 4.1);
 
@@ -717,20 +728,27 @@ fn fragment(
                 let f_chip = 24.0 * freq;
                 let chip_w = 1.0 - smoothstep(0.28, 0.52, f_chip * du);
                 let chip = mix(0.5, 1.0 - abs(2.0 * noise1(u_screen * f_chip + 11.3) - 1.0), chip_w);
-                let groove = clamp(bar_shape * (0.80 + 0.20 * chip), 0.0, 1.0);
 
                 let f_crown = 5.0 * freq;
                 let r_crown = 1.0 - abs(2.0 * noise1(u_screen * f_crown + 4.3) - 1.0);
-                let crown_band = clamp(bar_len_rand * 0.65 + smoothstep(0.18, 0.78, r_crown) * 0.35, 0.0, 1.0);
+                // Smooth outer-edge bar length variation (vertex crown_spire_profile already shapes
+                // the deep valleys and bold king spires cleanly without slicing stretched triangles!)
+                let crown_band = clamp(bar_len_rand * 0.62 + smoothstep(0.20, 0.78, r_crown) * 0.38, 0.0, 1.0);
 
-                let band_end = mix(min_cut_t + 0.12, 0.98, crown_band);
+                let band_end = mix(min_cut_t + 0.14, 1.06, crown_band);
                 let crumble_t = smoothstep(min_cut_t, band_end, eff_trail_t);
                 let rem = max(1.0 - crumble_t, 0.0);
                 // Zero-pow approximation of rem^0.78 (exact within 0.01 across [0, 1])
                 let tail_decay = sqrt(rem) * mix(1.0, rem, 0.56);
-                let tip_zone = smoothstep(0.30, 0.84, crumble_t);
-                let peak_crumb = smoothstep(0.68, 0.86, screen_tooth) * tip_zone * (1.0 - crumble_t * 0.52) * 0.42;
-                let wax_pressure = tail_decay * groove * 0.95 + peak_crumb;
+                // Monotonic outer-edge groove opening: crown body stays 100% solid & cohesive while
+                // dry-paper skip notches carve cleanly inward ONLY along the outermost trailing tips!
+                let bar_floor = mix(0.90, 0.14, smoothstep(0.32, 0.90, crumble_t));
+                let groove = mix(bar_floor, 1.0, clamp(bar_shape * (0.82 + 0.18 * chip), 0.0, 1.0));
+                let edge_rough = smoothstep(0.68, 0.88, screen_tooth)
+                               * smoothstep(0.35, 0.72, crumble_t)
+                               * (1.0 - smoothstep(0.76, 0.94, crumble_t))
+                               * 0.14;
+                let wax_pressure = tail_decay * groove * 0.98 + edge_rough;
                 if (wax_pressure < screen_tooth) {
                     discard;
                 }
