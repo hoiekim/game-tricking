@@ -83,6 +83,16 @@ fn env_temporal_smear_wgsl_keeps_on_memory_zero_transcendentals_and_thresholds()
         !code.contains("bristle_streak_field"),
         "env_temporal_smear.wgsl must NOT overlay hardcoded stripe/noise streak patterns; streaks must follow real pixel motion"
     );
+    assert!(
+        code.contains("#ifndef NO_DEPTH_TEXTURE_SUPPORT") && code.contains("#else"),
+        "env_temporal_smear.wgsl must guard texture_depth_2d / textureLoad under #ifndef NO_DEPTH_TEXTURE_SUPPORT so WebGL2 (Naga GLSL ES 3.00) never panics on depth textureLoad"
+    );
+    let env_smear_rs = read_repo_file("src/environment_smear.rs");
+    assert!(
+        env_smear_rs.contains("DEPTH_TEXTURE_SAMPLING_SUPPORTED")
+            && env_smear_rs.contains("NO_DEPTH_TEXTURE_SUPPORT"),
+        "src/environment_smear.rs must gate depth bindings and shader def on DEPTH_TEXTURE_SAMPLING_SUPPORTED for WebGL2"
+    );
 }
 
 #[test]

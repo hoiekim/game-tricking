@@ -18,7 +18,10 @@ use std::sync::Mutex;
 
 use bevy::{
     core_pipeline::{
-        core_3d::graph::{Core3d, Node3d},
+        core_3d::{
+            graph::{Core3d, Node3d},
+            DEPTH_TEXTURE_SAMPLING_SUPPORTED,
+        },
         fullscreen_vertex_shader::fullscreen_shader_vertex_state,
     },
     ecs::query::QueryItem,
@@ -34,12 +37,12 @@ use bevy::{
         render_resource::{
             binding_types::{sampler, texture_2d, texture_depth_2d, uniform_buffer},
             BindGroupEntries, BindGroupLayout, BindGroupLayoutEntries, CachedRenderPipelineId,
-            ColorTargetState, ColorWrites, Extent3d, FilterMode, FragmentState, LoadOp,
-            Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
-            RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
-            ShaderType, SpecializedRenderPipeline, SpecializedRenderPipelines, StoreOp, Texture,
-            TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
-            TextureView, TextureViewDescriptor,
+            ColorTargetState, ColorWrites, Extent3d, FilterMode, FragmentState, Operations,
+            PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
+            RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderDefVal,
+            ShaderStages, ShaderType, SpecializedRenderPipeline, SpecializedRenderPipelines,
+            Texture, TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType,
+            TextureUsages, TextureView, TextureViewDescriptor,
         },
         renderer::{RenderContext, RenderDevice},
         view::{ExtractedView, ViewDepthTexture, ViewTarget},
@@ -404,19 +407,34 @@ struct EnvTemporalSmearPipeline {
 impl FromWorld for EnvTemporalSmearPipeline {
     fn from_world(world: &mut World) -> Self {
         let render_device = world.resource::<RenderDevice>();
-        let layout = render_device.create_bind_group_layout(
-            "env_temporal_smear_bind_group_layout",
-            &BindGroupLayoutEntries::sequential(
-                ShaderStages::FRAGMENT,
-                (
-                    texture_2d(TextureSampleType::Float { filterable: true }),
-                    texture_2d(TextureSampleType::Float { filterable: true }),
-                    sampler(SamplerBindingType::Filtering),
-                    uniform_buffer::<EnvTemporalSmearSettings>(true),
-                    texture_depth_2d(),
+        let layout = if DEPTH_TEXTURE_SAMPLING_SUPPORTED {
+            render_device.create_bind_group_layout(
+                "env_temporal_smear_bind_group_layout",
+                &BindGroupLayoutEntries::sequential(
+                    ShaderStages::FRAGMENT,
+                    (
+                        texture_2d(TextureSampleType::Float { filterable: true }),
+                        texture_2d(TextureSampleType::Float { filterable: true }),
+                        sampler(SamplerBindingType::Filtering),
+                        uniform_buffer::<EnvTemporalSmearSettings>(true),
+                        texture_depth_2d(),
+                    ),
                 ),
-            ),
-        );
+            )
+        } else {
+            render_device.create_bind_group_layout(
+                "env_temporal_smear_bind_group_layout_webgl2",
+                &BindGroupLayoutEntries::sequential(
+                    ShaderStages::FRAGMENT,
+                    (
+                        texture_2d(TextureSampleType::Float { filterable: true }),
+                        texture_2d(TextureSampleType::Float { filterable: true }),
+                        sampler(SamplerBindingType::Filtering),
+                        uniform_buffer::<EnvTemporalSmearSettings>(true),
+                    ),
+                ),
+            )
+        };
         let sampler = render_device.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
@@ -449,13 +467,17 @@ impl SpecializedRenderPipeline for EnvTemporalSmearPipeline {
             blend: None,
             write_mask: ColorWrites::ALL,
         });
+        let mut shader_defs = Vec::new();
+        if !DEPTH_TEXTURE_SAMPLING_SUPPORTED {
+            shader_defs.push(ShaderDefVal::from("NO_DEPTH_TEXTURE_SUPPORT"));
+        }
         RenderPipelineDescriptor {
             label: Some("env_temporal_smear_pipeline".into()),
             layout: vec![self.layout.clone()],
             vertex: fullscreen_shader_vertex_state(),
             fragment: Some(FragmentState {
                 shader: self.shader.clone(),
-                shader_defs: vec![],
+                shader_defs,
                 entry_point: "fragment".into(),
                 // Dual MRT output: @location(0) -> display ViewTarget, @location(1) -> O(N) history
                 targets: vec![target.clone(), target],
@@ -604,17 +626,30 @@ impl ViewNode for EnvTemporalSmearNode {
         };
         let history_write_view: &TextureView = &history.views[write_idx];
 
-        let bind_group = render_context.render_device().create_bind_group(
-            "env_temporal_smear_bind_group",
-            &smear_pipeline.layout,
-            &BindGroupEntries::sequential((
-                post_process.source,
-                history_read_view,
-                &smear_pipeline.sampler,
-                settings_binding,
-                view_depth.view(),
-            )),
-        );
+        let bind_group = if DEPTH_TEXTURE_SAMPLING_SUPPORTED {
+            render_context.render_device().create_bind_group(
+                "env_temporal_smear_bind_group",
+                &smear_pipeline.layout,
+                &BindGroupEntries::sequential((
+                    post_process.source,
+                    history_read_view,
+                    &smear_pipeline.sampler,
+                    settings_binding,
+                    view_depth.view(),
+                )),
+            )
+        } else {
+            render_context.render_device().create_bind_group(
+                "env_temporal_smear_bind_group_webgl2",
+                &smear_pipeline.layout,
+                &BindGroupEntries::sequential((
+                    post_process.source,
+                    history_read_view,
+                    &smear_pipeline.sampler,
+                    settings_binding,
+                )),
+            )
+        };
 
         {
             let mut render_pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
@@ -623,18 +658,12 @@ impl ViewNode for EnvTemporalSmearNode {
                     Some(RenderPassColorAttachment {
                         view: post_process.destination,
                         resolve_target: None,
-                        ops: Operations {
-                            load: LoadOp::Load,
-                            store: StoreOp::Store,
-                        },
+                        ops: Operations::default(),
                     }),
                     Some(RenderPassColorAttachment {
                         view: history_write_view,
                         resolve_target: None,
-                        ops: Operations {
-                            load: LoadOp::Load,
-                            store: StoreOp::Store,
-                        },
+                        ops: Operations::default(),
                     }),
                 ],
                 depth_stencil_attachment: None,

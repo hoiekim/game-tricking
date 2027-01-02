@@ -402,12 +402,19 @@ fn setup_camera(mut commands: Commands) {
     let use_hdr = !cfg!(target_arch = "wasm32");
 
     // Camera 0 (EnvCamera): renders ONLY warehouse environment (layer 0), applies the O(N)
-    // screen-space temporal smear pass using hardware depth reprojection into the shared
-    // ViewTarget, and preserves depth for Camera 1 without double-tonemapping or upscaling.
+    // screen-space temporal smear pass into the shared ViewTarget, and preserves depth for
+    // Camera 1 without double-tonemapping or upscaling. On native/WebGPU, bind hardware depth
+    // directly for exact per-pixel reprojection; on WebGL2 (`DEPTH_TEXTURE_SAMPLING_SUPPORTED`
+    // is false in Bevy 0.15/Naga), keep standard RENDER_ATTACHMENT and reproject via the
+    // perspective depth proxy in `env_temporal_smear.wgsl`.
+    let env_depth_usages = if bevy::core_pipeline::core_3d::DEPTH_TEXTURE_SAMPLING_SUPPORTED {
+        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING
+    } else {
+        TextureUsages::RENDER_ATTACHMENT
+    };
     commands.spawn((
         Camera3d {
-            depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING)
-                .into(),
+            depth_texture_usages: env_depth_usages.into(),
             ..default()
         },
         initial_proj.clone(),
@@ -431,6 +438,7 @@ fn setup_camera(mut commands: Commands) {
     // ViewDepthTexture (Camera3dDepthLoadOp::Load) so the character + 21-bone 3D wax-crayon
     // smear + 3D doubling draw cleanly ON TOP of the smeared environment with full 3D depth
     // occlusion, followed by Bloom, Tonemapping, PainterlyPost (Kuwahara), and crisp 2D HUD.
+    #[allow(unused_variables)]
     let char_cam = commands
         .spawn((
             Camera3d {

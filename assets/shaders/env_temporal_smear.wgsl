@@ -37,7 +37,9 @@ struct EnvTemporalSmearUniform {
 };
 
 @group(0) @binding(3) var<uniform> settings: EnvTemporalSmearUniform;
+#ifndef NO_DEPTH_TEXTURE_SUPPORT
 @group(0) @binding(4) var depth_texture: texture_depth_2d;
+#endif
 
 struct SmearOutput {
     @location(0) display_color: vec4<f32>,
@@ -147,9 +149,19 @@ fn blend_oklab_chroma_preserved(
 fn fragment(in: FullscreenVertexOutput) -> SmearOutput {
     let cur = textureSampleLevel(current_texture, tex_sampler, in.uv, 0.0);
 
+#ifndef NO_DEPTH_TEXTURE_SUPPORT
     let depth_dims = vec2<i32>(textureDimensions(depth_texture, 0));
     let px_i = clamp(vec2<i32>(in.position.xy), vec2<i32>(0), depth_dims - vec2<i32>(1));
     let d_curr = textureLoad(depth_texture, px_i, 0);
+#else
+    // WebGL2 fallback (`DEPTH_TEXTURE_SAMPLING_SUPPORTED == false` in Bevy 0.15 / Naga GLSL):
+    // synthesize a smooth perspective reversed-Z depth proxy (`0.1 / z_est`) where the lower
+    // ground plane and peripheral screen edges are closer than the distant horizon, then feed
+    // it into the exact same `reproject_pixel_velocity` matrix for true dynamic trajectories!
+    let edge_x = abs(in.uv.x - 0.5) * 2.0;
+    let ground_near = smoothstep(0.42, 0.98, in.uv.y);
+    let d_curr = 0.0085 + ground_near * 0.0155 + edge_x * edge_x * 0.0080;
+#endif
     let d_curr_sqrt = sqrt(max(d_curr, 0.0));
 
     let a_store = settings.params0.x;
@@ -204,6 +216,7 @@ fn fragment(in: FullscreenVertexOutput) -> SmearOutput {
     let vel_aspect = vec2<f32>(vel_uv.x * aspect, vel_uv.y);
     let vel_mag = length(vel_aspect);
 
+#ifndef NO_DEPTH_TEXTURE_SUPPORT
     // Attenuate smear on ultra-close lens-grazing overhead trusses (`d_curr > 0.032`, < 3.1m)
     // and flush lingering history when a closer foreground beam uncovers much farther
     // background geometry (e.g., distant sunlit windows) while preserving mid-ground trails.
@@ -211,6 +224,10 @@ fn fragment(in: FullscreenVertexOutput) -> SmearOutput {
     let hist_d = hist0.a * hist0.a;
     let disocc_close = smoothstep(d_curr * 1.8 + 0.006, d_curr * 2.5 + 0.012, hist_d);
     let hist_clean = 1.0 - 0.88 * disocc_close;
+#else
+    let lens_graze_calm = 1.0;
+    let hist_clean = 1.0;
+#endif
 
     // Local per-pixel speed threshold: slow-moving distant walls stay crisp while fast-moving
     // foreground/midground architecture streaks dynamically along its actual pixel trajectory!
@@ -231,7 +248,9 @@ fn fragment(in: FullscreenVertexOutput) -> SmearOutput {
     // (7 marched taps + center) with tiny sub-pixel IGN phase jitter and a bilateral
     // foreground-bleed depth guard so distant windows never pull closer trusses onto themselves.
     let jitter = interleaved_gradient_noise(in.position.xy) - 0.5;
+#ifndef NO_DEPTH_TEXTURE_SUPPORT
     let depth_dims_f = vec2<f32>(depth_dims);
+#endif
     var ok_sum = ok_cur * 1.45;
     var chroma_sum = length(ok_cur.yz) * 1.45;
     var weight_sum = 1.45;
@@ -243,11 +262,15 @@ fn fragment(in: FullscreenVertexOutput) -> SmearOutput {
         let in_bounds =
             raw_uv.x >= 0.003 && raw_uv.x <= 0.997 && raw_uv.y >= 0.003 && raw_uv.y <= 0.997;
         let sample_uv = clamp(raw_uv, vec2<f32>(0.003), vec2<f32>(0.997));
+#ifndef NO_DEPTH_TEXTURE_SUPPORT
         let s_px = clamp(vec2<i32>(sample_uv * depth_dims_f), vec2<i32>(0), depth_dims - vec2<i32>(1));
         let d_sample = textureLoad(depth_texture, s_px, 0);
         // Distant background pixels (`d_curr` small) reject much closer occluders (`d_sample >> d_curr`);
         // foreground moving props (`d_curr >= d_sample`) still streak freely across mesh boundaries!
         let fg_bleed_guard = 1.0 - smoothstep(d_curr * 1.6 + 0.005, d_curr * 2.4 + 0.011, d_sample);
+#else
+        let fg_bleed_guard = 1.0;
+#endif
         let s_rgb = textureSampleLevel(current_texture, tex_sampler, sample_uv, 0.0).rgb;
         let s_ok = linear_to_oklab(s_rgb);
         // Smooth recency-weighted kernel along the true motion trajectory (0 weight if off-screen)
@@ -278,8 +301,12 @@ fn fragment(in: FullscreenVertexOutput) -> SmearOutput {
     let hist_trail_uv = clamp(hist_trail_raw, vec2<f32>(0.003), vec2<f32>(0.997));
     let hist_trail = textureSampleLevel(history_texture, tex_sampler, hist_trail_uv, 0.0);
     let ok_hist_trail = linear_to_oklab(hist_trail.rgb);
+#ifndef NO_DEPTH_TEXTURE_SUPPORT
     let hist_trail_d = hist_trail.a * hist_trail.a;
     let trail_clean = 1.0 - 0.88 * smoothstep(d_curr * 1.8 + 0.006, d_curr * 2.5 + 0.012, hist_trail_d);
+#else
+    let trail_clean = 1.0;
+#endif
 
     let ok_hist_eff = blend_oklab_chroma_preserved(
         ok_hist0,
