@@ -165,6 +165,14 @@ fn character_smear_wgsl_preserves_pre_skinning_clip_crown_and_pinhole_guards() {
             && code_only.contains("dbl_cam_keep"),
         "character_smear.wgsl must push doubled-limb clip depth strictly along the camera ray behind live_pos without culling double-sided limb silhouettes, and anchor camera-facing limb cores against see-through cutout holes"
     );
+    assert!(
+        code_only.contains("-vertex.position.z")
+            && code_only.contains("-in.smear_bind.z")
+            && !code_only.contains("if (is_double_pass && is_face_bind > 0.05)")
+            && code_only.contains("doubled_face_mask")
+            && code_only.contains("smooth_local_n"),
+        "character_smear.wgsl must match the -Z-facing character rig, keep the doubled head uncut (never slicing off front/back head halves), and render the doubled face as a vague smooth-contour silhouette without eyes or mouth"
+    );
 }
 
 #[test]

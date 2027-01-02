@@ -368,9 +368,10 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                     + jw.z * get_joint_weight(j.z)
                     + jw.w * get_joint_weight(j.w);
 
-        // Protect front eyes/nose/mouth cleanly while freeing crown, side bangs & back hair!
+        // Character rig bind pose faces -Z: protect front eyes/nose/mouth (-Z) in the primary
+        // smear pass while freeing crown & back hair (+Z) to smear freely!
         let is_front_head = smoothstep(1.42, 1.47, vertex.position.y)
-                          * smoothstep(-0.020, 0.030, vertex.position.z);
+                          * smoothstep(-0.020, 0.030, -vertex.position.z);
 
         let wp4 = vec4<f32>(live_pos, 1.0);
         let min_d = smear.smear_params.y;
@@ -379,7 +380,8 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
             // ── 3D DOUBLING ("MULTIPLES" / ECHO) PASS ──
             // Transform ALL vertices continuously onto the capped past-pose shell so triangles
             // crossing the knee/thigh weight boundary or double_gate threshold never stretch back
-            // into and slice through the live limb.
+            // into and slice through the live limb. Keep the entire doubled head intact (never
+            // slice off the front or back half of the head!).
             var p_double = transform_delta_old(j, jw, wp4);
             let disp_d = live_pos - p_double;
             let dist_d = length(disp_d);
@@ -389,13 +391,12 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
             let dist_capped = length(live_pos - p_double);
 
             var dbl_pos = p_double;
-            if (bone_wt > 0.001 && is_front_head < 0.999 && dist_d > min_d) {
+            if (bone_wt > 0.001 && dist_d > min_d) {
                 let dir_world = disp_d / dist_d;
                 let across_raw = cross(dir_world, cam_back);
                 side_view = clamp(length(across_raw), 0.0, 1.0);
-                let eff_bone_wt = bone_wt * (1.0 - is_front_head);
                 let view_double = smoothstep(0.28, 0.56, side_view);
-                let double_gate = smoothstep(min_d, min_d + 0.11, dist_d) * global_strength * eff_bone_wt * view_double;
+                let double_gate = smoothstep(min_d, min_d + 0.11, dist_d) * global_strength * bone_wt * view_double;
 
                 let fallback_up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(dir_world.y) > 0.90);
                 across_ws_out = select(
@@ -413,7 +414,23 @@ fn vertex(vertex_no_morph: Vertex) -> SmearVertexOutput {
                     let p_dmid = mix(live_pos, transform_delta_mid(j, jw, wp4), sc_d);
                     dbl_pos = mix(p_double, p_dmid, dbl_back * 0.16 * smoothstep(0.02, 0.25, double_gate));
                 }
-                world_normal = n_rot;
+
+                // On the doubled front face, replace sculpted eyelid/lip normals with a smooth
+                // head-ellipsoid contour normal so fragment shading shows only vague facial contour!
+                var out_n = n_rot;
+                if (is_front_head > 0.001) {
+                    let head_rel = vertex.position - vec3<f32>(0.0, 1.565, 0.005);
+                    let smooth_local_n = normalize(head_rel * vec3<f32>(1.20, 0.88, 1.0));
+                    let smooth_live_n = skinning::skin_normals(world_from_local, smooth_local_n);
+                    let smooth_rot_raw = transform_delta_old(j, jw, vec4<f32>(smooth_live_n, 0.0));
+                    let smooth_rot_n = select(
+                        normalize(smooth_live_n),
+                        normalize(smooth_rot_raw),
+                        length(smooth_rot_raw) > 1e-4,
+                    );
+                    out_n = normalize(mix(n_rot, smooth_rot_n, is_front_head));
+                }
+                world_normal = out_n;
 
                 smear_s = double_gate;
                 pull_dist = dist_capped;
@@ -612,15 +629,13 @@ fn fragment(
     }
 
     // 1b. STRICT INTERIOR BACK-FACE GUARD (FIXES FACE & FRONT SHIRT BLEEDING WHEN FACING AWAY!)
+    // Character rig bind pose faces -Z: front face & front graphic T-shirt have -smear_bind.z > 0.
     let is_face_bind = smoothstep(1.38, 1.46, in.smear_bind.y)
-                     * smoothstep(-0.04, 0.02, in.smear_bind.z);
-    if (is_double_pass && is_face_bind > 0.05) {
-        discard;
-    }
+                     * smoothstep(-0.04, 0.02, -in.smear_bind.z);
     if (!is_front) {
         let is_front_torso_bind = smoothstep(0.86, 0.94, in.smear_bind.y)
                                 * (1.0 - smoothstep(1.38, 1.46, in.smear_bind.y))
-                                * smoothstep(0.01, 0.06, in.smear_bind.z)
+                                * smoothstep(0.01, 0.06, -in.smear_bind.z)
                                 * (1.0 - smoothstep(0.14, 0.22, abs(in.smear_bind.x)));
         if (is_face_bind > 0.05 || is_front_torso_bind > 0.15 || pull_dist < 0.085) {
             discard;
@@ -753,9 +768,21 @@ fn fragment(
     // 2. TEXTURE-DRIVEN VARIABLE-WIDTH PERPENDICULAR RAINBOW PIGMENT
     //    Fast 3-tap diagonal UV smudge runs ONLY on active smear/double pixels (0 extra taps when solid!)
     let raw_albedo = pbr_input.material.base_color.rgb;
-    let smudge_mix = select(active_smear, 1.0, is_double_pass) * (1.0 - is_face_bind);
+    // On the doubled head, replace detailed eyes/brows/mouth with a vague, featureless skin mask
+    // (preserving cool cyan/teal hair bangs & side hair) and shade softly for facial contour below.
+    var doubled_face_mask = 0.0;
+    if (is_double_pass && is_face_bind > 0.01) {
+        let face_y = smoothstep(1.472, 1.500, in.smear_bind.y)
+                   * (1.0 - smoothstep(1.645, 1.685, in.smear_bind.y));
+        let face_z = smoothstep(-0.015, 0.025, -in.smear_bind.z);
+        let face_x = 1.0 - smoothstep(0.074, 0.102, abs(in.smear_bind.x));
+        let is_cool_hair = smoothstep(0.006, 0.022, max(raw_albedo.g, raw_albedo.b) - raw_albedo.r);
+        doubled_face_mask = face_y * face_z * face_x * (1.0 - is_cool_hair);
+    }
+
+    let smudge_mix = select(active_smear * (1.0 - is_face_bind), 1.0, is_double_pass);
     var true_albedo = raw_albedo;
-    if (smudge_mix > 0.001) {
+    if (smudge_mix > 0.001 && doubled_face_mask < 0.99) {
         var tex_smudged = raw_albedo;
 #ifdef VERTEX_UVS_A
         if ((pbr_bindings::material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u
@@ -778,13 +805,15 @@ fn fragment(
     // FAST PATH: Full smear wake & 3D double pixels bypass 27-cell Voronoi, full PBR lighting
     // (GGX BRDF + clustered point-light loops), and gouache/rim/glint ALU—sampling ONLY Bevy's
     // directional shadow map directly for 100% shadow-honest pastel at ~5x higher WebGL2 fillrate!
-    let full_pastel_fast = (is_double_pass || active_smear >= 0.95) && is_face_bind < 0.05;
+    let full_pastel_fast = is_double_pass || (active_smear >= 0.95 && is_face_bind < 0.05);
     var stylized: vec3<f32>;
 
     if (full_pastel_fast) {
         var shadow_factor = 1.0;
+        var sun_dir = normalize(vec3<f32>(0.40, 0.80, 0.40));
         if (lights.n_directional_lights > 0u) {
             let light = &lights.directional_lights[0u];
+            sun_dir = normalize((*light).direction_to_light.xyz);
             if ((*light).skip == 0u
                 && ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u
                 && (*light).num_cascades > 0u) {
@@ -802,15 +831,41 @@ fn fragment(
                 );
             }
         }
+        var pastel_albedo = true_albedo;
+        if (doubled_face_mask > 0.001) {
+            // Vague, featureless doubled face: NO eyes, eyebrows, or mouth — just soft, painterly
+            // 3D contour shading across the smooth head ellipsoid so the face volume reads cleanly.
+            let n_face = normalize(in.world_normal);
+            let v_face = normalize(view.world_position - wp);
+            let key_dir = normalize(mix(sun_dir, normalize(v_face + vec3<f32>(0.25, 0.55, 0.15)), 0.35));
+            let ndotl = dot(n_face, key_dir);
+            let ndotv = clamp(dot(n_face, v_face), 0.0, 1.0);
+            let form_raw = smoothstep(-0.32, 0.58, ndotl);
+            let form_soft = mix(form_raw, smoothstep(0.22, 0.68, form_raw), 0.35);
+            let edge_contour = smoothstep(0.06, 0.52, ndotv);
+            let shade_t = clamp(form_soft * (0.62 + 0.38 * edge_contour), 0.0, 1.0);
+
+            let skin_shd = vec3<f32>(0.30, 0.17, 0.19);
+            let skin_mid = vec3<f32>(0.50, 0.28, 0.22);
+            let skin_lit = vec3<f32>(0.68, 0.40, 0.28);
+            let face_tone = select(
+                mix(skin_mid, skin_lit, (shade_t - 0.5) * 2.0),
+                mix(skin_shd, skin_mid, shade_t * 2.0),
+                shade_t < 0.5,
+            );
+            let subtle_temp = mix(vec3<f32>(0.97, 0.96, 1.02), vec3<f32>(1.03, 1.00, 0.96), rainbow_t);
+            let vague_face = face_tone * subtle_temp;
+            pastel_albedo = mix(pastel_albedo, vague_face, doubled_face_mask);
+        }
         let sun_t = smoothstep(0.10, 0.85, shadow_factor);
         let light_env = mix(
             vec3<f32>(0.38, 0.40, 0.52),
             vec3<f32>(1.00, 0.96, 0.90),
             sun_t,
         );
-        let true_luma = dot(true_albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let true_luma = dot(pastel_albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
         let shadow_lift = toon.shadow_tint.rgb * (0.042 * smoothstep(0.03, 0.22, true_luma)) * (1.0 - sun_t);
-        let shadow_honest_pastel = true_albedo * light_env + shadow_lift;
+        let shadow_honest_pastel = pastel_albedo * light_env + shadow_lift;
         stylized = select(
             shadow_honest_pastel,
             shadow_honest_pastel * vec3<f32>(0.92, 0.94, 1.03),
